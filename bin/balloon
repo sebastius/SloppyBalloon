@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start Balloon from a source checkout or from an install made by install.sh.
+here="$(dirname "$(readlink -f "$0")")"
+for d in "$here/.." "$here/../share/balloon"; do
+    if [ -f "$d/balloon/app.py" ]; then
+        export PYTHONPATH="$(readlink -f "$d")${PYTHONPATH:+:$PYTHONPATH}"
+        break
+    fi
+done
+exec python3 -m balloon "$@"

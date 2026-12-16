@@ -1,0 +1,478 @@
+"""The main window."""
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
+
+from ..i18n import _
+from ..irc import protocol
+from ..model import Buffer
+from .comicview import ComicView
+from .sidebar import MemberList, Sidebar
+from .textview import ChatText
+from .widgets import CharacterPicker, InputLine, Portrait
+
+
+class BufferPage(Gtk.Stack):
+    """A buffer's two views, comic and text."""
+
+    def __init__(self, app, buf):
+        super().__init__(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True, hexpand=True)
+        self.buf = buf
+        self.text = ChatText(app, buf)
+        self.add_named(self.text, "text")
+        self.comic = None
+        if buf.kind != Buffer.SERVER:
+            self.comic = ComicView(app, buf)
+            self.add_named(self.comic, "comic")
+
+    def show(self, view):
+        if view == "comic" and self.comic:
+            self.set_visible_child_name("comic")
+        else:
+            self.set_visible_child_name("text")
+
+    def current(self):
+        return self.comic if self.get_visible_child_name() == "comic" else self.text
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Balloon")
+        self.app = app
+        self.buffer = None
+        self.menu_buffer = None
+        self.pages = {}
+        s = app.settings.get("window") or {}
+        self.set_default_size(s.get("width", 1200), s.get("height", 800))
+        if s.get("maximized"):
+            self.maximize()
+        self.set_size_request(360, 360)
+
+        # ---- sidebar
+        self.sidebar = Sidebar(self)
+        side_tv = Adw.ToolbarView()
+        side_hb = Adw.HeaderBar()
+        add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text=_("Add a network"),
+                         action_name="app.add-network")
+        side_hb.pack_start(add)
+        menu = Gio.Menu()
+        sec = Gio.Menu()
+        sec.append(_("Add network…"), "app.add-network")
+        sec.append(_("Preferences"), "app.preferences")
+        sec.append(_("Keyboard shortcuts"), "win.show-help-overlay")
+        sec.append(_("About Balloon"), "app.about")
+        menu.append_section(None, sec)
+        side_hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True,
+                                        tooltip_text=_("Main menu")))
+        side_tv.add_top_bar(side_hb)
+        side_tv.set_content(self.sidebar)
+        side_page = Adw.NavigationPage(title="Balloon", child=side_tv)
+
+        # ---- content
+        self.title = Adw.WindowTitle(title="Balloon")
+        hb = Adw.HeaderBar(title_widget=self.title)
+        self.view_comic = Gtk.ToggleButton(icon_name="balloon-symbolic", tooltip_text=_("Comic view (Ctrl+E)"))
+        self.view_text = Gtk.ToggleButton(icon_name="balloon-text-symbolic", tooltip_text=_("Text view (Ctrl+E)"),
+                                          group=self.view_comic)
+        self.view_comic.connect("toggled", self._on_view_toggled)
+        vbox = Gtk.Box()
+        vbox.add_css_class("linked")
+        vbox.append(self.view_comic)
+        vbox.append(self.view_text)
+        self.view_box = vbox
+        hb.pack_start(vbox)
+        self.members_btn = Gtk.ToggleButton(icon_name="system-users-symbolic", tooltip_text=_("People (Ctrl+P)"))
+        self.buf_menu = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text=_("Channel menu"))
+        self.buf_menu.connect("notify::active", self._on_buf_menu)
+        hb.pack_end(self.buf_menu)
+        hb.pack_end(self.members_btn)
+
+        self.banner = Adw.Banner(button_label=_("Connect"))
+        self.banner.connect("button-clicked", lambda b: self.buffer and self.app.connect_network(self.buffer.network))
+        self.topic_bar = Gtk.Label(xalign=0, wrap=False, ellipsize=3, margin_start=12, margin_end=12,
+                                   margin_top=4, margin_bottom=4, selectable=False)
+        self.topic_bar.add_css_class("balloon-topic")
+        self.topic_rev = Gtk.Revealer(child=self.topic_bar, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.stack = Gtk.Stack(vexpand=True, hexpand=True)
+        self.placeholder = Adw.StatusPage(icon_name="balloon-symbolic", title=_("Welcome to Balloon"),
+                                          description=_("IRC as a comic strip — or as plain text, whichever you "
+                                                        "like. Add an IRC network or your The Lounge account to "
+                                                        "start."))
+        start = Gtk.Button(label=_("Add network…"), action_name="app.add-network", halign=Gtk.Align.CENTER)
+        start.add_css_class("pill")
+        start.add_css_class("suggested-action")
+        self.placeholder.set_child(start)
+        self.stack.add_named(self.placeholder, "empty")
+
+        # input
+        self.me_btn = Gtk.MenuButton(tooltip_text=_("Your character"), valign=Gtk.Align.CENTER)
+        self.me_btn.add_css_class("flat")
+        self.me_portrait = Portrait(app, app.cast.self_look, 28)
+        self.me_btn.set_child(self.me_portrait)
+        picker = CharacterPicker(app)
+        picker.connect("picked", lambda p, name: self.app.set_my_character(name))
+        self.me_btn.set_popover(picker)
+        self.nick_btn = Gtk.Button(valign=Gtk.Align.CENTER, tooltip_text=_("Change nickname"))
+        self.nick_btn.add_css_class("flat")
+        self.nick_btn.connect("clicked", self._on_nick_clicked)
+        self.entry = InputLine(self)
+        send = Gtk.Button(icon_name="mail-send-symbolic", tooltip_text=_("Send"), valign=Gtk.Align.CENTER)
+        send.add_css_class("circular")
+        send.connect("clicked", lambda b: self.entry.emit("activate"))
+        ibox = Gtk.Box(spacing=6, margin_start=8, margin_end=8, margin_top=6, margin_bottom=6)
+        ibox.append(self.me_btn)
+        ibox.append(self.nick_btn)
+        ibox.append(self.entry)
+        ibox.append(send)
+        self.input_box = ibox
+
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        main.append(self.banner)
+        main.append(self.topic_rev)
+        main.append(self.stack)
+
+        self.members = MemberList(self)
+        self.split = Adw.OverlaySplitView(sidebar_position=Gtk.PackType.END, content=main, sidebar=self.members,
+                                          min_sidebar_width=180, max_sidebar_width=260,
+                                          show_sidebar=app.settings.get("show_members"))
+        self.members_btn.bind_property("active", self.split, "show-sidebar",
+                                       GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+        self.split.connect("notify::show-sidebar", self._on_members_shown)
+
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(hb)
+        tv.set_content(self.split)
+        tv.add_bottom_bar(ibox)
+        tv.set_bottom_bar_style(Adw.ToolbarStyle.RAISED)
+        content_page = Adw.NavigationPage(title="Balloon", child=tv)
+        self.content_page = content_page
+
+        self.nav = Adw.NavigationSplitView(sidebar=side_page, content=content_page,
+                                           min_sidebar_width=200, max_sidebar_width=280)
+        self.set_content(self.nav)
+        bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 640sp"))
+        bp.add_setter(self.nav, "collapsed", True)
+        bp.add_setter(self.split, "collapsed", True)
+        self.add_breakpoint(bp)
+
+        self._actions()
+        self.connect("close-request", self._on_close)
+        self.set_buffer(None)
+
+    # ------------------------------------------------------------ actions
+    def _actions(self):
+        def act(name, fn, accels=(), param=None):
+            a = Gio.SimpleAction.new(name, param)
+            a.connect("activate", fn)
+            self.add_action(a)
+            if accels:
+                self.app.set_accels_for_action("win." + name, list(accels))
+            return a
+
+        act("toggle-view", lambda *a: self.toggle_view(), ["<Control>e"])
+        act("toggle-members", lambda *a: self.members_btn.set_active(not self.members_btn.get_active()),
+            ["<Control>p"])
+        act("next-buffer", lambda *a: self.cycle(1), ["<Control>Page_Down", "<Alt>Down"])
+        act("prev-buffer", lambda *a: self.cycle(-1), ["<Control>Page_Up", "<Alt>Up"])
+        act("next-unread", lambda *a: self.next_unread(), ["<Alt>a", "<Control>j"])
+        act("focus-entry", lambda *a: self.entry.grab_focus(), ["<Control>l"])
+        act("close-buffer", lambda *a: self._menu_target() and self.app.close_buffer(self._menu_target()),
+            ["<Control>w"])
+        act("clear-buffer", lambda *a: self._menu_target() and self.app.clear_buffer(self._menu_target()))
+        act("connect", lambda *a: self._menu_target() and self.app.connect_network(self._menu_target().network))
+        act("disconnect", lambda *a: self._menu_target() and
+            self.app.disconnect_network(self._menu_target().network))
+        act("edit-network", lambda *a: self._menu_target() and self.app.edit_network(self._menu_target().network))
+        act("remove-network", lambda *a: self._menu_target() and
+            self.app.remove_network(self._menu_target().network))
+        act("join", lambda *a: self.prompt_join())
+        bg = Gio.SimpleAction.new_stateful("background", GLib.VariantType.new("s"), GLib.Variant("s", ""))
+        bg.connect("activate", self._on_background)
+        self.add_action(bg)
+        self.bg_action = bg
+        for i in range(1, 10):
+            act(f"goto-{i}", lambda a, p, n=i: self.goto(n), [f"<Alt>{i}"])
+        self.app.set_accels_for_action("app.preferences", ["<Control>comma"])
+        self.app.set_accels_for_action("app.quit", ["<Control>q"])
+        help_overlay = Gtk.Builder.new_from_string(translate_ui(SHORTCUTS_UI), -1).get_object("help_overlay")
+        self.set_help_overlay(help_overlay)
+
+    def _menu_target(self):
+        b = self.menu_buffer or self.buffer
+        self.menu_buffer = None
+        return b
+
+    def buffer_menu_model(self, b):
+        m = Gio.Menu()
+        if b.kind != Buffer.SERVER:
+            bgm = Gio.Menu()
+            for name in self.app.library.backgrounds:
+                bgm.append(name.capitalize(), f"win.background::{name}")
+            sec = Gio.Menu()
+            sec.append_submenu(_("Background"), bgm)
+            sec.append(_("Clear"), "win.clear-buffer")
+            sec.append(_("Leave and close") if b.kind == Buffer.CHANNEL else _("Close"), "win.close-buffer")
+            m.append_section(None, sec)
+        net = Gio.Menu()
+        net.append(_("Join a channel…"), "win.join")
+        if b.network.connected:
+            net.append(_("Disconnect"), "win.disconnect")
+        else:
+            net.append(_("Connect"), "win.connect")
+        net.append(_("Edit network…"), "win.edit-network")
+        net.append(_("Remove network"), "win.remove-network")
+        m.append_section(b.network.name, net)
+        return m
+
+    def _on_buf_menu(self, btn, *a):
+        if btn.get_active() and self.buffer:
+            self.menu_buffer = None
+            self.bg_action.set_state(GLib.Variant("s", self.app.background_of(self.buffer)))
+            btn.set_menu_model(self.buffer_menu_model(self.buffer))
+
+    def _on_background(self, action, param):
+        b = self.menu_buffer or self.buffer
+        self.menu_buffer = None
+        if b:
+            action.set_state(param)
+            self.app.set_background(b, param.get_string())
+
+    # ------------------------------------------------------------ buffers
+    def page_for(self, b):
+        p = self.pages.get(id(b))
+        if p is None:
+            p = BufferPage(self.app, b)
+            self.pages[id(b)] = p
+            self.stack.add_child(p)
+        return p
+
+    def drop_page(self, b):
+        p = self.pages.pop(id(b), None)
+        if p:
+            p.text.destroy_view()
+            if p.comic:
+                p.comic.destroy_view()
+            self.stack.remove(p)
+
+    def show_buffer(self, b):
+        self.set_buffer(b)
+        self.nav.set_show_content(True)
+
+    def set_buffer(self, b):
+        old = self.buffer
+        if old is not None and getattr(self, "_buf_hids", None):
+            for h in self._buf_hids:
+                old.disconnect(h)
+            for h in self._net_hids:
+                old.network.disconnect(h)
+        self._buf_hids, self._net_hids = [], []
+        self.buffer = b
+        self.entry.switch(old, b)
+        if b is None:
+            self.stack.set_visible_child_name("empty")
+            self.title.set_title("Balloon")
+            self.title.set_subtitle("")
+            self.input_box.set_sensitive(False)
+            self.view_box.set_sensitive(False)
+            self.members_btn.set_sensitive(False)
+            self.buf_menu.set_sensitive(False)
+            self.banner.set_revealed(False)
+            self.topic_rev.set_reveal_child(False)
+            self.members.set_buffer(None)
+            return
+        self.input_box.set_sensitive(True)
+        self.buf_menu.set_sensitive(True)
+        page = self.page_for(b)
+        view = self.app.view_of(b)
+        page.show(view)
+        self.view_box.set_sensitive(b.kind != Buffer.SERVER)
+        self._syncing = True
+        (self.view_comic if view == "comic" and b.kind != Buffer.SERVER else self.view_text).set_active(True)
+        self._syncing = False
+        self.stack.set_visible_child(page)
+        self.members_btn.set_sensitive(b.kind == Buffer.CHANNEL)
+        self.split.set_show_sidebar(b.kind == Buffer.CHANNEL and self.app.settings.get("show_members"))
+        self.members.set_buffer(b if b.kind == Buffer.CHANNEL else None)
+        self._buf_hids = [b.connect("topic", lambda bb: self._update_title()),
+                          b.connect("state", lambda bb: self._update_title())]
+        self._net_hids = [b.network.connect("state", lambda n: self._update_title()),
+                          b.network.connect("nick", lambda n: self._update_title())]
+        self._update_title()
+        self.sidebar.select(b)
+        b.mark_read()
+        self.app.on_buffer_shown(b)
+        GLib.idle_add(lambda: (self.entry.grab_focus_without_selecting(), False)[1])
+
+    def _update_title(self):
+        b = self.buffer
+        if not b:
+            return
+        net = b.network
+        self.title.set_title(b.label)
+        if b.kind == Buffer.CHANNEL:
+            n = len(b.members)
+            sub = (_("1 person") if n == 1 else _("{n} people").format(n=n)) if b.joined else \
+                _("not in the channel")
+        elif b.kind == Buffer.QUERY:
+            sub = _("private conversation")
+        else:
+            sub = net.status
+        self.title.set_subtitle(f"{net.name} · {sub}" if b.kind != Buffer.SERVER else sub)
+        topic = protocol.strip(b.topic or "")
+        self.topic_bar.set_text(topic)
+        self.topic_bar.set_tooltip_text(topic)
+        self.topic_rev.set_reveal_child(bool(topic))
+        self.content_page.set_title(b.label)
+        self.nick_btn.set_label(net.nick or "?")
+        self.banner.set_title(_("{net}: {status}").format(net=net.name, status=net.status or _("Disconnected")))
+        self.banner.set_revealed(not net.connected)
+        self.me_portrait.set_look(self.app.cast.self_look)
+
+    def _on_members_shown(self, *a):
+        if self.buffer is not None and self.buffer.kind == Buffer.CHANNEL and not self.split.get_collapsed():
+            self.app.settings.set("show_members", self.split.get_show_sidebar())
+
+    def _on_view_toggled(self, btn):
+        if getattr(self, "_syncing", False) or not self.buffer:
+            return
+        view = "comic" if self.view_comic.get_active() else "text"
+        self.app.set_view(self.buffer, view)
+        self.page_for(self.buffer).show(view)
+
+    def toggle_view(self):
+        if self.buffer and self.buffer.kind != Buffer.SERVER:
+            (self.view_text if self.view_comic.get_active() else self.view_comic).set_active(True)
+
+    def page(self, direction):
+        if self.buffer:
+            self.page_for(self.buffer).current().page(direction)
+
+    def ordered_buffers(self):
+        return [b for n in self.app.session.networks for b in n.ordered()]
+
+    def cycle(self, d):
+        bs = self.ordered_buffers()
+        if not bs:
+            return
+        i = bs.index(self.buffer) if self.buffer in bs else -1
+        self.show_buffer(bs[(i + d) % len(bs)])
+
+    def goto(self, n):
+        bs = self.ordered_buffers()
+        if n - 1 < len(bs):
+            self.show_buffer(bs[n - 1])
+
+    def next_unread(self):
+        bs = self.ordered_buffers()
+        if not bs:
+            return
+        i = bs.index(self.buffer) if self.buffer in bs else -1
+        order = bs[i + 1:] + bs[:i + 1]
+        for b in order:
+            if b.highlights:
+                return self.show_buffer(b)
+        for b in order:
+            if b.unread:
+                return self.show_buffer(b)
+
+    def restyle(self):
+        for p in self.pages.values():
+            p.text.restyle()
+            if p.comic:
+                p.comic.restyle()
+        self.members.refresh()
+        self.me_portrait.set_look(self.app.cast.self_look)
+
+    def _on_nick_clicked(self, btn):
+        if not self.buffer:
+            return
+        net = self.buffer.network
+        d = Adw.AlertDialog(heading=_("Change nickname"), body=_("Your new nickname on {net}").format(net=net.name))
+        e = Gtk.Entry(text=net.nick, activates_default=True)
+        d.set_extra_child(e)
+        d.add_response("cancel", _("Cancel"))
+        d.add_response("ok", _("Change"))
+        d.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("ok")
+
+        def done(dlg, resp):
+            if resp == "ok" and e.get_text().strip():
+                self.app.send_input(self.buffer.network.server, "/nick " + e.get_text().strip().split()[0])
+        d.connect("response", done)
+        d.present(self)
+
+    def prompt_join(self):
+        b = self._menu_target()
+        if not b:
+            return
+        d = Adw.AlertDialog(heading=_("Join a channel"), body=_("Channel on {net}").format(net=b.network.name))
+        e = Gtk.Entry(text="#", activates_default=True)
+        d.set_extra_child(e)
+        d.add_response("cancel", _("Cancel"))
+        d.add_response("ok", _("Join"))
+        d.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("ok")
+
+        def done(dlg, resp):
+            t = e.get_text().strip()
+            if resp == "ok" and t and t != "#":
+                self.app.send_input(b.network.server, "/join " + t)
+        d.connect("response", done)
+        d.present(self)
+
+    def _on_close(self, *a):
+        w = self.app.settings.get("window") or {}
+        if not self.is_maximized():
+            w["width"], w["height"] = self.get_default_size()
+        w["maximized"] = self.is_maximized()
+        self.app.settings.set("window", w)
+        if self.buffer:
+            self.app.settings.set("last_buffer", [self.buffer.network.name, self.buffer.name])
+        return False
+
+
+def translate_ui(xml):
+    import re
+    from xml.sax.saxutils import escape
+    return re.sub(r'(<property name="title"[^>]*>)([^<]+)(</property>)',
+                  lambda m: m.group(1) + escape(_(m.group(2))) + m.group(3), xml)
+
+
+SHORTCUTS_UI = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkShortcutsWindow" id="help_overlay">
+    <property name="modal">True</property>
+    <child>
+      <object class="GtkShortcutsSection">
+        <property name="section-name">shortcuts</property>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title" translatable="yes">General</property>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;e</property><property name="title">Comic / text view</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;p</property><property name="title">Show or hide people</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;comma</property><property name="title">Preferences</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;q</property><property name="title">Quit</property></object></child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title" translatable="yes">Channels</property>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;Page_Down &lt;Alt&gt;Down</property><property name="title">Next channel</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;Page_Up &lt;Alt&gt;Up</property><property name="title">Previous channel</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Alt&gt;1...9</property><property name="title">Go to channel 1 to 9</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;j &lt;Alt&gt;a</property><property name="title">Next unread channel</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;w</property><property name="title">Leave / close channel</property></object></child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title" translatable="yes">Typing</property>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">Tab</property><property name="title">Complete nickname, channel or command</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">Up Down</property><property name="title">Earlier lines</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">Page_Up Page_Down</property><property name="title">Scroll</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;l</property><property name="title">Go to the input line</property></object></child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""

@@ -1,0 +1,9 @@
+simple 1
+body neutral b_neutral 0 0 133 210
+body happy b_happy 0 0 133 216
+body laugh b_laugh 0 0 133 211
+body sad b_sad 0 0 133 208
+body angry b_angry 0 0 133 209
+body surprised b_surprised 0 0 133 209
+body wink b_wink 0 0 133 206
+body bored b_bored 0 0 133 212

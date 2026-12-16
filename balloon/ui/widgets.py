@@ -1,0 +1,182 @@
+"""Smaller widgets: character portraits and the character picker, the input line."""
+from gi.repository import GObject, Gtk, Gdk
+
+from ..i18n import _
+
+COMMANDS = ["/join", "/part", "/msg", "/query", "/me", "/nick", "/topic", "/whois", "/mode", "/op", "/deop",
+            "/voice", "/devoice", "/kick", "/ban", "/invite", "/away", "/back", "/notice", "/ctcp", "/ping",
+            "/names", "/list", "/quote", "/close", "/clear", "/appear", "/connect", "/quit", "/help", "/cycle"]
+
+
+class Portrait(Gtk.DrawingArea):
+    """A character's face, as in the title panel."""
+
+    def __init__(self, app, look, size=24):
+        super().__init__(content_width=size, content_height=size)
+        self.app, self.look, self.size = app, look, size
+        self.set_draw_func(self._draw)
+
+    def set_look(self, look):
+        if look != self.look:
+            self.look = look
+            self.queue_draw()
+
+    def _draw(self, area, cr, w, h):
+        r = self.app.renderer
+        old = r.theme.paper, r.theme.ink
+        try:
+            r.draw_icon(cr, self.look, 0.5, 0.5, min(w, h) - 1)
+        except Exception:
+            pass
+        r.theme.paper, r.theme.ink = old
+
+
+class CharacterPicker(Gtk.Popover):
+    """A grid of all characters; emits 'picked' with the name."""
+    __gsignals__ = {"picked": (GObject.SignalFlags.RUN_FIRST, None, (str,))}
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=8, margin_bottom=8,
+                      margin_start=8, margin_end=8)
+        title = Gtk.Label(label=_("Your character"), xalign=0)
+        title.add_css_class("heading")
+        box.append(title)
+        flow = Gtk.FlowBox(max_children_per_line=6, min_children_per_line=4, selection_mode=Gtk.SelectionMode.NONE,
+                           row_spacing=4, column_spacing=4, homogeneous=True)
+        for name in app.library.names:
+            b = Gtk.Button(tooltip_text=name.capitalize())
+            b.add_css_class("flat")
+            v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            v.append(Portrait(app, name, 52))
+            lab = Gtk.Label(label=name.capitalize())
+            lab.add_css_class("caption")
+            v.append(lab)
+            b.set_child(v)
+            b.connect("clicked", self._on, name)
+            flow.append(b)
+        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_height=360,
+                                min_content_width=420, propagate_natural_height=True)
+        sw.set_child(flow)
+        box.append(sw)
+        self.set_child(box)
+
+    def _on(self, btn, name):
+        self.popdown()
+        self.emit("picked", name)
+
+
+class InputLine(Gtk.Entry):
+    """The line you type in: history (Up/Down), Tab completion of nicks,
+    channels and commands."""
+
+    def __init__(self, window):
+        super().__init__(hexpand=True, placeholder_text=_("Message"))
+        self.win = window
+        self.history = {}
+        self.hpos = {}
+        self.drafts = {}
+        self.completing = None
+        key = Gtk.EventControllerKey()
+        key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key.connect("key-pressed", self._on_key)
+        self.add_controller(key)
+        self.connect("activate", self._on_activate)
+        self.connect("changed", self._on_changed)
+
+    @property
+    def buf(self):
+        return self.win.buffer
+
+    def switch(self, old, new):
+        if old is not None:
+            self.drafts[id(old)] = self.get_text()
+        self.set_text(self.drafts.pop(id(new), "") if new is not None else "")
+        self.set_position(-1)
+        if new is not None:
+            self.set_placeholder_text(_("Message {name}").format(name=new.name) if new.kind != "server"
+                                      else _("Command for {name} (e.g. /join #channel)").format(name=new.label))
+
+    def _on_changed(self, *a):
+        if not getattr(self, "_completing_now", False):
+            self.completing = None
+
+    def _on_activate(self, *a):
+        text = self.get_text()
+        if not text.strip() or not self.buf:
+            return
+        h = self.history.setdefault(id(self.buf), [])
+        h.append(text)
+        del h[:-200]
+        self.hpos[id(self.buf)] = len(h)
+        self.set_text("")
+        for line in text.replace("\r", "").split("\n"):
+            if line.strip():
+                self.win.app.send_input(self.buf, line)
+
+    def _on_key(self, ctrl, keyval, keycode, state):
+        b = self.buf
+        if b is None:
+            return False
+        mods = state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SHIFT_MASK)
+        if keyval in (Gdk.KEY_Up, Gdk.KEY_Down) and not mods:
+            h = self.history.get(id(b), [])
+            if not h:
+                return True
+            pos = self.hpos.get(id(b), len(h))
+            pos = max(0, pos - 1) if keyval == Gdk.KEY_Up else min(len(h), pos + 1)
+            self.hpos[id(b)] = pos
+            self.set_text(h[pos] if pos < len(h) else "")
+            self.set_position(-1)
+            return True
+        if keyval in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down) and not mods:
+            self.win.page(-1 if keyval == Gdk.KEY_Page_Up else 1)
+            return True
+        if keyval == Gdk.KEY_Tab and not mods:
+            self.complete()
+            return True
+        return False
+
+    def complete(self):
+        b = self.buf
+        text = self.get_text()
+        pos = self.get_position()
+        if self.completing is None:
+            start = pos
+            while start > 0 and not text[start - 1].isspace():
+                start -= 1
+            word = text[start:pos]
+            if not word:
+                return
+            cands = []
+            lw = word.lower()
+            if word.startswith("/") and start == 0:
+                cands = [c for c in COMMANDS if c.startswith(lw)]
+            elif b.network.is_channel(word):
+                cands = sorted({x.name for x in b.network.buffers.values() if x.kind == "channel"
+                                and x.name.lower().startswith(lw)}, key=str.lower)
+            else:
+                recent = []
+                for line in reversed(b.lines[-300:]):
+                    if line.nick and line.nick not in recent and b.is_member(line.nick):
+                        recent.append(line.nick)
+                others = sorted((m.nick for m in b.members.values() if m.nick not in recent), key=str.lower)
+                if b.kind == "query":
+                    others.append(b.name)
+                cands = [n for n in recent + others if n.lower().startswith(lw) and not b.network.is_self(n)]
+            if not cands:
+                return
+            self.completing = (start, text[:start], text[pos:], cands, -1)
+        start, before, after, cands, i = self.completing
+        i = (i + 1) % len(cands)
+        word = cands[i]
+        if not word.startswith(("/", "#", "&")) and start == 0:
+            word += ": "
+        elif not after.startswith(" "):
+            word += " "
+        self._completing_now = True
+        self.set_text(before + word + after)
+        self.set_position(len(before + word))
+        self._completing_now = False
+        self.completing = (start, before, after, cands, i)

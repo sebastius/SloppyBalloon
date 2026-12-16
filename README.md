@@ -1,0 +1,146 @@
+# Balloon
+
+> **Written by AI.** This project, including its code, tools and documentation, was written
+> by an AI coding assistant, directed and tested by a human.
+>
+> **Pull requests are welcome**, also AI-assisted ones. If an AI helps you, keep it on a
+> short leash: small, focused changes, short commit messages and PR descriptions, no
+> walls of generated text, comments or summaries. Say what changed and why, and that's it.
+
+A modern IRC client for the GNOME desktop that can show every channel as a **comic strip**,
+the way **Microsoft Comic Chat** (1996) did, or as an ordinary IRC text window. You can switch
+between the two at any moment with one button (Ctrl+E). Balloon also connects to a
+**The Lounge** server, so you keep your networks, channels and history when your computer is off.
+
+It's the desktop sibling of the Comic Chat app for the WHY2025 badge and the
+cyd-comicchat project, and it uses the same comic engine and Microsoft's own
+Comic Chat art (released under the MIT licence). The art here is traced to vector
+outlines, so it stays sharp at any size and on HiDPI screens.
+
+| Comic view | Text view |
+|---|---|
+| ![Comic view](docs/comic.png) | ![Text view](docs/text.png) |
+
+## Features
+
+**IRC**
+- Multiple networks, TLS (with an option for self-signed certificates), SASL PLAIN,
+  server passwords, an alternative nickname, autojoin with channel keys and commands to run on connect.
+- IRCv3: `server-time`, `multi-prefix`, `away-notify`, `account-notify`, `extended-join`,
+  `chghost`, `message-tags`; ISUPPORT (prefixes, channel types, case mapping).
+- Flood control, ping timeouts and automatic reconnects with back-off.
+- Commands: `/join /part /cycle /msg /query /me /notice /nick /topic /whois /mode /op /deop
+  /voice /devoice /kick /ban /invite /away /back /names /ctcp /ping /list /quote /close /clear
+  /appear /connect /quit /help`; anything else is sent to the server as is.
+- mIRC colours and formatting, clickable links, nickname colours, highlights and extra
+  highlight words, desktop notifications, plain-text logs, Tab completion and input history.
+- Passwords and The Lounge's session token are kept in the GNOME keyring (libsecret).
+
+**The Lounge (v4)**
+- Log in with your The Lounge user name and password once; after that only a session token is kept.
+- All networks and channels of your account, with history, unread counts and member lists.
+
+**Comic view**
+- All 31 Comic Chat characters; pick your own from the input bar, or with `/appear <name>`.
+  Other people get a character based on their nickname, and the `# Appears as …` protocol
+  of the original Comic Chat is understood and sent.
+- Expressions and gestures come from the text with Comic Chat's own rules (plus Dutch rules and
+  optional extra ones like `:D`, `\o/`, `idk`): `lol` laughs, `:)` smiles, CAPS shout,
+  "hi" waves, "(…)" becomes a thought balloon, `/me` a caption.
+- Comic Chat's panel layout: a camera that zooms in on whoever is speaking, balloons in reading
+  order, hyphenation (Dutch and English), a title panel with the cast, name tags.
+- Backgrounds per channel, paper themes (classic, newsprint, sepia, blue), lettering size.
+
+**Desktop**
+- GTK 4 and libadwaita: follows the system's light or dark style, adaptive layout for narrow
+  windows, keyboard shortcuts (press Ctrl+? to see them all).
+- Text themes: Adwaita, Solarized, Gruvbox, Nord, Dracula, mIRC, green terminal, comic paper;
+  any font.
+- English and Dutch (follows your system language, or choose it in Preferences).
+
+## Installing
+
+Balloon is written in Python with PyGObject. It needs **GNOME 46 or newer** (libadwaita 1.5).
+
+### 1. Install the dependencies
+
+Ubuntu 24.04+ / Debian 13+:
+
+```sh
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 \
+    gir1.2-rsvg-2.0 gir1.2-soup-3.0 gir1.2-secret-1
+```
+
+Fedora 40+:
+
+```sh
+sudo dnf install python3-gobject python3-cairo gtk4 libadwaita librsvg2 libsoup3 libsecret
+```
+
+Arch:
+
+```sh
+sudo pacman -S python-gobject python-cairo gtk4 libadwaita librsvg libsoup3 libsecret
+```
+
+### 2. Run it
+
+Straight from this folder:
+
+```sh
+./bin/balloon
+```
+
+Or install it for your user (into `~/.local`, no root needed), so it shows up in Activities:
+
+```sh
+./install.sh            # and ./install.sh --uninstall to remove it again
+```
+
+### Flatpak
+
+A Flatpak manifest is included. It uses the GNOME 48 runtime, which already has everything Balloon needs:
+
+```sh
+flatpak install flathub org.gnome.Platform//48 org.gnome.Sdk//48
+flatpak-builder --user --install --force-clean build io.github.sebastius.Balloon.yml
+flatpak run io.github.sebastius.Balloon
+```
+
+## Using it
+
+- **Add a network** with the **+** button: an IRC server, or your The Lounge account
+  (e.g. `https://lounge.example.org`).
+- **Ctrl+E** switches the current channel between the comic and text views. The choice is
+  remembered per channel; the default for new channels is in Preferences → Comic.
+- Click your character in the input bar to choose who you are in the comic.
+- The channel menu (⋮) has the background, clear, leave and network options.
+- Settings are in `~/.config/balloon/settings.json`; logs (if turned on) in
+  `~/.local/share/balloon/logs`.
+
+## Project layout
+
+```
+balloon/
+  app.py            application: settings, networks, notifications, logs
+  model.py          networks, buffers, lines, members
+  irc/              IRC protocol and connection
+  lounge.py         The Lounge (socket.io) client
+  comic/            comic engine: rules, layout, hyphenation, rendering, art
+  ui/               GTK windows: main window, text and comic views, preferences
+  data/             art, fonts, hyphenation patterns, icons, desktop files
+tools/
+  vectorize_art.py  converts the Comic Chat bitmaps to vector art (potrace)
+```
+
+The art in `balloon/data/art` was made with `tools/vectorize_art.py` from the PNG files of
+cyd-comicchat (which come from Microsoft's original `.avb`/`.bgb` files); it needs `potrace`
+and Pillow.
+
+## Licence
+
+Balloon is MIT licensed (see `LICENSE`). The Comic Chat art and behaviour come from
+[Microsoft Comic Chat](https://github.com/microsoft/comic-chat) (MIT), the lettering font is
+Comic Relief (SIL OFL 1.1), and the hyphenation patterns come from hyph-utf8.
+See `THIRD_PARTY_NOTICES.md` for details. "Microsoft" and "Comic Chat" are trademarks of
+Microsoft Corporation; this is an independent fan project, not affiliated with or endorsed by Microsoft.

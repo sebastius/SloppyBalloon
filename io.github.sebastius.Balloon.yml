@@ -1,0 +1,35 @@
+# Build and install with:
+#   flatpak install flathub org.gnome.Platform//48 org.gnome.Sdk//48
+#   flatpak-builder --user --install --force-clean build io.github.sebastius.Balloon.yml
+#   flatpak run io.github.sebastius.Balloon
+id: io.github.sebastius.Balloon
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+command: balloon
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.secrets
+modules:
+  - name: balloon
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/share/balloon
+      - cp -r balloon /app/share/balloon/
+      - find /app/share/balloon -name __pycache__ -prune -exec rm -rf {} +
+      - install -Dm755 bin/balloon /app/bin/balloon
+      - install -Dm644 balloon/data/io.github.sebastius.Balloon.desktop -t /app/share/applications
+      - install -Dm644 balloon/data/io.github.sebastius.Balloon.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 balloon/data/icons/hicolor/scalable/apps/io.github.sebastius.Balloon.svg -t /app/share/icons/hicolor/scalable/apps
+    sources:
+      - type: dir
+        path: .
+        skip:
+          - build
+          - .flatpak-builder
+          - repo

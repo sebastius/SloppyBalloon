@@ -1,0 +1,19 @@
+simple 0
+torsofirst 1
+face neutral f_neutral -96 -108 10 27
+face happy f_happy -97 -108 10 28
+face laugh f_laugh -97 -112 8 38
+face sad f_sad -96 -110 10 26
+face angry f_angry -96 -108 12 30
+face surprised f_surprised -96 -110 10 26
+face wink f_wink -97 -103 4 26
+face bored f_bored -95 -105 7 29
+torso neutral t_neutral -93 -26
+torso laugh t_laugh -77 -22
+torso angry t_angry -66 -6
+torso surprised t_surprised -87 -20
+torso wink t_wink -87 -20
+torso bored t_bored -125 -30
+torso wave t_wave -77 -22
+torso self t_self -83 -25
+torso point t_point -62 -23
