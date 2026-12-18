@@ -1,5 +1,7 @@
-# A version tag (v1.2.3) builds the Flatpak, publishes the signed repository and install page on
-# GitHub Pages, and attaches the single-file bundle to a GitHub release.
+# A version tag (v1.2.3) builds the Flatpak for x86_64 and aarch64, publishes one signed repository
+# with both, and the install page, on GitHub Pages, and attaches the bundles to a GitHub release.
+# Started by hand, it does the same for the version on main and adds the bundles to that version's
+# release if there is one.
 name: Release
 
 on:
@@ -17,18 +19,76 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  version:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          v=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' balloon/app.py)
+          case "$GITHUB_REF" in
+            refs/tags/*) [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "balloon/app.py is at $v, the tag is $GITHUB_REF_NAME"; exit 1; } ;;
+          esac
+          grep -q "<release version=\"$v\"" balloon/data/io.github.sebastius.SloppyBalloon.metainfo.xml ||
+            { echo "the metainfo has no release $v"; exit 1; }
+          echo "version=$v" >> $GITHUB_OUTPUT
+
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Flatpak, the builder and the GNOME SDK
+      - name: Install Flatpak and the GNOME SDK
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           runtime=$(sed -n "s/^runtime-version: *'\{0,1\}\([0-9.]*\)'\{0,1\}/\1/p" io.github.sebastius.SloppyBalloon.yml)
           flatpak install --user -y --noninteractive flathub org.gnome.Platform//$runtime org.gnome.Sdk//$runtime
+
+      - name: Build
+        env:
+          FLATPAK_BUILDER: flatpak-builder
+        run: |
+          flatpak/build-release.sh build "${{ needs.version.outputs.version }}" "$RUNNER_TEMP/out"
+          tar -C "$RUNNER_TEMP/out" -cf "$RUNNER_TEMP/repo-${{ matrix.arch }}.tar" repo
+          mv "$RUNNER_TEMP"/out/SloppyBalloon-*.flatpak "$RUNNER_TEMP/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/repo-${{ matrix.arch }}.tar
+            ${{ runner.temp }}/SloppyBalloon-*.flatpak
+          retention-days: 3
+
+  site:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Flatpak and ostree
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak ostree
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/builds
+          merge-multiple: true
 
       - name: Signing key
         env:
@@ -40,27 +100,28 @@ jobs:
           echo "GNUPGHOME=$GNUPGHOME" >> $GITHUB_ENV
           echo "GPG_KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')" >> $GITHUB_ENV
 
-      - name: Version
+      - name: One signed repository for all architectures
         run: |
-          v=${GITHUB_REF_NAME#v}
-          case "$GITHUB_REF" in refs/tags/*) ;; *) v=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' balloon/app.py) ;; esac
-          grep -q "VERSION = \"$v\"" balloon/app.py || { echo "balloon/app.py is not at version $v"; exit 1; }
-          grep -q "<release version=\"$v\"" balloon/data/io.github.sebastius.SloppyBalloon.metainfo.xml ||
-            { echo "the metainfo has no release $v"; exit 1; }
-          echo "VERSION=$v" >> $GITHUB_ENV
+          cd "$RUNNER_TEMP/builds"
+          repos=""
+          for t in repo-*.tar; do
+            d=${t%.tar}; mkdir "$d"; tar -C "$d" -xf "$t"; repos="$repos $PWD/$d/repo"
+          done
+          "$GITHUB_WORKSPACE/flatpak/build-release.sh" site "$VERSION" "$RUNNER_TEMP/out" $repos
 
-      - name: Build
-        env:
-          FLATPAK_BUILDER: flatpak-builder
-        run: flatpak/build-release.sh "$VERSION" "$RUNNER_TEMP/out"
-
-      - name: Release with the bundle
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Release with the bundles
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          bundles=$(ls "$RUNNER_TEMP"/builds/SloppyBalloon-*.flatpak)
+          if [ "${GITHUB_REF_TYPE}" != tag ]; then
+            if gh release view "v$VERSION" >/dev/null 2>&1; then
+              gh release upload "v$VERSION" --clobber $bundles
+            fi
+            exit 0
+          fi
           notes=$(python3 - <<'EOF'
-          import os, re, xml.etree.ElementTree as ET
+          import os, xml.etree.ElementTree as ET
           v = os.environ["VERSION"]
           root = ET.parse("balloon/data/io.github.sebastius.SloppyBalloon.metainfo.xml").getroot()
           rel = root.find(f"releases/release[@version='{v}']/description")
@@ -75,16 +136,15 @@ jobs:
           )
           notes="$notes
 
-          Install from https://sebastius.github.io/SloppyBalloon/ (updates through GNOME Software or \`flatpak update\`), or download the bundle below and open it with GNOME Software."
-          gh release create "$GITHUB_REF_NAME" --title "Sloppy Balloon $VERSION" --notes "$notes" \
-            "$RUNNER_TEMP"/out/SloppyBalloon-*.flatpak
+          Install from https://sebastius.github.io/SloppyBalloon/ (updates through GNOME Software or \`flatpak update\`), or download the bundle for your computer below (x86_64 for most PCs, aarch64 for ARM) and open it with GNOME Software."
+          gh release create "$GITHUB_REF_NAME" --title "Sloppy Balloon $VERSION" --notes "$notes" $bundles
 
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ${{ runner.temp }}/out/site
 
   pages:
-    needs: build
+    needs: site
     runs-on: ubuntu-24.04
     environment:
       name: github-pages

@@ -84,7 +84,8 @@ flatpak install --user https://sebastius.github.io/SloppyBalloon/io.github.sebas
 ```
 
 That adds the site as a signed Flatpak repository, so updates come with `flatpak update` or
-GNOME Software; the GNOME runtime comes from Flathub. Each
+GNOME Software; the GNOME runtime comes from Flathub. There are builds for x86_64 and aarch64
+(ARM). Each
 [release](https://github.com/sebastius/SloppyBalloon/releases) also has a single `.flatpak` file.
 
 ### From source
