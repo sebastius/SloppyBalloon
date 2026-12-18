@@ -61,6 +61,19 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.1.0" date="2026-12-18">
+      <description>
+        <p>Files, previews and mentions.</p>
+        <ul>
+          <li>Send files and pictures: paste, drop or use the paperclip; uploaded to The Lounge's own uploader, catbox.moe or Litterbox</li>
+          <li>Picture and link previews (off by default); clickable links and picture panels in the comic</li>
+          <li>A list of your mentions from all channels; balloons that mention you are tinted</li>
+          <li>Joins and parts folded into one line; wrapped lines line up with the message</li>
+          <li>Drag the width of the channel and member lists; zoom text and comic; hide the channel list</li>
+          <li>Fixed: quiet IRC connections were dropped after 30 seconds; notifications now open their channel and go away once seen</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-16">
       <description>
         <p>First release.</p>

@@ -33,3 +33,5 @@ modules:
           - build
           - .flatpak-builder
           - repo
+          - .git
+          - docs

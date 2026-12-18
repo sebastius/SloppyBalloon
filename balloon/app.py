@@ -17,7 +17,7 @@ from .i18n import _  # noqa: E402
 from .model import Buffer  # noqa: E402
 
 APP_ID = "io.github.sebastius.SloppyBalloon"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DATA = os.path.join(os.path.dirname(__file__), "data")
 MAX_MENTIONS = 200
 

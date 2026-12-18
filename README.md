@@ -76,9 +76,22 @@ The screenshots are made by `tools/screenshots.py` from a made-up channel.
 
 ## Installing
 
+The easy way is the Flatpak from **<https://sebastius.github.io/SloppyBalloon/>**: click *Install*
+(GNOME Software opens it), or in a terminal:
+
+```sh
+flatpak install --user https://sebastius.github.io/SloppyBalloon/io.github.sebastius.SloppyBalloon.flatpakref
+```
+
+That adds the site as a signed Flatpak repository, so updates come with `flatpak update` or
+GNOME Software; the GNOME runtime comes from Flathub. Each
+[release](https://github.com/sebastius/SloppyBalloon/releases) also has a single `.flatpak` file.
+
+### From source
+
 Sloppy Balloon is written in Python with PyGObject. It needs **GNOME 46 or newer** (libadwaita 1.5).
 
-### 1. Install the dependencies
+#### 1. Install the dependencies
 
 Ubuntu 24.04+ / Debian 13+:
 
@@ -99,7 +112,7 @@ Arch:
 sudo pacman -S python-gobject python-cairo gtk4 libadwaita librsvg libsoup3 libsecret
 ```
 
-### 2. Run it
+#### 2. Run it
 
 Straight from this folder:
 
@@ -113,7 +126,7 @@ Or install it for your user (into `~/.local`, no root needed), so it shows up in
 ./install.sh            # and ./install.sh --uninstall to remove it again
 ```
 
-### Flatpak
+#### Building the Flatpak yourself
 
 A Flatpak manifest is included. It uses the GNOME 51 runtime, which already has everything Sloppy Balloon needs:
 
@@ -122,6 +135,10 @@ flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51
 flatpak-builder --user --install --force-clean build io.github.sebastius.SloppyBalloon.yml
 flatpak run io.github.sebastius.SloppyBalloon
 ```
+
+A version tag (`v1.2.3`, matching `VERSION` in `balloon/app.py` and a release in the metainfo)
+makes GitHub Actions build the Flatpak with `flatpak/build-release.sh`, publish the signed
+repository and install page on GitHub Pages and attach the bundle to a release.
 
 ## Using it
 

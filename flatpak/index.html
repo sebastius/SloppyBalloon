@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sloppy Balloon</title>
+<link rel="icon" href="icon.svg">
+<style>
+  :root { color-scheme: light dark; --accent: #c0306f; --card: rgba(127,127,127,.1); }
+  body { font: 16px/1.55 Cantarell, "Noto Sans", system-ui, sans-serif; margin: 0; padding: 32px 20px 64px; }
+  main { max-width: 760px; margin: 0 auto; }
+  header { display: flex; gap: 20px; align-items: center; }
+  header img { width: 96px; height: 96px; }
+  h1 { margin: 0; font-size: 2.2em; }
+  .lead { margin: 4px 0 0; opacity: .8; }
+  h2 { margin-top: 40px; font-size: 1.25em; }
+  .button { display: inline-block; background: var(--accent); color: #fff; text-decoration: none;
+            padding: 10px 22px; border-radius: 999px; font-weight: bold; margin: 8px 12px 8px 0; }
+  .button.secondary { background: var(--card); color: inherit; }
+  pre { background: var(--card); padding: 12px 14px; border-radius: 10px; overflow-x: auto; font-size: .9em; }
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; }
+  .shots img { width: 100%; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+  .note { background: var(--card); padding: 12px 16px; border-radius: 10px; font-size: .95em; }
+  footer { margin-top: 48px; opacity: .7; font-size: .9em; }
+  @media (max-width: 560px) { .shots { grid-template-columns: 1fr; } header img { width: 64px; height: 64px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.svg" alt="">
+    <div>
+      <h1>Sloppy Balloon</h1>
+      <p class="lead">An IRC client for GNOME that can show every channel as a comic strip, the way
+        Microsoft Comic Chat did in 1996. Version @VERSION@.</p>
+    </div>
+  </header>
+
+  <h2>Install</h2>
+  <p>Sloppy Balloon is a Flatpak. Click the button to install it with GNOME Software (or your
+    software centre); updates then arrive like those of any other app.</p>
+  <a class="button" href="@APP@.flatpakref">Install Sloppy Balloon</a>
+  <a class="button secondary" href="https://github.com/sebastius/SloppyBalloon/releases/latest">Download a bundle</a>
+
+  <p>Or in a terminal:</p>
+  <pre>flatpak install --user https://sebastius.github.io/SloppyBalloon/@APP@.flatpakref</pre>
+  <p>That adds this site as a Flatpak repository called <code>sloppy-balloon</code> (signed with
+    <a href="sloppy-balloon.gpg">this key</a>) and the GNOME runtime from Flathub if you don't have
+    it yet. Update with <code>flatpak update</code>; remove with
+    <code>flatpak uninstall @APP@</code>.</p>
+
+  <div class="shots">
+    <img src="https://raw.githubusercontent.com/sebastius/SloppyBalloon/main/docs/screenshot-comic-light.png" alt="A channel as a comic strip">
+    <img src="https://raw.githubusercontent.com/sebastius/SloppyBalloon/main/docs/screenshot-text-dark.png" alt="The same channel as text, dark style">
+  </div>
+
+  <h2>About</h2>
+  <p>Connect to IRC networks or to your The Lounge account. Switch any channel between a comic
+    strip and plain text with Ctrl+E. Send files and pictures, see link previews, and find every
+    mention of you in one list.</p>
+  <p class="note">Sloppy Balloon was written largely with AI (Claude), hence the name. The source
+    code is on <a href="https://github.com/sebastius/SloppyBalloon">GitHub</a>; please report
+    problems there.</p>
+
+  <footer>The Comic Chat art and behaviour come from Microsoft Comic Chat, which Microsoft released
+    under the MIT licence. "Microsoft" and "Comic Chat" are trademarks of Microsoft Corporation; this
+    is an independent fan project, not affiliated with or endorsed by Microsoft.</footer>
+</main>
+</body>
+</html>
