@@ -2,9 +2,10 @@
 flood control, reconnects, CTCP, and the usual /commands."""
 import base64
 import platform
+import sys
 import time
 
-from gi.repository import Gio, GLib
+from gi.repository import Gio, GLib, GObject
 
 from .. import model
 from ..i18n import _
@@ -74,6 +75,10 @@ class IrcConnection:
     def words(self):
         return self.app.settings.get("highlight_words", []) if self.app else []
 
+    def trace(self, text):
+        """Connection events on stderr, to follow a flaky connection."""
+        print(time.strftime("%Y-%m-%d %H:%M:%S"), f"[{self.net.name}]", text, file=sys.stderr, flush=True)
+
     def info(self, text, buf=None, kind=model.INFO, nick=""):
         (buf or self.net.server).add(Line(kind, nick, text))
 
@@ -100,8 +105,10 @@ class IrcConnection:
         client.set_tls(tls)
         client.set_timeout(30)
         if tls and not self.cfg.get("verify_tls", True):
-            client.connect("event", self._on_client_event)
+            # SocketClient.connect() is a method of its own: connect the signal through GObject
+            GObject.Object.connect(client, "event", self._on_client_event)
         self.cancel = Gio.Cancellable()
+        self.trace(f"connecting to {host}:{port}{' (TLS)' if tls else ''}")
         client.connect_to_host_async(host, port, self.cancel, self._on_connected)
 
     def _on_client_event(self, client, event, connectable, conn):
@@ -114,9 +121,13 @@ class IrcConnection:
         except GLib.Error as e:
             self.conn = None
             if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
+                self.trace(f"cannot connect: {e.message}")
                 self.info(_("Cannot connect: {err}").format(err=e.message), kind=model.ERROR)
                 self._schedule_reconnect()
             return
+        # the 30 s timeout is for connecting only: Gio would also apply it to every read and drop a
+        # quiet connection; _ping_check finds a dead one
+        self.conn.get_socket().set_timeout(0)
         self.inp = Gio.DataInputStream.new(self.conn.get_input_stream())
         self.inp.set_newline_type(Gio.DataStreamNewlineType.ANY)
         self.out = self.conn.get_output_stream()
@@ -173,6 +184,7 @@ class IrcConnection:
             return
         delay = self.backoff
         self.backoff = min(self.backoff * 2, 120)
+        self.trace(f"reconnecting in {delay} s")
         self.info(_("Reconnecting in {n} seconds…").format(n=delay))
         self.net.set_status(False, _("Waiting to reconnect"))
 
@@ -184,6 +196,7 @@ class IrcConnection:
 
     def _lost(self, why):
         if self.conn:
+            self.trace(f"connection lost: {why} (last data {time.monotonic() - self.last_rx:.0f} s ago)")
             self.info(_("Connection lost: {why}").format(why=why), kind=model.ERROR)
         self._close()
 
@@ -192,9 +205,11 @@ class IrcConnection:
             self.ping_id = 0
             return False
         idle = time.monotonic() - self.last_rx
+        if idle > 60 and not self.pinged:
+            self.trace(f"quiet for {idle:.0f} s, sending PING")
         if idle > 240:
             self._lost(_("no answer from the server"))
-        elif idle > 90 and not self.pinged:
+        elif idle > 60 and not self.pinged:
             self.pinged = True
             self.send_now("PING :balloon")
         return True
@@ -362,6 +377,7 @@ class IrcConnection:
         p = m.params
         text = " ".join(p[1:])
         if n == 1:
+            self.trace("logged in")
             self.registered = True
             self.backoff = 5
             self.net.nick = p[0]
@@ -662,6 +678,7 @@ class IrcConnection:
         pass
 
     def on_ERROR(self, m):
+        self.trace(f"server says: {m.param(0)}")
         self.info(m.param(0), kind=model.ERROR)
 
     # ------------------------------------------------------------ outgoing
