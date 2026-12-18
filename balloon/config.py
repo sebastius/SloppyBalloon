@@ -1,7 +1,8 @@
-"""Settings and networks (~/.config/balloon/settings.json). Passwords and tokens go
+"""Settings and networks (~/.config/sloppy-balloon/settings.json). Passwords and tokens go
 to the GNOME keyring (libsecret) when it is there, else into the file (mode 600)."""
 import json
 import os
+import shutil
 import uuid
 
 from gi.repository import GLib
@@ -10,9 +11,10 @@ try:
     import gi
     gi.require_version("Secret", "1")
     from gi.repository import Secret
-    SCHEMA = Secret.Schema.new("io.github.sebastius.Balloon", Secret.SchemaFlags.NONE,
-                               {"network": Secret.SchemaAttributeType.STRING,
-                                "field": Secret.SchemaAttributeType.STRING})
+    _ATTRS = {"network": Secret.SchemaAttributeType.STRING, "field": Secret.SchemaAttributeType.STRING}
+    SCHEMA = Secret.Schema.new("io.github.sebastius.SloppyBalloon", Secret.SchemaFlags.NONE, _ATTRS)
+    # secrets stored before the app was renamed; moved to SCHEMA when found
+    OLD_SCHEMA = Secret.Schema.new("io.github.sebastius.Balloon", Secret.SchemaFlags.NONE, _ATTRS)
 except (ImportError, ValueError):
     Secret = None
 
@@ -55,15 +57,31 @@ DEFAULTS = {
 }
 
 
+DIR, OLD_DIR = "sloppy-balloon", "balloon"   # the app was called Balloon before
+
+
 def config_dir():
-    d = os.path.join(GLib.get_user_config_dir(), "balloon")
+    d = os.path.join(GLib.get_user_config_dir(), DIR)
+    old = os.path.join(GLib.get_user_config_dir(), OLD_DIR)
+    if not os.path.exists(d) and os.path.isfile(os.path.join(old, "settings.json")):
+        try:
+            os.rename(old, d)
+        except OSError:
+            pass
     os.makedirs(d, exist_ok=True)
     return d
 
 
 def data_dir():
-    d = os.path.join(GLib.get_user_data_dir(), "balloon")
+    d = os.path.join(GLib.get_user_data_dir(), DIR)
     os.makedirs(d, exist_ok=True)
+    # only the logs: the old folder may also hold the code of an install.sh install
+    old_logs, logs = os.path.join(GLib.get_user_data_dir(), OLD_DIR, "logs"), os.path.join(d, "logs")
+    if os.path.isdir(old_logs) and not os.path.exists(logs):
+        try:
+            shutil.move(old_logs, logs)
+        except OSError:
+            pass
     return d
 
 
@@ -131,8 +149,13 @@ class Settings:
     def _load_secrets(self, n):
         for f in SECRET_FIELDS:
             if n.pop(f + "_in_keyring", False) and not n.get(f) and self.keyring:
+                attrs = {"network": n["id"], "field": f}
                 try:
-                    v = Secret.password_lookup_sync(SCHEMA, {"network": n["id"], "field": f}, None)
+                    v = Secret.password_lookup_sync(SCHEMA, attrs, None)
+                    if not v:
+                        v = Secret.password_lookup_sync(OLD_SCHEMA, attrs, None)
+                        if v and self._store_secret(n["id"], f, v):
+                            Secret.password_clear_sync(OLD_SCHEMA, attrs, None)
                 except GLib.Error:
                     v = None
                     self.keyring = False
@@ -142,10 +165,11 @@ class Settings:
     def forget_secrets(self, nid):
         if self.keyring:
             for f in SECRET_FIELDS:
-                try:
-                    Secret.password_clear_sync(SCHEMA, {"network": nid, "field": f}, None)
-                except GLib.Error:
-                    pass
+                for schema in (SCHEMA, OLD_SCHEMA):
+                    try:
+                        Secret.password_clear_sync(schema, {"network": nid, "field": f}, None)
+                    except GLib.Error:
+                        pass
 
     # ------------------------------------------------------------ networks
     @property

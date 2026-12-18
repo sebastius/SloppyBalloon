@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sebastius.SloppyBalloon</id>
+  <name>Sloppy Balloon</name>
+  <summary>Chat on IRC, as text or as a comic strip</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.sebastius">
+    <name>sebastius</name>
+  </developer>
+  <description>
+    <p>
+      An IRC client for GNOME that can show every channel as a comic strip, the way
+      Microsoft Comic Chat did in 1996, or as an ordinary IRC text window. One button
+      switches between the two.
+    </p>
+    <p>
+      Faces and gestures follow from what people write: “lol” laughs, a smiley smiles,
+      capitals shout and text between brackets becomes a thought balloon. It uses
+      Comic Chat’s own characters and art, released by Microsoft under the MIT licence.
+    </p>
+    <ul>
+      <li>Multiple networks, TLS, SASL and automatic reconnects</li>
+      <li>Logs in to a The Lounge server, with its networks, channels and history</li>
+      <li>A dark comic strip that follows the system style</li>
+      <li>Text themes, nickname colours, highlights and notifications</li>
+      <li>English and Dutch</li>
+    </ul>
+    <p>Written by AI, directed and tested by a human.</p>
+  </description>
+  <launchable type="desktop-id">io.github.sebastius.SloppyBalloon.desktop</launchable>
+  <url type="homepage">https://github.com/sebastius/sloppy-balloon</url>
+  <url type="bugtracker">https://github.com/sebastius/sloppy-balloon/issues</url>
+  <url type="vcs-browser">https://github.com/sebastius/sloppy-balloon</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/sebastius/sloppy-balloon/main/docs/screenshot-comic-light.png</image>
+      <caption>A channel as a comic strip</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/sebastius/sloppy-balloon/main/docs/screenshot-comic-dark.png</image>
+      <caption>The comic strip in dark mode</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/sebastius/sloppy-balloon/main/docs/screenshot-text-light.png</image>
+      <caption>The same channel as text</caption>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#ffd6ef</color>
+    <color type="primary" scheme_preference="dark">#530038</color>
+  </branding>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <releases>
+    <release version="1.0.0" date="2026-12-16">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

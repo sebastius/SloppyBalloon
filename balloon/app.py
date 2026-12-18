@@ -16,7 +16,7 @@ from .comic.render import Renderer, Theme  # noqa: E402
 from .i18n import _  # noqa: E402
 from .model import Buffer  # noqa: E402
 
-APP_ID = "io.github.sebastius.Balloon"
+APP_ID = "io.github.sebastius.SloppyBalloon"
 VERSION = "1.0.0"
 DATA = os.path.join(os.path.dirname(__file__), "data")
 COMIC_EVENTS = {model.JOIN, model.PART, model.QUIT, model.NICK}
@@ -47,10 +47,10 @@ class App(Adw.Application):
         self.cast = engine.Cast(self.library.names, me if me in self.library.names else None)
         self.cast.listeners.append(self._on_look_changed)
         self.renderer = Renderer(library=self.library)
+        self.apply_color_scheme()   # first: a dark comic follows the app's style
         self._apply_comic_settings()
         self.session = model.Session()
         self.session.connect("network-added", lambda s, n: self._watch_network(n))
-        self.apply_color_scheme()
         Adw.StyleManager.get_default().connect("notify::dark", lambda *a: self.restyle())
         for name, fn, accel in (("preferences", self.show_preferences, None),
                                 ("add-network", lambda *a: self.add_network_dialog(), None),

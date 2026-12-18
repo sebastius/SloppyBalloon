@@ -19,7 +19,10 @@ outlines, so it stays sharp at any size and on HiDPI screens.
 
 | Comic view | Text view |
 |---|---|
-| ![Comic view](docs/comic.png) | ![Text view](docs/text.png) |
+| ![Comic view](docs/screenshot-comic-light.png) | ![Text view](docs/screenshot-text-light.png) |
+| ![Comic view, dark](docs/screenshot-comic-dark.png) | ![Text view, dark](docs/screenshot-text-dark.png) |
+
+The screenshots are made by `tools/screenshots.py` from a made-up channel.
 
 ## Features
 
@@ -88,7 +91,7 @@ sudo pacman -S python-gobject python-cairo gtk4 libadwaita librsvg libsoup3 libs
 Straight from this folder:
 
 ```sh
-./bin/balloon
+./bin/sloppy-balloon
 ```
 
 Or install it for your user (into `~/.local`, no root needed), so it shows up in Activities:
@@ -99,12 +102,12 @@ Or install it for your user (into `~/.local`, no root needed), so it shows up in
 
 ### Flatpak
 
-A Flatpak manifest is included. It uses the GNOME 48 runtime, which already has everything Sloppy Balloon needs:
+A Flatpak manifest is included. It uses the GNOME 50 runtime, which already has everything Sloppy Balloon needs:
 
 ```sh
-flatpak install flathub org.gnome.Platform//48 org.gnome.Sdk//48
-flatpak-builder --user --install --force-clean build io.github.sebastius.Balloon.yml
-flatpak run io.github.sebastius.Balloon
+flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
+flatpak-builder --user --install --force-clean build io.github.sebastius.SloppyBalloon.yml
+flatpak run io.github.sebastius.SloppyBalloon
 ```
 
 ## Using it
@@ -115,8 +118,10 @@ flatpak run io.github.sebastius.Balloon
   remembered per channel; the default for new channels is in Preferences → Comic.
 - Click your character in the input bar to choose who you are in the comic.
 - The channel menu (⋮) has the background, clear, leave and network options.
-- Settings are in `~/.config/balloon/settings.json`; logs (if turned on) in
-  `~/.local/share/balloon/logs`.
+- Settings are in `~/.config/sloppy-balloon/settings.json`; logs (if turned on) in
+  `~/.local/share/sloppy-balloon/logs`.
+  Settings, logs and saved passwords of the app's earlier name (Balloon) are moved over on
+  the first start.
 
 ## Project layout
 
@@ -131,6 +136,7 @@ balloon/
   data/             art, fonts, hyphenation patterns, icons, desktop files
 tools/
   vectorize_art.py  converts the Comic Chat bitmaps to vector art (potrace)
+  screenshots.py    makes the screenshots in docs/ from a made-up channel
 ```
 
 The art in `balloon/data/art` was made with `tools/vectorize_art.py` from the PNG files of
