@@ -35,6 +35,8 @@ DEFAULTS = {
     "show_channels": True,
     "show_motd": True,
     "comic_panels_per_row": 2,
+    "channels_width": None,   # dragged by the user; None: libadwaita's default
+    "members_width": None,
     "comic_font": "Comic Relief",
     "comic_font_size": 11.0,
     "comic_theme": "classic",

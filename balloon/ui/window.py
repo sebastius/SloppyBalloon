@@ -1,5 +1,5 @@
 """The main window."""
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango
 
 from ..i18n import _
 from ..irc import protocol
@@ -42,6 +42,7 @@ class BufferPage(Gtk.Stack):
 
 
 MAX_UPLOAD = 200 * 1024 * 1024
+TEXT_SIZE = 11   # pt: 100% in the zoom of the text view
 
 
 def _mention_time(t):
@@ -102,7 +103,8 @@ class Window(Adw.ApplicationWindow):
         hb.pack_start(self.channels_btn)
         hb.pack_start(vbox)
         self.members_btn = Gtk.ToggleButton(icon_name="system-users-symbolic", tooltip_text=_("People (Ctrl+P)"))
-        self.buf_menu = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text=_("Channel menu"))
+        self.buf_menu = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text=_("Channel menu"),
+                                       menu_model=Gio.Menu())
         self.buf_menu.connect("notify::active", self._on_buf_menu)
         hb.pack_end(self.buf_menu)
         hb.pack_end(self.members_btn)
@@ -154,9 +156,9 @@ class Window(Adw.ApplicationWindow):
 
         self.members = MemberList(self)
         self.split = Adw.OverlaySplitView(sidebar_position=Gtk.PackType.END, content=self.stack,
-                                          sidebar=self.members,
                                           min_sidebar_width=180, max_sidebar_width=260,
                                           show_sidebar=app.settings.get("show_members"))
+        self.split.set_sidebar(self._resizable(self.split, self.members, "members_width", -1, 140, 420))
         self.members_btn.bind_property("active", self.split, "show-sidebar",
                                        GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
         self.split.connect("notify::show-sidebar", self._on_members_shown)
@@ -172,8 +174,9 @@ class Window(Adw.ApplicationWindow):
         tv.set_content(main)
         tv.add_bottom_bar(ibox)
         tv.set_bottom_bar_style(Adw.ToolbarStyle.RAISED)
-        self.nav = Adw.OverlaySplitView(sidebar=side_tv, content=tv, min_sidebar_width=200, max_sidebar_width=280,
+        self.nav = Adw.OverlaySplitView(content=tv, min_sidebar_width=200, max_sidebar_width=280,
                                         show_sidebar=app.settings.get("show_channels"))
+        self.nav.set_sidebar(self._resizable(self.nav, side_tv, "channels_width", 1, 160, 480))
         self.channels_btn.bind_property("active", self.nav, "show-sidebar",
                                         GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
         self.nav.connect("notify::show-sidebar", self._on_channels_shown)
@@ -208,6 +211,9 @@ class Window(Adw.ApplicationWindow):
         act("toggle-channels", lambda *a: self.channels_btn.set_active(not self.channels_btn.get_active()),
             ["F9"])
         act("mentions", lambda *a: self.mentions_btn.popup(), ["<Control><Shift>m"])
+        act("zoom-in", lambda *a: self.zoom(1), ["<Control>plus", "<Control>equal", "<Control>KP_Add"])
+        act("zoom-out", lambda *a: self.zoom(-1), ["<Control>minus", "<Control>KP_Subtract"])
+        act("zoom-reset", lambda *a: self.zoom(0), ["<Control>0", "<Control>KP_0"])
         act("next-buffer", lambda *a: self.cycle(1), ["<Control>Page_Down", "<Alt>Down"])
         act("prev-buffer", lambda *a: self.cycle(-1), ["<Control>Page_Up", "<Alt>Up"])
         act("next-unread", lambda *a: self.next_unread(), ["<Alt>a", "<Control>j"])
@@ -240,6 +246,11 @@ class Window(Adw.ApplicationWindow):
 
     def buffer_menu_model(self, b):
         m = Gio.Menu()
+        zoom = Gio.MenuItem()
+        zoom.set_attribute_value("custom", GLib.Variant("s", "zoom"))
+        z = Gio.Menu()
+        z.append_item(zoom)
+        m.append_section(None, z)
         if b.kind != Buffer.SERVER:
             bgm = Gio.Menu()
             for name in self.app.library.backgrounds:
@@ -264,7 +275,13 @@ class Window(Adw.ApplicationWindow):
         if btn.get_active() and self.buffer:
             self.menu_buffer = None
             self.bg_action.set_state(GLib.Variant("s", self.app.background_of(self.buffer)))
-            btn.set_menu_model(self.buffer_menu_model(self.buffer))
+            pop = btn.get_popover()
+            if isinstance(pop, Gtk.PopoverMenu):   # the same popover: a new one would not open
+                pop.set_menu_model(self.buffer_menu_model(self.buffer))
+            else:
+                btn.set_menu_model(self.buffer_menu_model(self.buffer))
+                pop = btn.get_popover()
+            pop.add_child(self._zoom_row(), "zoom")
 
     def _on_background(self, action, param):
         b = self.menu_buffer or self.buffer
@@ -272,6 +289,96 @@ class Window(Adw.ApplicationWindow):
         if b:
             action.set_state(param)
             self.app.set_background(b, param.get_string())
+
+    # ------------------------------------------------------------ sizes
+    def _resizable(self, split, child, key, sign, lo, hi):
+        """The sidebar of split, with a strip on its inner edge to drag its width (sign: +1 when
+        the sidebar is on the left)."""
+        w = self.app.settings.get(key)
+        if w:
+            split.set_min_sidebar_width(w)
+            split.set_max_sidebar_width(w)
+        handle = Gtk.Box(width_request=6, vexpand=True, cursor=Gdk.Cursor.new_from_name("col-resize"),
+                         halign=Gtk.Align.END if sign > 0 else Gtk.Align.START,
+                         tooltip_text=_("Drag to change the width"))
+        drag = Gtk.GestureDrag()
+        state = {}
+
+        def where(x, y):   # the pointer in window coordinates: the handle moves while dragging
+            ok, pt = handle.compute_point(self, Graphene.Point().init(x, y))
+            return pt.x if ok else x
+
+        def begin(g, x, y):
+            state["x0"], state["w0"], state["start"] = where(x, y), child.get_width(), (x, y)
+
+        def update(g, dx, dy):
+            if "x0" not in state:
+                return
+            sx, sy = state["start"]
+            x = where(sx + dx, sy + dy)
+            top = max(lo, min(hi, int(self.get_width() * 0.45)))
+            w = int(max(lo, min(top, state["w0"] + sign * (x - state["x0"]))))
+            split.set_min_sidebar_width(w)
+            split.set_max_sidebar_width(w)
+            state["w"] = w
+
+        def end(g, dx, dy):
+            if "w" in state:
+                self.app.settings.set(key, state["w"])
+            state.clear()
+        drag.connect("drag-begin", begin)
+        drag.connect("drag-update", update)
+        drag.connect("drag-end", end)
+        handle.add_controller(drag)
+        ov = Gtk.Overlay(child=child)
+        ov.add_overlay(handle)
+        return ov
+
+    def _zoom_view(self):
+        p = self.pages.get(id(self.buffer)) if self.buffer else None
+        return "comic" if p and p.comic and p.get_visible_child_name() == "comic" else "text"
+
+    def zoom(self, step):
+        """Bigger (1), smaller (-1) or back to normal (0): the letters of the text view, or the
+        number of comic panels side by side."""
+        s = self.app.settings
+        if self._zoom_view() == "comic":
+            n = int(s.get("comic_panels_per_row") or 2)
+            n = 2 if step == 0 else max(1, min(6, n - step))
+            s.set("comic_panels_per_row", n)
+        else:
+            fd = Pango.FontDescription.from_string(s.get("text_font") or "Monospace 11")
+            size = fd.get_size() / Pango.SCALE if fd.get_size() else TEXT_SIZE
+            size = TEXT_SIZE if step == 0 else max(6, min(32, round(size) + step))
+            fd.set_size(int(size * Pango.SCALE))
+            s.set("text_font", fd.to_string())
+        self.app.restyle()
+        if getattr(self, "_zoom_label", None) is not None:
+            self._zoom_label.set_label(self._zoom_text())
+
+    def _zoom_text(self):
+        s = self.app.settings
+        if self._zoom_view() == "comic":
+            n = int(s.get("comic_panels_per_row") or 2)
+            return _("{n} per row").format(n=n)
+        fd = Pango.FontDescription.from_string(s.get("text_font") or "Monospace 11")
+        size = fd.get_size() / Pango.SCALE if fd.get_size() else TEXT_SIZE
+        return f"{round(size / TEXT_SIZE * 100)}%"
+
+    def _zoom_row(self):
+        box = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, margin_start=6, margin_end=6)
+        out = Gtk.Button(icon_name="zoom-out-symbolic", action_name="win.zoom-out", tooltip_text=_("Smaller (Ctrl+−)"))
+        inn = Gtk.Button(icon_name="zoom-in-symbolic", action_name="win.zoom-in", tooltip_text=_("Bigger (Ctrl++)"))
+        self._zoom_label = Gtk.Button(label=self._zoom_text(), action_name="win.zoom-reset",
+                                      tooltip_text=_("Normal size (Ctrl+0)"), width_request=96)
+        for b in (out, self._zoom_label, inn):
+            b.add_css_class("flat")
+        out.add_css_class("circular")
+        inn.add_css_class("circular")
+        box.append(out)
+        box.append(self._zoom_label)
+        box.append(inn)
+        return box
 
     # ------------------------------------------------------------ buffers
     def page_for(self, b):
@@ -694,6 +801,8 @@ SHORTCUTS_UI = """<?xml version="1.0" encoding="UTF-8"?>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;p</property><property name="title">Show or hide people</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">F9</property><property name="title">Show or hide networks and channels</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;&lt;Shift&gt;m</property><property name="title">Mentions</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;plus &lt;Control&gt;minus</property><property name="title">Bigger / smaller (letters or comic panels)</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;0</property><property name="title">Normal size</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;comma</property><property name="title">Preferences</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;q</property><property name="title">Quit</property></object></child>
           </object>

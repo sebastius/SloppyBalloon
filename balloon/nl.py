@@ -307,4 +307,11 @@ NL = {
     'Mentions': 'Vermeldingen',
     'Empty this list': 'Deze lijst leegmaken',
     'Mentions (Ctrl+Shift+M)': 'Vermeldingen (Ctrl+Shift+M)',
+    'Drag to change the width': 'Sleep om de breedte te veranderen',
+    '{n} per row': '{n} per rij',
+    'Smaller (Ctrl+−)': 'Kleiner (Ctrl+−)',
+    'Bigger (Ctrl++)': 'Groter (Ctrl++)',
+    'Normal size (Ctrl+0)': 'Normale grootte (Ctrl+0)',
+    'Bigger / smaller (letters or comic panels)': 'Groter / kleiner (letters of stripplaatjes)',
+    'Normal size': 'Normale grootte',
 }

@@ -37,6 +37,8 @@ The screenshots are made by `tools/screenshots.py` from a made-up channel.
   /appear /connect /quit /help`; anything else is sent to the server as is.
 - mIRC colours and formatting, clickable links, nickname colours, highlights and extra
   highlight words, desktop notifications, plain-text logs, Tab completion and input history.
+- Drag the edge of the channel list and the member list to set their widths; bigger and smaller
+  letters (text) or panels (comic) from the channel menu or with Ctrl+plus, Ctrl+minus, Ctrl+0.
 - Mentions of you, from all channels, in one list (the @ button, Ctrl+Shift+M); a click goes
   to the line or the comic panel.
 - Joins, parts and nick changes folded into one line that opens with a click (or shown, or
