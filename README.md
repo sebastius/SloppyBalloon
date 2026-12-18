@@ -102,10 +102,10 @@ Or install it for your user (into `~/.local`, no root needed), so it shows up in
 
 ### Flatpak
 
-A Flatpak manifest is included. It uses the GNOME 50 runtime, which already has everything Sloppy Balloon needs:
+A Flatpak manifest is included. It uses the GNOME 51 runtime, which already has everything Sloppy Balloon needs:
 
 ```sh
-flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
+flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51
 flatpak-builder --user --install --force-clean build io.github.sebastius.SloppyBalloon.yml
 flatpak run io.github.sebastius.SloppyBalloon
 ```

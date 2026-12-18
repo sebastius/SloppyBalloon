@@ -1,10 +1,10 @@
 # Build and install with:
-#   flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50
+#   flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51
 #   flatpak-builder --user --install --force-clean build io.github.sebastius.SloppyBalloon.yml
 #   flatpak run io.github.sebastius.SloppyBalloon
 id: io.github.sebastius.SloppyBalloon
 runtime: org.gnome.Platform
-runtime-version: '50'
+runtime-version: '51'
 sdk: org.gnome.Sdk
 command: sloppy-balloon
 finish-args:
