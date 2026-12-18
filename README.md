@@ -38,10 +38,15 @@ The screenshots are made by `tools/screenshots.py` from a made-up channel.
 - mIRC colours and formatting, clickable links, nickname colours, highlights and extra
   highlight words, desktop notifications, plain-text logs, Tab completion and input history.
 - Passwords and The Lounge's session token are kept in the GNOME keyring (libsecret).
+- Send files and pictures: paste, drop on the window or use the paperclip. The file is uploaded
+  (to catbox.moe or the temporary Litterbox; on The Lounge to its own uploader) and the link
+  goes into your message line. You are asked first.
+- Picture and link previews, both off by default (fetching a link tells its site you saw it).
 
 **The Lounge (v4)**
 - Log in with your The Lounge user name and password once; after that only a session token is kept.
 - All networks and channels of your account, with history, unread counts and member lists.
+- Uploads go to The Lounge's own file uploader when the server has it turned on.
 
 **Comic view**
 - All 31 Comic Chat characters; pick your own from the input bar, or with `/appear <name>`.
@@ -50,6 +55,7 @@ The screenshots are made by `tools/screenshots.py` from a made-up channel.
 - Expressions and gestures come from the text with Comic Chat's own rules (plus Dutch rules and
   optional extra ones like `:D`, `\o/`, `idk`): `lol` laughs, `:)` smiles, CAPS shout,
   "hi" waves, "(…)" becomes a thought balloon, `/me` a caption.
+- Links in balloons are short, clickable labels; shared pictures get a panel of their own.
 - Comic Chat's panel layout: a camera that zooms in on whoever is speaking, balloons in reading
   order, hyphenation (Dutch and English), a title panel with the cast, name tags.
 - Backgrounds per channel, paper themes (classic, newsprint, sepia, blue), lettering size.

@@ -5,6 +5,8 @@ import time
 
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
+from ..comic.engine import find_urls, is_image_url
+
 from .. import model
 from ..i18n import day_label
 from ..irc import protocol
@@ -137,8 +139,10 @@ class ChatText(Gtk.ScrolledWindow):
         self.tb.set_text("")
         self._make_tags()
         self.last_day = None
-        for line in self.buf.lines[-5000:]:
-            self.add_line(line, scroll=False)
+        lines = self.buf.lines[-5000:]
+        for i, line in enumerate(lines):
+            # previews only for the last few lines: not a request for every link in the backlog
+            self.add_line(line, scroll=False, preview=i >= len(lines) - PREVIEW_BACKLOG)
         GLib.idle_add(self.scroll_to_end)
 
     def restyle(self):
@@ -169,7 +173,7 @@ class ChatText(Gtk.ScrolledWindow):
             if pos < len(chunk):
                 self._insert(chunk[pos:], ft, *base_tags)
 
-    def add_line(self, line, scroll=True):
+    def add_line(self, line, scroll=True, preview=True):
         s = self.app.settings
         if line.kind in (model.JOIN, model.PART, model.QUIT, model.NICK) and not s.get("show_joins") and \
                 not line.self:
@@ -216,11 +220,42 @@ class ChatText(Gtk.ScrolledWindow):
             self._insert_text(line.text, (tt.lookup("event"),))
         if line.highlight:
             self.tb.apply_tag(tt.lookup("hl"), self.tb.get_iter_at_offset(start_off), self.tb.get_end_iter())
+        if preview and k in (model.PRIVMSG, model.ACTION, model.NOTICE):
+            self._previews(line)
         # keep the view bounded
         if self.tb.get_line_count() > 6000:
             self.tb.delete(self.tb.get_start_iter(), self.tb.get_iter_at_line(1000)[1])
         if scroll and at_end:
             GLib.idle_add(self.scroll_to_end)
+
+    # ------------------------------------------------------------ previews
+    def _previews(self, line):
+        s = self.app.settings
+        pics, links = s.get("image_previews"), s.get("link_previews")
+        if not (pics or links):
+            return
+        urls = [u for _a, _b, u in find_urls(protocol.strip(line.text))][:3]
+        if not urls:
+            return
+        mark = self.tb.create_mark(None, self.tb.get_end_iter(), True)
+        for url in urls:
+            want = "link" if links else ("image" if pics and is_image_url(url) else None)
+            if want:
+                self.app.previews.get(url, want, lambda res, u=url: self._show_preview(mark, u, res))
+
+    def _show_preview(self, mark, url, res):
+        if not res or mark.get_deleted() or self.tb.get_mark("end") is None:
+            return
+        if res["kind"] == "image" and not self.app.settings.get("image_previews"):
+            return
+        w = preview_widget(self.get_root(), url, res)
+        if w is None:
+            return
+        it = self.tb.get_iter_at_mark(mark)
+        self.tb.insert(it, "\n")
+        anchor = self.tb.create_child_anchor(it)
+        self.view.add_child_at_anchor(w, anchor)
+        self.tb.move_mark(mark, it)
 
     def scroll_to_end(self, *a):
         self.tb.move_mark(self.end_mark, self.tb.get_end_iter())
@@ -269,3 +304,63 @@ class ChatText(Gtk.ScrolledWindow):
 
     def _on_motion(self, ctrl, x, y):
         self.view.set_cursor(Gdk.Cursor.new_from_name("pointer" if self._url_at(x, y) else "text"))
+
+
+PREVIEW_BACKLOG = 30
+PIC_W, PIC_H = 360, 240
+
+
+def _open(widget, url):
+    Gtk.UriLauncher.new(url).launch(widget.get_root(), None, None, None)
+
+
+def _picture(pb, max_w, max_h):
+    k = min(1.0, max_w / pb.get_width(), max_h / pb.get_height())
+    pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
+    pic.set_can_shrink(True)
+    pic.set_content_fit(Gtk.ContentFit.COVER)
+    pic.set_size_request(max(1, int(pb.get_width() * k)), max(1, int(pb.get_height() * k)))
+    return pic
+
+
+def preview_widget(root, url, res):
+    """A picture, or a card with the page's title, summary and picture; a click opens the link."""
+    btn = Gtk.Button(tooltip_text=url, halign=Gtk.Align.START, margin_top=4, margin_bottom=4)
+    btn.add_css_class("balloon-preview")
+    btn.connect("clicked", lambda b: _open(b, url))
+    if res["kind"] == "image":
+        if not res.get("pixbuf"):
+            return None
+        btn.add_css_class("flat")
+        pic = _picture(res["pixbuf"], PIC_W, PIC_H)
+        pic.add_css_class("balloon-preview-picture")
+        btn.set_child(pic)
+        return btn
+    btn.add_css_class("card")
+    box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=12)
+    if res.get("pixbuf"):
+        pb = res["pixbuf"]
+        pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(pb))
+        pic.set_content_fit(Gtk.ContentFit.COVER)
+        pic.set_size_request(96, 72)
+        pic.set_valign(Gtk.Align.START)
+        pic.add_css_class("balloon-preview-picture")
+        box.append(pic)
+    col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
+    site = Gtk.Label(label=res.get("site") or "", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+    site.add_css_class("caption")
+    site.add_css_class("dim-label")
+    col.append(site)
+    if res.get("title"):
+        t = Gtk.Label(label=res["title"], xalign=0, wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END,
+                      max_width_chars=60, width_chars=40)
+        t.add_css_class("heading")
+        col.append(t)
+    if res.get("description"):
+        d = Gtk.Label(label=res["description"], xalign=0, wrap=True, lines=3, ellipsize=Pango.EllipsizeMode.END,
+                      max_width_chars=60, width_chars=40)
+        d.add_css_class("caption")
+        col.append(d)
+    box.append(col)
+    btn.set_child(box)
+    return btn

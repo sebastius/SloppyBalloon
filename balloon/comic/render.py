@@ -70,6 +70,9 @@ class Renderer:
         self.background = background or self.lib.default_background
         self.theme = theme or Theme()
         self.name_tags = name_tags
+        # picture(url, panel) -> GdkPixbuf or None; set by the app, loads in the background
+        self.picture = None
+        self._base = None          # the panel's own coordinates while drawing (for links)
 
     # ------------------------------------------------------------ layout
     def pose_of(self, a):
@@ -238,7 +241,7 @@ class Renderer:
         return ok_all, out
 
     def fits(self, p):
-        if p.kind == "title":
+        if p.kind in ("title", "image"):
             return False
         L, _ = self.layout(p)
         return self.place_balloons(p, L)[0]
@@ -287,12 +290,36 @@ class Renderer:
                 full.append((a[0] + (c[0] - a[0]) * t - nx * sgn, a[1] + (c[1] - a[1]) * t - ny * sgn))
         return bspline(full, 6)
 
-    def _lines(self, cr, b, x, y, w, centred):
+    def _lines(self, cr, b, x, y, w, centred, p=None):
         st = self.fonts.for_kind(b.kind)
         for t in b.lines:
             tw = st.width(t)
-            st.draw(cr, t, x + (w - tw) / 2 if centred else x + 6, y, self.theme.ink)
+            lx = x + (w - tw) / 2 if centred else x + 6
+            st.draw(cr, t, lx, y, self.theme.ink)
+            for label, url in b.links:
+                i = t.find(label)
+                if i < 0:
+                    continue
+                x0, lw = lx + st.width(t[:i]), st.width(label)
+                uy = y + st.line_h - 1.5
+                cr.save()
+                cr.set_source_rgb(*self.theme.ink)
+                cr.set_line_width(0.8)
+                cr.move_to(x0, uy)
+                cr.line_to(x0 + lw, uy)
+                cr.stroke()
+                cr.restore()
+                if p is not None and self._base is not None:
+                    self._record_link(cr, p, x0, y, lw, st.line_h, url)
             y += st.line_h
+
+    def _record_link(self, cr, p, x, y, w, h, url):
+        """Where a link is, in panel units, for clicks."""
+        inv = cairo.Matrix(*self._base)
+        inv.invert()
+        pts = [inv.transform_point(*cr.user_to_device(px, py)) for px, py in ((x, y), (x + w, y + h))]
+        (x0, y0), (x1, y1) = pts
+        p.links.append((min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0), url))
 
     def draw_balloon(self, cr, p, b, idx, o):
         th = self.theme
@@ -307,7 +334,7 @@ class Renderer:
             cr.set_source_rgb(*th.ink)
             cr.set_line_width(0.9)
             cr.stroke()
-            self._lines(cr, b, o.x, o.y + 3, o.w, False)
+            self._lines(cr, b, o.x, o.y + 3, o.w, False, p)
             return
         curve = self._balloon_outline(b, o, rnd)
         speaker = self.has_tail(p, b)
@@ -328,7 +355,7 @@ class Renderer:
             cr.set_source_rgb(*th.ink)
             cr.set_line_width(lw)
             cr.stroke()
-            self._lines(cr, b, o.x, o.y + G.BAL_PAD_Y, o.w, True)
+            self._lines(cr, b, o.x, o.y + G.BAL_PAD_Y, o.w, True, p)
             if not speaker:
                 return
             # CBWoodringThink::Draw: bubbles from the head up to the balloon, widening
@@ -392,7 +419,7 @@ class Renderer:
         inner = [(x + (0.8 if i < len(left) else -0.8), y) for i, (x, y) in enumerate(tail)]
         path(inner[:len(left) - 1] + inner[len(left) + 1:])
         cr.fill()
-        self._lines(cr, b, o.x, o.y + G.BAL_PAD_Y, o.w, True)
+        self._lines(cr, b, o.x, o.y + G.BAL_PAD_Y, o.w, True, p)
 
     def name_tag(self, cr, nick, cx):
         st = self.fonts.small
@@ -485,12 +512,19 @@ class Renderer:
     # ------------------------------------------------------------ panels
     def draw_panel(self, cr, p):
         """Draw p into (0, 0, PW, PH) of the current user space."""
+        p.links = []
+        self._base = tuple(cr.get_matrix())
         cr.save()
         cr.rectangle(0, 0, G.PW, G.PH)
         cr.clip()
         if p.kind == "title":
             self.draw_title(cr, p)
             cr.restore()
+            return
+        if p.kind == "image":
+            self.draw_image(cr, p)
+            cr.restore()
+            self._frame(cr)
             return
         L, zoom = self.layout(p)
         th = self.theme
@@ -540,10 +574,62 @@ class Renderer:
             for a, q in zip(p.actors, L):
                 self.name_tag(cr, a.nick, q.x + q.w / 2)
         cr.restore()
+        self._frame(cr)
+
+    def _frame(self, cr):
         cr.rectangle(G.BORDER / 2, G.BORDER / 2, G.PW - G.BORDER, G.PH - G.BORDER)
         cr.set_source_rgb(*self.theme.ink)
         cr.set_line_width(G.BORDER)
         cr.stroke()
+
+    def draw_image(self, cr, p):
+        """A shared picture, fitted in the panel, with a caption naming who shared it."""
+        th = self.theme
+        cr.set_source_rgb(*th.paper)
+        cr.paint()
+        st = self.fonts.balloon
+        cap = tr("{nick} shares:").format(nick=p.nick).upper()
+        cap_h = st.line_h + 8
+        box = (G.BORDER + 6, cap_h + 6, G.PW - 2 * G.BORDER - 12, G.PH - cap_h - 6 - G.BORDER - 6)
+        pb = self.picture(p.url, p) if self.picture else None
+        if pb:
+            iw, ih = pb.get_width(), pb.get_height()
+            k = min(box[2] / iw, box[3] / ih)
+            w, h = iw * k, ih * k
+            x, y = box[0] + (box[2] - w) / 2, box[1] + (box[3] - h) / 2
+            cr.save()
+            cr.translate(x, y)
+            cr.scale(k, k)
+            from gi.repository import Gdk
+            Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+            cr.get_source().set_filter(cairo.FILTER_GOOD)
+            cr.paint()
+            cr.restore()
+            cr.rectangle(x, y, w, h)
+            cr.set_source_rgb(*th.ink)
+            cr.set_line_width(1)
+            cr.stroke()
+            self._record_link(cr, p, x, y, w, h, p.url)
+        else:
+            msg = (tr("Loading picture…") if pb is None else tr("No picture")).upper() if self.picture else ""
+            cr.set_source_rgb(*th.tag)
+            cr.set_dash([4, 3])
+            cr.rectangle(*box)
+            cr.set_line_width(1)
+            cr.stroke()
+            cr.set_dash([])
+            if msg:
+                st.draw(cr, msg, box[0] + (box[2] - st.width(msg)) / 2, box[1] + box[3] / 2 - st.line_h / 2, th.tag)
+            self._record_link(cr, p, *box, p.url)
+        # the caption box, as Comic Chat letters narration
+        w = min(st.width(cap) + 12, G.PW - 2 * G.BORDER - 8)
+        cr.rectangle(G.BORDER + 4, G.BORDER + 4, w, cap_h - 4)
+        cr.set_source_rgb(*th.paper)
+        cr.fill_preserve()
+        cr.set_source_rgb(*th.ink)
+        cr.set_line_width(1)
+        cr.stroke()
+        st.draw(cr, cap, G.BORDER + 10, G.BORDER + 6, th.ink)
 
 
 # a dark strip: how bright the negative line art is (0 = paper, 1 = ink), and how much colour

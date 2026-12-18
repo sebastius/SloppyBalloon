@@ -136,6 +136,35 @@ class InputLine(Gtk.Entry):
         if keyval == Gdk.KEY_Tab and not mods:
             self.complete()
             return True
+        if keyval in (Gdk.KEY_v, Gdk.KEY_V) and mods == Gdk.ModifierType.CONTROL_MASK:
+            return self._paste_file()
+        return False
+
+    def _paste_file(self):
+        """Ctrl+V with files or a picture on the clipboard: offer to send them. Text pastes as usual."""
+        cb = self.get_clipboard()
+        fm = cb.get_formats()
+        if fm.contain_gtype(Gdk.FileList.__gtype__) and fm.contain_mime_type("text/uri-list"):
+            def got_files(c, res):
+                try:
+                    value = c.read_value_finish(res)
+                except Exception:
+                    return
+                files = [f for f in value.get_files() if f.get_path()]
+                if files:
+                    self.win.send_files(files)
+            cb.read_value_async(Gdk.FileList.__gtype__, 0, None, got_files)
+            return True
+        if fm.contain_gtype(Gdk.Texture.__gtype__) and not fm.contain_mime_type("text/plain"):
+            def got_picture(c, res):
+                try:
+                    tex = c.read_texture_finish(res)
+                except Exception:
+                    return
+                if tex:
+                    self.win.send_picture(tex)
+            cb.read_texture_async(None, got_picture)
+            return True
         return False
 
     def complete(self):

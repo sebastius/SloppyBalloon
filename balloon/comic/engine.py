@@ -7,6 +7,7 @@ conversation flow or the space in the panel requires it (CUnitPanel).
 Ported from the WHY2025 badge app (MIT)."""
 import re
 import unicodedata
+from urllib.parse import urlparse
 from dataclasses import dataclass, field
 
 from . import hyph
@@ -55,12 +56,13 @@ class Balloon:
     actor: int           # -1 for captions
     lines: list
     w: float             # widest line
+    links: list = field(default_factory=list)    # [(shown text, url)]
 
 
 @dataclass
 class Panel:
     seq: int
-    kind: str = "normal"     # normal / title
+    kind: str = "normal"     # normal / title / image
     establishing: bool = False
     title: str = ""
     stars: list = field(default_factory=list)     # [(nick, look)]
@@ -69,12 +71,15 @@ class Panel:
     last_speaker: int = -1
     rev: int = 0
     time: float = 0.0
+    url: str = ""            # an image panel's picture
+    nick: str = ""           # who shared it
+    links: list = field(default_factory=list)    # [(x, y, w, h, url)] in panel units, set when drawn
 
     def copy(self):
         return Panel(self.seq, self.kind, self.establishing, self.title, list(self.stars),
                      [Actor(**vars(a)) for a in self.actors],
-                     [Balloon(b.kind, b.actor, list(b.lines), b.w) for b in self.balloons],
-                     self.last_speaker, self.rev, self.time)
+                     [Balloon(b.kind, b.actor, list(b.lines), b.w, list(b.links)) for b in self.balloons],
+                     self.last_speaker, self.rev, self.time, self.url, self.nick)
 
 
 # ---------------------------------------------------------------- looks (who is drawn as whom)
@@ -332,9 +337,38 @@ def strip_cc_prefix(s):
 # ---------------------------------------------------------------- word wrap
 
 
+URL = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>\"'\x00-\x1f]+")
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp")
+
+
+def find_urls(text):
+    """[(start, end, url)] of the web links in text, without trailing punctuation."""
+    out = []
+    for m in URL.finditer(text):
+        u = m.group(0).rstrip(".,;:!?)]}'\"")
+        if "(" in u and m.group(0).endswith(")"):
+            u += ")"
+        out.append((m.start(), m.start() + len(u), u if "://" in u else "https://" + u))
+    return out
+
+
+def is_image_url(url):
+    return urlparse(url).path.lower().endswith(IMAGE_EXT)
+
+
+def link_label(url):
+    """How a link is lettered in a balloon: short, unbreakable, lower case."""
+    u = urlparse(url)
+    host = (u.hostname or url).removeprefix("www.")
+    rest = (u.path or "").strip("/") or u.query
+    label = host + ("/…" if rest else "")
+    return label if len(label) <= 26 else label[:25] + "…"
+
+
 class Wrapper:
     def __init__(self, style, lang="nl"):
         self.style = style
+        self.keep = set()      # words never to break (link labels)
         self.h = hyph.get(lang)
         self.hard_broke = False
         self.hyphens = 0
@@ -346,6 +380,8 @@ class Wrapper:
     def hyphen_fit(self, w, room):
         """Longest head of w that fits in room, as (k, head): a break after a
         hyphen already in the word, or a hyphenation point (adds "-")."""
+        if any(k in w for k in self.keep):
+            return 0, ""
         cands = [(k, w[:k]) for k in range(2, len(w) - 1) if w[k - 1] == "-" and w[k - 2].isalpha()]
         for m in re.finditer(r"[^\W\d_]+", w):
             a, b = m.span()
@@ -502,15 +538,15 @@ class Comic:
         return self._set_actor(p, listener, nick) if listener >= 0 else -1
 
     @staticmethod
-    def _say(p, a, m, lines, w):
+    def _say(p, a, m, lines, w, links=()):
         ac = p.actors[a]
         ac.emo, ac.gest, ac.gest_first, ac.spoke = m.emo, m.gest, m.gest_first, True
         p.last_speaker = a
-        p.balloons.append(Balloon(m.kind, a, lines, w))
+        p.balloons.append(Balloon(m.kind, a, lines, w, [lk for lk in links if any(lk[0] in t for t in lines)]))
 
-    def _place(self, nick, m, chunk, w, when):
+    def _place(self, nick, m, chunk, w, when, links=()):
         p = self.current()
-        if p and p.kind == "title":
+        if p and p.kind in ("title", "image"):
             p = None
         style = self.r.fonts.for_kind(m.kind)
         if p and len(p.balloons) < G.MAX_BALLOONS:
@@ -519,6 +555,7 @@ class Comic:
             if not fresh:
                 flat = " ".join(chunk)
                 wr = Wrapper(style, self._lang)
+                wr.keep = {lk[0] for lk in links}
                 for wi in range(9):
                     lines, tw = chunk, w
                     if wi:
@@ -535,7 +572,7 @@ class Comic:
                     ta = self._slot(tmp, nick)
                     if ta < 0:
                         break
-                    self._say(tmp, ta, m, lines, tw)
+                    self._say(tmp, ta, m, lines, tw, links)
                     if self.r.fits(tmp):
                         i = self.panels.index(p)
                         tmp.rev = p.rev
@@ -544,14 +581,26 @@ class Comic:
                         return
         p = self.new_panel(when)
         p.actors = [Actor(nick, self.cast.look_for(nick))]
-        self._say(p, 0, m, chunk, w)
+        self._say(p, 0, m, chunk, w, links)
+        self._changed(p, True)
+
+    def image(self, nick, url, when=0.0):
+        """A shared picture: a panel of its own."""
+        p = self.new_panel(when)
+        p.kind = "image"
+        p.establishing = False
+        p.url, p.nick = url, nick
         self._changed(p, True)
 
     def say(self, nick, raw, action=False, when=0.0):
         t, mode = strip_cc_prefix(clean(raw))
         if not t:
             return
-        m = analyze(t, nick, self.is_member, self.extra)
+        # links are lettered as short labels: kept out of the capitals and the rules
+        found = find_urls(t)
+        for i, (a, b, url) in reversed(list(enumerate(found))):
+            t = t[:a] + f"\x00{i}\x00" + t[b:]
+        m = analyze(re.sub(r"\x00\d+\x00", " ", t), nick, self.is_member, self.extra)
         if mode == 2:
             m.kind = "whisper"
         elif mode == 3:
@@ -566,14 +615,23 @@ class Comic:
         elif m.kind == "think" and mode != 3:
             t = t[1:-1].strip()
         t = t.upper()                     # Comic Chat letters every balloon in capitals
-        self._lang = hyph.guess_lang(t)
+        self._lang = hyph.guess_lang(re.sub(r"\x00\d+\x00", " ", t))
+        links = []
+        for i, (a, b, url) in enumerate(found):
+            label = link_label(url)
+            t = t.replace(f"\x00{i}\x00", label, 1)
+            links.append((label, url))
+        t = " ".join(t.split())
+        if not t:
+            return
         style = self.r.fonts.for_kind(m.kind)
         max_w = G.PW - 2 * G.BORDER - 12 if m.kind == "action" else G.TEXT_MAX_W
         wr = Wrapper(style, self._lang)
+        wr.keep = {lk[0] for lk in links}
         lines = wr.wrap(t, max_w)
         for i in range(0, len(lines), G.MAX_LINES):
             chunk = lines[i:i + G.MAX_LINES]
-            self._place(nick, m, chunk, wr.widest(chunk), when)
+            self._place(nick, m, chunk, wr.widest(chunk), when, links)
 
     def event(self, text, when=0.0):
         t = clean(text).upper()
@@ -592,7 +650,7 @@ class Comic:
             lines[-1] = last + "…"
         widest = wr.widest(lines)
         p = self.current()
-        if p and p.kind == "title":
+        if p and p.kind in ("title", "image"):
             p = None
         if p and p.balloons:
             last = p.balloons[-1]

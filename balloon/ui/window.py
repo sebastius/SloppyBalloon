@@ -1,5 +1,5 @@
 """The main window."""
-from gi.repository import Adw, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ..i18n import _
 from ..irc import protocol
@@ -31,6 +31,9 @@ class BufferPage(Gtk.Stack):
 
     def current(self):
         return self.comic if self.get_visible_child_name() == "comic" else self.text
+
+
+MAX_UPLOAD = 200 * 1024 * 1024
 
 
 class Window(Adw.ApplicationWindow):
@@ -118,8 +121,13 @@ class Window(Adw.ApplicationWindow):
         send.add_css_class("circular")
         send.connect("clicked", lambda b: self.entry.emit("activate"))
         ibox = Gtk.Box(spacing=6, margin_start=8, margin_end=8, margin_top=6, margin_bottom=6)
+        attach = Gtk.Button(icon_name="mail-attachment-symbolic", tooltip_text=_("Send a file"),
+                            valign=Gtk.Align.CENTER)
+        attach.add_css_class("flat")
+        attach.connect("clicked", lambda b: self.choose_files())
         ibox.append(self.me_btn)
         ibox.append(self.nick_btn)
+        ibox.append(attach)
         ibox.append(self.entry)
         ibox.append(send)
         self.input_box = ibox
@@ -149,7 +157,11 @@ class Window(Adw.ApplicationWindow):
 
         self.nav = Adw.NavigationSplitView(sidebar=side_page, content=content_page,
                                            min_sidebar_width=200, max_sidebar_width=280)
-        self.set_content(self.nav)
+        self.toasts = Adw.ToastOverlay(child=self.nav)
+        self.set_content(self.toasts)
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", lambda t, value, x, y: (self.send_files(list(value.get_files())), True)[1])
+        tv.add_controller(drop)
         bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 640sp"))
         bp.add_setter(self.nav, "collapsed", True)
         bp.add_setter(self.split, "collapsed", True)
@@ -245,6 +257,117 @@ class Window(Adw.ApplicationWindow):
             self.pages[id(b)] = p
             self.stack.add_child(p)
         return p
+
+    # ------------------------------------------------------------ sending files
+    def toast(self, text, timeout=4):
+        t = Adw.Toast(title=GLib.markup_escape_text(text), timeout=timeout)
+        self.toasts.add_toast(t)
+        return t
+
+    def choose_files(self):
+        if self.buffer is None:
+            return
+        d = Gtk.FileDialog(title=_("Send a file"))
+
+        def picked(dlg, res):
+            try:
+                files = dlg.open_multiple_finish(res)
+            except GLib.Error:
+                return
+            self.send_files([files.get_item(i) for i in range(files.get_n_items())])
+        d.open_multiple(self, None, picked)
+
+    def send_files(self, files):
+        """Read each file and offer to upload it, one after the other."""
+        if self.buffer is None or not files:
+            return
+        f, rest = files[0], files[1:]
+        info = None
+        try:
+            info = f.query_info("standard::size,standard::content-type,standard::display-name",
+                                Gio.FileQueryInfoFlags.NONE, None)
+        except GLib.Error as e:
+            self.toast(_("Cannot read {name}: {e}").format(name=f.get_basename(), e=e.message))
+        if info is not None and info.get_size() > MAX_UPLOAD:
+            self.toast(_("{name} is too large to send (more than {mb} MB)").format(
+                name=info.get_display_name(), mb=MAX_UPLOAD // 1048576))
+            info = None
+        if info is None:
+            self.send_files(rest)
+            return
+
+        def loaded(file, res):
+            try:
+                ok, data, _etag = file.load_contents_finish(res)
+            except GLib.Error as e:
+                self.toast(_("Cannot read {name}: {e}").format(name=file.get_basename(), e=e.message))
+                self.send_files(rest)
+                return
+            ctype = Gio.content_type_get_mime_type(info.get_content_type()) or "application/octet-stream"
+            self.offer_upload(info.get_display_name(), ctype, bytes(data), then=lambda: self.send_files(rest))
+        f.load_contents_async(None, loaded)
+
+    def send_picture(self, texture):
+        """A pasted picture: as a PNG named after the moment."""
+        import time
+        data = texture.save_to_png_bytes().get_data()
+        self.offer_upload(time.strftime("picture-%Y%m%d-%H%M%S.png"), "image/png", bytes(data))
+
+    def offer_upload(self, name, ctype, data, then=None):
+        """Ask first: the file goes to a server, and anyone with the link can open it."""
+        from .. import upload
+        b = self.buffer
+        if b is None:
+            return
+        size = GLib.format_size(len(data))
+        d = Adw.AlertDialog(heading=_("Send {name}?").format(name=name),
+                            body=_("{size}. It is uploaded to {dest}; anyone with the link can open it. "
+                                   "The link is put in your message line, so you can add text before you "
+                                   "send it.").format(size=size, dest=upload.destination_label(self.app, b)))
+        if ctype.startswith("image/"):
+            try:
+                tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(data))
+                pic = Gtk.Picture.new_for_paintable(tex)
+                pic.set_can_shrink(True)
+                pic.set_size_request(-1, 180)
+                d.set_extra_child(pic)
+            except GLib.Error:
+                pass
+        d.add_response("cancel", _("Cancel"))
+        d.add_response("send", _("Upload"))
+        d.set_response_appearance("send", Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("send")
+        d.set_close_response("cancel")
+
+        def answered(dlg, res):
+            if dlg.choose_finish(res) == "send":
+                busy = self.toast(_("Uploading {name}…").format(name=name), timeout=0)
+
+                def done(url, err):
+                    busy.dismiss()
+                    if url:
+                        self.put_link(b, url)
+                    else:
+                        self.toast(_("Uploading {name} failed: {e}").format(name=name, e=err), timeout=8)
+                upload.upload(self.app, b, name, ctype, data, done)
+            if then:
+                then()
+        d.choose(self, None, answered)
+
+    def put_link(self, b, url):
+        """Put an uploaded file's link in the message line of the buffer it was meant for."""
+        if self.buffer is b:
+            e = self.entry
+            text = e.get_text()
+            pos = e.get_position()
+            ins = ("" if pos == 0 or text[pos - 1:pos] == " " else " ") + url + " "
+            e.set_text(text[:pos] + ins + text[pos:])
+            e.set_position(pos + len(ins))
+            e.grab_focus()
+        else:
+            d = self.entry.drafts.get(id(b), "")
+            self.entry.drafts[id(b)] = (d + " " if d and not d.endswith(" ") else d) + url + " "
+            self.toast(_("The link is in the message line of {name}").format(name=b.label))
 
     def drop_page(self, b):
         if b is self.buffer:   # closed while shown (The Lounge closes it later): go to its network

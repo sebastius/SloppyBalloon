@@ -2,7 +2,7 @@
 import math
 
 import cairo
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gdk, GLib, Gtk
 
 from ..comic.engine import G
 from ..i18n import _
@@ -30,6 +30,13 @@ class ComicView(Gtk.Overlay):
                                        Gtk.EventControllerScrollFlags.KINETIC)
         sc.connect("scroll", self._on_wheel)
         self.area.add_controller(sc)
+        click = Gtk.GestureClick()
+        click.connect("released", self._on_click)
+        self.area.add_controller(click)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", lambda c, x, y: self.area.set_cursor(
+            Gdk.Cursor.new_from_name("pointer" if self.link_at(x, y) else "default")))
+        self.area.add_controller(motion)
         self.height = 0
         self.empty = Adw.StatusPage(icon_name="balloon-symbolic", title=_("No comic yet"),
                                     description=_("When people talk here, it becomes a comic strip."))
@@ -107,6 +114,25 @@ class ComicView(Gtk.Overlay):
     def rect(self, i):
         r, c = divmod(i, self.cols)
         return self.x0 + c * (self.pw + GAP), GAP + r * (self.ph + GAP)
+
+    # ------------------------------------------------------------ links
+    def link_at(self, x, y):
+        """The link or picture under (x, y) in the area, or None."""
+        y += self.adj.get_value()
+        for i, p in enumerate(self.panels()):
+            px, py = self.rect(i)
+            if px <= x < px + self.pw and py <= y < py + self.ph:
+                u, v = (x - px) * G.PW / self.pw, (y - py) * G.PH / self.ph
+                for lx, ly, lw, lh, url in getattr(p, "links", ()):
+                    if lx - 2 <= u <= lx + lw + 2 and ly - 2 <= v <= ly + lh + 2:
+                        return url
+                return None
+        return None
+
+    def _on_click(self, gesture, n, x, y):
+        url = self.link_at(x, y)
+        if url:
+            Gtk.UriLauncher.new(url).launch(self.get_root(), None, None, None)
 
     # ------------------------------------------------------------ updates
     def _on_panel(self, panel, new):

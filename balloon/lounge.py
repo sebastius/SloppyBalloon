@@ -93,6 +93,10 @@ class LoungeAccount:
         self.last_rx = 0
         # a status network until The Lounge tells us its networks
         self.status_net = None
+        # file uploads, if the server has them turned on (its "configuration")
+        self.upload_enabled = False
+        self.upload_max = 0             # bytes; 0: no limit
+        self.uploads = []               # waiting for a token: (name, ctype, data, done)
 
     # ------------------------------------------------------------ status
     def _status(self, text, error=False):
@@ -116,6 +120,34 @@ class LoungeAccount:
         self.input(buf, text)
 
     # ------------------------------------------------------------ connection
+    def http_base(self):
+        """The Lounge's web address, ending in a slash (uploads are relative to it)."""
+        url = self.cfg.get("url", "").strip()
+        if "://" not in url:
+            url = "https://" + url
+        return url if url.endswith("/") else url + "/"
+
+    def upload(self, name, ctype, data, done):
+        """Ask for an upload token (one per file), then POST the file; done(url, error)."""
+        if not self.upload_enabled or self.state != "on":
+            done(None, _("The Lounge does not take uploads right now"))
+            return
+        if self.upload_max and len(data) > self.upload_max:
+            done(None, _("The file is larger than The Lounge allows ({mb:.1f} MB)").format(
+                mb=self.upload_max / 1048576))
+            return
+
+        def timeout():
+            for i, u in enumerate(self.uploads):
+                if u[4] == tid:
+                    del self.uploads[i]
+                    done(None, _("The Lounge did not answer"))
+                    break
+            return False
+        tid = GLib.timeout_add_seconds(20, timeout)
+        self.uploads.append((name, ctype, data, done, tid))
+        self.emit("upload:auth")
+
     def ws_url(self):
         url = self.cfg.get("url", "").strip()
         if "://" not in url:
@@ -249,7 +281,7 @@ class LoungeAccount:
         self.using_token = bool(token)
         if token:
             d.update(token=token, lastMessage=self.last_msg_id if self.ever_init else -1,
-                     openChannel=None, hasConfig=True)
+                     openChannel=None, hasConfig=False)   # False: send "configuration" (uploads)
         else:
             d["password"] = self.cfg.get("password", "")
         self.emit("auth:perform", d)
@@ -270,6 +302,15 @@ class LoungeAccount:
             self._status(_("Login to The Lounge failed: check user name and password"), True)
         elif ev == "init":
             self.on_init(d)
+        elif ev == "configuration" and isinstance(d, dict):
+            self.upload_enabled = bool(d.get("fileUpload"))
+            m = d.get("fileUploadMaxFileSize")
+            self.upload_max = int(m) if isinstance(m, (int, float)) and 0 < m < float("inf") else 0
+        elif ev == "upload:auth" and isinstance(d, str) and self.uploads:
+            from .upload import lounge_post
+            name, ctype, data, done, tid = self.uploads.pop(0)
+            GLib.source_remove(tid)
+            lounge_post(self, d, name, ctype, data, done)
         elif ev == "sign-out":
             self.cfg["token"] = ""
             if self.app:

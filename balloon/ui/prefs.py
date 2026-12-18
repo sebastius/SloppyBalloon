@@ -129,6 +129,34 @@ class Preferences(Adw.PreferencesDialog):
         page.add(g)
         self.add(page)
 
+        # ---------------------------------------------------------------- files and previews
+        from ..upload import LITTERBOX_TIMES, host_description
+        page = Adw.PreferencesPage(title=_("Files"), icon_name="mail-attachment-symbolic")
+        g = Adw.PreferencesGroup(title=_("Sending files"), description=_(
+            "Paste a picture, drop a file on the window or use the paperclip: the file is uploaded and its "
+            "link is put in your message line. Networks of The Lounge use its own uploader when the server "
+            "allows it; other networks use the file host below. Anyone with the link can open the file."))
+        host = combo(_("File host"), [("catbox", "catbox.moe"), ("litterbox", _("Litterbox (temporary)"))],
+                     s.get("upload_host"), lambda v: (s.set("upload_host", v), explain()),
+                     subtitle=host_description(s.get("upload_host"), s.get("litterbox_time")))
+
+        def explain():
+            host.set_subtitle(host_description(s.get("upload_host"), s.get("litterbox_time")))
+        g.add(host)
+        g.add(combo(_("Litterbox keeps files for"), [(t, t.replace("h", " ") + _("hours")) for t in LITTERBOX_TIMES],
+                    s.get("litterbox_time"), lambda v: (s.set("litterbox_time", v), explain())))
+        page.add(g)
+        g = Adw.PreferencesGroup(title=_("Previews"), description=_(
+            "To show a preview, Sloppy Balloon fetches the link. That tells the site that you saw it, "
+            "so previews are off unless you turn them on."))
+        g.add(switch(_("Show pictures"), s, "image_previews",
+                     _("Linked pictures under the message, and as a panel of their own in the comic"),
+                     after=app.previews_changed))
+        g.add(switch(_("Show link previews"), s, "link_previews",
+                     _("Title, summary and picture of a linked page"), after=app.previews_changed))
+        page.add(g)
+        self.add(page)
+
         # ---------------------------------------------------------------- notifications
         page = Adw.PreferencesPage(title=_("Notifications"), icon_name="preferences-system-notifications-symbolic")
         g = Adw.PreferencesGroup(title=_("Notifications"))
@@ -141,7 +169,7 @@ class Preferences(Adw.PreferencesDialog):
         g.add(hw)
         page.add(g)
         g = Adw.PreferencesGroup(title=_("Logs"))
-        g.add(switch(_("Keep logs"), s, "logging", _("Plain text files in ~/.local/share/balloon/logs")))
+        g.add(switch(_("Keep logs"), s, "logging", _("Plain text files in ~/.local/share/sloppy-balloon/logs")))
         page.add(g)
         self.add(page)
 

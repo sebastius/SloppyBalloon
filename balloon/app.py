@@ -47,6 +47,8 @@ class App(Adw.Application):
         self.cast = engine.Cast(self.library.names, me if me in self.library.names else None)
         self.cast.listeners.append(self._on_look_changed)
         self.renderer = Renderer(library=self.library)
+        from .preview import Previews
+        self.previews = Previews()
         self.apply_color_scheme()   # first: a dark comic follows the app's style
         self._apply_comic_settings()
         self.session = model.Session()
@@ -121,6 +123,7 @@ class App(Adw.Application):
     def renderer_for(self, b):
         r = Renderer(fonts=self.renderer.fonts, library=self.library, background=self.background_of(b),
                      theme=self.renderer.theme, name_tags=self.renderer.name_tags)
+        r.picture = lambda url, panel: self._picture(b, url, panel)
         return r
 
     def update_css(self):
@@ -137,6 +140,10 @@ class App(Adw.Application):
                  font-size: smaller; font-weight: bold; min-width: 12px; }
 .balloon-badge.highlight { background-color: @accent_bg_color; color: @accent_fg_color; }
 .balloon-prefix { font-weight: bold; }
+.balloon-preview.flat { padding: 0; }
+.balloon-preview-picture { border-radius: 8px; }
+.balloon-preview.card { padding: 0; }
+.balloon-chat .balloon-preview { font-family: initial; font-size: initial; }
 .balloon-row-button { min-width: 24px; min-height: 24px; padding: 0; margin: -4px 0; }
 .balloon-close { opacity: 0; }
 row:hover .balloon-close, row:selected .balloon-close, .balloon-close:focus-visible { opacity: 0.7; }
@@ -353,8 +360,10 @@ row .balloon-close:hover { opacity: 1; }
                     c.event(_("{nick} appears as {name}").format(nick=line.nick, name=got.capitalize()), line.time)
                 return
             c.say(line.nick, line.text, when=line.time)
+            self._comic_pictures(c, line)
         elif k == model.ACTION:
             c.say(line.nick, line.text, action=True, when=line.time)
+            self._comic_pictures(c, line)
         elif k == model.NOTICE and line.nick and b.kind != Buffer.SERVER:
             c.say(line.nick, f"({line.text})" if not line.text.startswith("(") else line.text, when=line.time)
         elif k in COMIC_EVENTS:
@@ -362,6 +371,34 @@ row .balloon-close:hover { opacity: 1; }
                 c.event(line.text, line.time)
         elif k in (model.KICK, model.TOPIC):
             c.event(line.text, line.time)
+
+    def _comic_pictures(self, c, line):
+        """Linked pictures get a panel of their own (when pictures are shown)."""
+        if not self.settings.get("image_previews"):
+            return
+        from .irc import protocol
+        for _a, _b, url in engine.find_urls(protocol.strip(line.text))[:3]:
+            if engine.is_image_url(url):
+                c.image(line.nick, url, line.time)
+
+    def _picture(self, b, url, panel):
+        """For the comic renderer: the picture, None while it loads, False if there is none."""
+        hit, res = self.previews.cached(url, "image")
+        if hit:
+            return res["pixbuf"] if res and res.get("pixbuf") else False
+
+        def ready(res):
+            if b.comic is not None and panel in b.comic.panels:
+                b.comic._changed(panel, False)
+        self.previews.get(url, "image", ready)
+        return None
+
+    def previews_changed(self):
+        """Picture or link previews turned on or off: comics and text views again."""
+        self.rebuild_comics()
+        if self.win:
+            for p in self.win.pages.values():
+                p.text.reload()
 
     def replay(self, b):
         c = b.comic
