@@ -7,6 +7,7 @@ from ..model import Buffer
 from .comicview import ComicView
 from .sidebar import MemberList, Sidebar
 from .textview import ChatText
+from .themes import TEXT_THEMES, nick_color
 from .widgets import CharacterPicker, InputLine, Portrait
 
 
@@ -32,8 +33,23 @@ class BufferPage(Gtk.Stack):
     def current(self):
         return self.comic if self.get_visible_child_name() == "comic" else self.text
 
+    def go_to(self, line):
+        """Show this line: its panel in the comic, else the line itself."""
+        seq = (line.extra or {}).get("panel")
+        if self.get_visible_child_name() == "comic" and seq is not None and self.comic.show_panel(seq):
+            return
+        self.text.show_line(line)
+
 
 MAX_UPLOAD = 200 * 1024 * 1024
+
+
+def _mention_time(t):
+    import time
+    lt, now = time.localtime(t), time.localtime()
+    if lt[:3] == now[:3]:
+        return time.strftime("%H:%M", lt)
+    return time.strftime("%d-%m %H:%M", lt)
 
 
 class Window(Adw.ApplicationWindow):
@@ -90,6 +106,7 @@ class Window(Adw.ApplicationWindow):
         self.buf_menu.connect("notify::active", self._on_buf_menu)
         hb.pack_end(self.buf_menu)
         hb.pack_end(self.members_btn)
+        hb.pack_end(self._mentions_button())
 
         self.banner = Adw.Banner(button_label=_("Connect"))
         self.banner.connect("button-clicked", lambda b: self.buffer and self.app.connect_network(self.buffer.network))
@@ -189,6 +206,7 @@ class Window(Adw.ApplicationWindow):
             ["<Control>p"])
         act("toggle-channels", lambda *a: self.channels_btn.set_active(not self.channels_btn.get_active()),
             ["F9"])
+        act("mentions", lambda *a: self.mentions_btn.popup(), ["<Control><Shift>m"])
         act("next-buffer", lambda *a: self.cycle(1), ["<Control>Page_Down", "<Alt>Down"])
         act("prev-buffer", lambda *a: self.cycle(-1), ["<Control>Page_Up", "<Alt>Up"])
         act("next-unread", lambda *a: self.next_unread(), ["<Alt>a", "<Control>j"])
@@ -373,6 +391,88 @@ class Window(Adw.ApplicationWindow):
             d = self.entry.drafts.get(id(b), "")
             self.entry.drafts[id(b)] = (d + " " if d and not d.endswith(" ") else d) + url + " "
             self.toast(_("The link is in the message line of {name}").format(name=b.label))
+
+    # ------------------------------------------------------------ mentions
+    def _mentions_button(self):
+        icon = Gtk.Image(icon_name="balloon-mention-symbolic")
+        self.mentions_badge = Gtk.Label(halign=Gtk.Align.END, valign=Gtk.Align.START, visible=False,
+                                        can_target=False)
+        self.mentions_badge.add_css_class("balloon-badge")
+        self.mentions_badge.add_css_class("highlight")
+        self.mentions_badge.add_css_class("balloon-corner")
+        ov = Gtk.Overlay(child=icon)
+        ov.add_overlay(self.mentions_badge)
+        self.mentions_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.mentions_list.add_css_class("navigation-sidebar")
+        self.mentions_list.set_placeholder(Gtk.Label(label=_("Nobody has mentioned you yet"), margin_top=24,
+                                                     margin_bottom=24, margin_start=12, margin_end=12,
+                                                     css_classes=["dim-label"]))
+        self.mentions_list.connect("row-activated", self._on_mention)
+        sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                max_content_height=460, min_content_width=360, child=self.mentions_list)
+        head = Gtk.Box(spacing=6, margin_start=8, margin_end=4, margin_bottom=4)
+        title = Gtk.Label(label=_("Mentions"), xalign=0, hexpand=True)
+        title.add_css_class("heading")
+        clear = Gtk.Button(label=_("Clear"), tooltip_text=_("Empty this list"))
+        clear.add_css_class("flat")
+        clear.connect("clicked", lambda b: self.app.clear_mentions())
+        self.mentions_clear = clear
+        head.append(title)
+        head.append(clear)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=4, width_request=380)
+        box.append(head)
+        box.append(sc)
+        pop = Gtk.Popover(child=box)
+        pop.connect("show", lambda p: self._fill_mentions())
+        self.mentions_btn = Gtk.MenuButton(child=ov, popover=pop, tooltip_text=_("Mentions (Ctrl+Shift+M)"))
+        self.mentions_changed()
+        return self.mentions_btn
+
+    def mentions_changed(self):
+        n = self.app.mentions_unseen
+        self.mentions_badge.set_label(str(n) if n < 100 else "99+")
+        self.mentions_badge.set_visible(n > 0)
+        if self.mentions_btn.get_popover().get_visible():
+            self._fill_mentions()
+
+    def _fill_mentions(self):
+        self.app.mentions_unseen = 0
+        self.mentions_badge.set_visible(False)
+        self.mentions_list.remove_all()
+        s = self.app.settings
+        th = TEXT_THEMES.get(s.get("text_theme"), TEXT_THEMES["adwaita"])
+        dark = Adw.StyleManager.get_default().get_dark()
+        found = self.app.live_mentions()
+        self.mentions_clear.set_sensitive(bool(found))
+        for b, line in found[:100]:
+            row = Gtk.ListBoxRow()
+            row.mention = (b, line)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=4, margin_bottom=4)
+            where = Gtk.Box(spacing=6)
+            place = Gtk.Label(label=f"{b.label} · {b.network.name}", xalign=0, hexpand=True,
+                              ellipsize=3)
+            place.add_css_class("caption-heading")
+            when = Gtk.Label(label=_mention_time(line.time), xalign=1)
+            when.add_css_class("caption")
+            when.add_css_class("dim-label")
+            where.append(place)
+            where.append(when)
+            nick = GLib.markup_escape_text(line.nick or "")
+            if s.get("nick_colors") and line.nick:
+                nick = f'<span foreground="{nick_color(line.nick, th, dark)}">{nick}</span>'
+            text = GLib.markup_escape_text(protocol.strip(line.text))
+            msg = Gtk.Label(use_markup=True, xalign=0, wrap=True, wrap_mode=2, lines=3, ellipsize=3,
+                            max_width_chars=48, label=f"<b>{nick}</b>  {text}")
+            box.append(where)
+            box.append(msg)
+            row.set_child(box)
+            self.mentions_list.append(row)
+
+    def _on_mention(self, lb, row):
+        b, line = row.mention
+        self.mentions_btn.popdown()
+        self.show_buffer(b)
+        GLib.timeout_add(150, lambda: (self.page_for(b).go_to(line), False)[1])
 
     def drop_page(self, b):
         if b is self.buffer:   # closed while shown (The Lounge closes it later): go to its network
@@ -590,6 +690,7 @@ SHORTCUTS_UI = """<?xml version="1.0" encoding="UTF-8"?>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;e</property><property name="title">Comic / text view</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;p</property><property name="title">Show or hide people</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">F9</property><property name="title">Show or hide networks and channels</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;&lt;Shift&gt;m</property><property name="title">Mentions</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;comma</property><property name="title">Preferences</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;q</property><property name="title">Quit</property></object></child>
           </object>

@@ -142,6 +142,17 @@ class ComicView(Gtk.Overlay):
         if self.stick:
             GLib.idle_add(self.scroll_to_end)
 
+    def show_panel(self, seq):
+        for i, p in enumerate(self.panels()):
+            if p.seq == seq:
+                self.stick = False
+                _x, y = self.rect(i)
+                top = max(0, min(self.adj.get_upper() - self.adj.get_page_size(), y - GAP))
+                self.adj.set_value(top)
+                self.stick = self.adj.get_value() >= self.adj.get_upper() - self.adj.get_page_size() - 24
+                return True
+        return False
+
     def scroll_to_end(self, *a):
         self.adj.set_value(self.adj.get_upper() - self.adj.get_page_size())
         self.stick = True

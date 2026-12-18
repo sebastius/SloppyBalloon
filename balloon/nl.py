@@ -303,4 +303,8 @@ NL = {
     '{names} joined': '{names} komen binnen',
     '{names} left': '{names} vertrekken',
     '{names} quit': '{names} stoppen',
+    'Nobody has mentioned you yet': 'Nog niemand heeft je genoemd',
+    'Mentions': 'Vermeldingen',
+    'Empty this list': 'Deze lijst leegmaken',
+    'Mentions (Ctrl+Shift+M)': 'Vermeldingen (Ctrl+Shift+M)',
 }

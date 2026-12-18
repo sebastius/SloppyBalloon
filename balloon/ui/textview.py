@@ -72,6 +72,7 @@ class ChatText(Gtk.ScrolledWindow):
         self.nick_tags = {}
         self.fmt_tags = {}
         self.indent_tags = {}
+        self.hl_marks = {}
         self.fold = None
         self._ins = None
         self.last_day = None
@@ -185,6 +186,7 @@ class ChatText(Gtk.ScrolledWindow):
         self._make_tags()
         self.last_day = None
         self.fold = None
+        self.hl_marks = {}
         lines = self.buf.lines[-5000:]
         for i, line in enumerate(lines):
             # previews only for the last few lines: not a request for every link in the backlog
@@ -344,7 +346,17 @@ class ChatText(Gtk.ScrolledWindow):
         self.tb.apply_tag(self.indent_tag(w), a, b)
         if line.highlight:
             self.tb.apply_tag(tt.lookup("hl"), a, b)
+            self.hl_marks[id(line)] = self.tb.create_mark(None, a, True)
         return w
+
+    def show_line(self, line):
+        """Scroll a mention into view."""
+        mark = self.hl_marks.get(id(line))
+        if mark is None or mark.get_deleted():
+            return False
+        self.stick = False
+        self.view.scroll_to_mark(mark, 0, True, 0, 0.3)
+        return True
 
     def _draw_fold(self, fold):
         """(Re)write a fold in place: one line if it holds one event, else a summary that opens."""

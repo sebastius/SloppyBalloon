@@ -57,6 +57,7 @@ class Balloon:
     lines: list
     w: float             # widest line
     links: list = field(default_factory=list)    # [(shown text, url)]
+    hl: bool = False     # it mentions you
 
 
 @dataclass
@@ -78,7 +79,7 @@ class Panel:
     def copy(self):
         return Panel(self.seq, self.kind, self.establishing, self.title, list(self.stars),
                      [Actor(**vars(a)) for a in self.actors],
-                     [Balloon(b.kind, b.actor, list(b.lines), b.w, list(b.links)) for b in self.balloons],
+                     [Balloon(b.kind, b.actor, list(b.lines), b.w, list(b.links), b.hl) for b in self.balloons],
                      self.last_speaker, self.rev, self.time, self.url, self.nick)
 
 
@@ -266,6 +267,7 @@ class Mood:
     kind: str = "say"
     target: str = ""
     gest_first: bool = False
+    hl: bool = False
 
 
 def analyze(text, speaker, is_member=lambda n: False, extra=True):
@@ -542,7 +544,8 @@ class Comic:
         ac = p.actors[a]
         ac.emo, ac.gest, ac.gest_first, ac.spoke = m.emo, m.gest, m.gest_first, True
         p.last_speaker = a
-        p.balloons.append(Balloon(m.kind, a, lines, w, [lk for lk in links if any(lk[0] in t for t in lines)]))
+        p.balloons.append(Balloon(m.kind, a, lines, w, [lk for lk in links if any(lk[0] in t for t in lines)],
+                                  m.hl))
 
     def _place(self, nick, m, chunk, w, when, links=()):
         p = self.current()
@@ -592,7 +595,7 @@ class Comic:
         p.url, p.nick = url, nick
         self._changed(p, True)
 
-    def say(self, nick, raw, action=False, when=0.0):
+    def say(self, nick, raw, action=False, when=0.0, hl=False):
         t, mode = strip_cc_prefix(clean(raw))
         if not t:
             return
@@ -601,6 +604,7 @@ class Comic:
         for i, (a, b, url) in reversed(list(enumerate(found))):
             t = t[:a] + f"\x00{i}\x00" + t[b:]
         m = analyze(re.sub(r"\x00\d+\x00", " ", t), nick, self.is_member, self.extra)
+        m.hl = hl
         if mode == 2:
             m.kind = "whisper"
         elif mode == 3:

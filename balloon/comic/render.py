@@ -61,6 +61,9 @@ class Theme:
         """invert: a dark strip (light ink on dark paper); the art's lightness is turned
         around, its hues are kept."""
         self.ink, self.paper, self.page, self.tag, self.invert = ink, paper, page, tag, invert
+        # balloons that mention you: the paper tinted yellow, like a highlighter
+        k = 0.28 if invert else 0.45
+        self.hl = tuple(p + (y - p) * k for p, y in zip(paper, (1.0, 0.86, 0.25)))
 
 
 class Renderer:
@@ -324,12 +327,13 @@ class Renderer:
     def draw_balloon(self, cr, p, b, idx, o):
         th = self.theme
         rnd = Rng(p.seq * 2654435761 + idx * 40503 + 7)
+        fill = th.hl if b.hl else th.paper
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         if b.kind in ("caption", "action"):
             # CBWoodringBox: a plain box, text left-aligned
             cr.rectangle(o.x, o.y, o.w, o.h)
-            cr.set_source_rgb(*th.paper)
+            cr.set_source_rgb(*fill)
             cr.fill_preserve()
             cr.set_source_rgb(*th.ink)
             cr.set_line_width(0.9)
@@ -350,7 +354,7 @@ class Renderer:
 
         if b.kind == "think" or not speaker:
             path(curve)
-            cr.set_source_rgb(*th.paper)
+            cr.set_source_rgb(*fill)
             cr.fill_preserve()
             cr.set_source_rgb(*th.ink)
             cr.set_line_width(lw)
@@ -379,7 +383,7 @@ class Renderer:
                 cr.scale(BH / 2 + wa, BH / 2)
                 cr.arc(0, 0, 1, 0, 2 * math.pi)
                 cr.restore()
-                cr.set_source_rgb(*th.paper)
+                cr.set_source_rgb(*fill)
                 cr.fill_preserve()
                 cr.set_source_rgb(*th.ink)
                 cr.set_line_width(lw * 0.9)
@@ -403,7 +407,7 @@ class Renderer:
         cr.set_line_width(lw)
         # outline of balloon and tail, then their insides on top: the joint opens
         path(curve)
-        cr.set_source_rgb(*th.paper)
+        cr.set_source_rgb(*fill)
         cr.fill()
         path(tail)
         cr.fill()
@@ -415,7 +419,7 @@ class Renderer:
         path(right, False)
         cr.stroke()
         cr.set_dash([])
-        cr.set_source_rgb(*th.paper)
+        cr.set_source_rgb(*fill)
         inner = [(x + (0.8 if i < len(left) else -0.8), y) for i, (x, y) in enumerate(tail)]
         path(inner[:len(left) - 1] + inner[len(left) + 1:])
         cr.fill()

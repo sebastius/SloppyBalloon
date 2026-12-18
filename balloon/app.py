@@ -19,6 +19,7 @@ from .model import Buffer  # noqa: E402
 APP_ID = "io.github.sebastius.SloppyBalloon"
 VERSION = "1.0.0"
 DATA = os.path.join(os.path.dirname(__file__), "data")
+MAX_MENTIONS = 200
 COMIC_EVENTS = {model.JOIN, model.PART, model.QUIT, model.NICK}
 
 
@@ -35,6 +36,7 @@ class App(Adw.Application):
     def do_startup(self):
         Adw.Application.do_startup(self)
         self.settings = config.Settings()
+        self.mentions, self.mentions_unseen = [], 0
         i18n.set_language(self.settings.get("language"))
         lettering.register_fonts()
         Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(os.path.join(DATA, "icons"))
@@ -139,6 +141,7 @@ class App(Adw.Application):
 .balloon-badge { background-color: alpha(currentColor, 0.15); border-radius: 99px; padding: 0 7px;
                  font-size: smaller; font-weight: bold; min-width: 12px; }
 .balloon-badge.highlight { background-color: @accent_bg_color; color: @accent_fg_color; }
+.balloon-badge.balloon-corner { font-size: 8pt; padding: 0 4px; min-width: 8px; margin: -4px -8px 0 0; }
 .balloon-prefix { font-weight: bold; }
 .balloon-preview.flat { padding: 0; }
 .balloon-preview-picture { border-radius: 8px; }
@@ -312,6 +315,8 @@ row .balloon-close:hover { opacity: 1; }
             self.comic_line(b, line)
         if self.settings.get("logging") and not line.history:
             self._log(b, line)
+        if line.highlight and not line.self and line.kind in (model.PRIVMSG, model.ACTION, model.NOTICE):
+            self._mention(b, line, bool(self.win and self.win.buffer is b and self.win.is_active()))
         if line.history:
             return
         if line.kind not in (model.PRIVMSG, model.ACTION, model.NOTICE) or line.self:
@@ -359,10 +364,12 @@ row .balloon-close:hover { opacity: 1; }
                 if got and not line.self:
                     c.event(_("{nick} appears as {name}").format(nick=line.nick, name=got.capitalize()), line.time)
                 return
-            c.say(line.nick, line.text, when=line.time)
+            c.say(line.nick, line.text, when=line.time, hl=line.highlight)
+            self._panel_of(c, line)
             self._comic_pictures(c, line)
         elif k == model.ACTION:
-            c.say(line.nick, line.text, action=True, when=line.time)
+            c.say(line.nick, line.text, action=True, when=line.time, hl=line.highlight)
+            self._panel_of(c, line)
             self._comic_pictures(c, line)
         elif k == model.NOTICE and line.nick and b.kind != Buffer.SERVER:
             c.say(line.nick, f"({line.text})" if not line.text.startswith("(") else line.text, when=line.time)
@@ -371,6 +378,37 @@ row .balloon-close:hover { opacity: 1; }
                 c.event(line.text, line.time)
         elif k in (model.KICK, model.TOPIC):
             c.event(line.text, line.time)
+
+    @staticmethod
+    def _panel_of(c, line):
+        """Remember the panel of a mention, to go to it from the mentions list."""
+        if line.highlight and c.panels:
+            if line.extra is None:
+                line.extra = {}
+            line.extra["panel"] = c.panels[-1].seq
+
+    # ------------------------------------------------------------ mentions
+    def _mention(self, b, line, visible):
+        key = (b.network.name, b.name, line.time, line.nick, line.text)
+        if any(k == key for k, _b, _l in self.mentions):
+            return
+        self.mentions.append((key, b, line))
+        del self.mentions[:-MAX_MENTIONS]
+        if not visible and not line.history:
+            self.mentions_unseen += 1
+        if self.win:
+            self.win.mentions_changed()
+
+    def live_mentions(self):
+        """Newest first; those of closed buffers left out."""
+        return [(b, line) for _k, b, line in reversed(self.mentions)
+                if b in b.network.buffers.values()]
+
+    def clear_mentions(self):
+        self.mentions.clear()
+        self.mentions_unseen = 0
+        if self.win:
+            self.win.mentions_changed()
 
     def _comic_pictures(self, c, line):
         """Linked pictures get a panel of their own (when pictures are shown)."""
