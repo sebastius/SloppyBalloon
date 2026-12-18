@@ -1,15 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffd35c"/><stop offset="1" stop-color="#f6a623"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="12" width="112" height="104" rx="14" fill="#c4790f"/>
-  <rect x="8" y="8" width="112" height="104" rx="14" fill="url(#bg)"/>
-  <rect x="14" y="14" width="100" height="92" rx="9" fill="none" stroke="#3d2a07" stroke-width="3" opacity=".25"/>
-  <path d="M64 20c-26 0-46 13-46 31 0 11 7 20 19 26l-7 17 21-13c4 1 8 1 13 1 26 0 46-13 46-31S90 20 64 20z"
-        fill="#fff" stroke="#1a1a1a" stroke-width="5" stroke-linejoin="round"/>
-  <g stroke="#1a1a1a" stroke-width="6" stroke-linecap="round">
-    <path d="M55 35l-5 33M74 35l-5 33M44 45h38M42 58h38"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Sloppy Balloon app icon">
+  <rect x="8" y="8" width="1008" height="1008" rx="210" fill="#530038"/>
+  <path d="M246 913 C310 886 391 809 454 749 C542 769 631 755 713 721 C811 684 897 638 918 550 C936 470 896 365 827 265 C820 183 783 149 707 151 C641 151 565 198 491 190 C433 182 391 176 326 203 C225 245 153 305 125 389 C101 461 123 516 152 551 C136 608 141 667 184 697 C218 722 266 720 313 708 Z" fill="#ff00a8"/>
+  <path d="M226 878 C286 854 362 777 426 707 C514 727 603 713 685 679 C783 642 869 596 890 508 C908 428 868 323 799 223 C792 141 755 107 679 109 C613 109 537 156 463 148 C405 140 363 134 298 161 C197 203 125 263 97 347 C73 419 95 474 124 509 C108 566 113 625 156 655 C190 680 238 678 285 666 Z" fill="#fff078" stroke="#080708" stroke-width="39" stroke-linejoin="round" stroke-linecap="round"/>
+  <ellipse cx="353" cy="468" rx="52" ry="51" fill="#080708"/>
+  <ellipse cx="512" cy="447" rx="52" ry="51" fill="#080708"/>
+  <ellipse cx="663" cy="419" rx="52" ry="51" fill="#080708"/>
 </svg>
