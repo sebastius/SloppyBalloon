@@ -34,15 +34,20 @@ TEXT_THEMES = {
                                              "#a31f63"]),
 }
 
+# dark: the same paper for a dark strip (light ink on dark paper)
 COMIC_THEMES = {
     "classic": dict(name=_("Classic (white paper)"), paper=(1, 1, 1), ink=(0, 0, 0), tag=(0.35, 0.35, 0.35),
-                    page_light=(0.92, 0.92, 0.92), page_dark=(0.14, 0.14, 0.15)),
+                    page_light=(0.92, 0.92, 0.92), page_dark=(0.14, 0.14, 0.15),
+                    dark=dict(paper=(0.13, 0.13, 0.14), ink=(0.87, 0.87, 0.85), tag=(0.62, 0.62, 0.62))),
     "newsprint": dict(name=_("Newsprint"), paper=(0.96, 0.95, 0.91), ink=(0.13, 0.12, 0.11), tag=(0.4, 0.38, 0.35),
-                      page_light=(0.85, 0.84, 0.80), page_dark=(0.16, 0.15, 0.14)),
+                      page_light=(0.85, 0.84, 0.80), page_dark=(0.16, 0.15, 0.14),
+                      dark=dict(paper=(0.15, 0.14, 0.13), ink=(0.88, 0.86, 0.80), tag=(0.62, 0.60, 0.56))),
     "sepia": dict(name=_("Sepia"), paper=(0.99, 0.95, 0.85), ink=(0.20, 0.13, 0.07), tag=(0.45, 0.33, 0.2),
-                  page_light=(0.89, 0.83, 0.71), page_dark=(0.18, 0.15, 0.11)),
+                  page_light=(0.89, 0.83, 0.71), page_dark=(0.18, 0.15, 0.11),
+                  dark=dict(paper=(0.17, 0.13, 0.09), ink=(0.93, 0.84, 0.68), tag=(0.68, 0.56, 0.42))),
     "blueprint": dict(name=_("Cool blue"), paper=(0.95, 0.97, 1.0), ink=(0.05, 0.1, 0.25), tag=(0.2, 0.3, 0.5),
-                      page_light=(0.82, 0.87, 0.95), page_dark=(0.10, 0.13, 0.20)),
+                      page_light=(0.82, 0.87, 0.95), page_dark=(0.10, 0.13, 0.20),
+                      dark=dict(paper=(0.08, 0.11, 0.18), ink=(0.84, 0.89, 0.98), tag=(0.55, 0.64, 0.80))),
 }
 
 

@@ -56,8 +56,11 @@ def clamp(v, lo, hi):
 
 
 class Theme:
-    def __init__(self, ink=(0, 0, 0), paper=(1, 1, 1), page=(0.93, 0.93, 0.93), tag=(0.35, 0.35, 0.35)):
-        self.ink, self.paper, self.page, self.tag = ink, paper, page, tag
+    def __init__(self, ink=(0, 0, 0), paper=(1, 1, 1), page=(0.93, 0.93, 0.93), tag=(0.35, 0.35, 0.35),
+                 invert=False):
+        """invert: a dark strip (light ink on dark paper); the art's lightness is turned
+        around, its hues are kept."""
+        self.ink, self.paper, self.page, self.tag, self.invert = ink, paper, page, tag, invert
 
 
 class Renderer:
@@ -490,21 +493,46 @@ class Renderer:
             cr.restore()
             return
         L, zoom = self.layout(p)
-        cr.set_source_rgb(*self.theme.paper)
-        cr.paint()
-        self.draw_background(cr, zoom)
-        for q in L:
-            art.draw_pose(cr, q.pose, q.x, q.y, q.w, q.h, q.f < 0)
-        if tuple(self.theme.paper) != (1, 1, 1) or tuple(self.theme.ink) != (0, 0, 0):
-            # print the art on this paper with this ink: white -> paper, black -> ink
-            cr.save()
+        th = self.theme
+        if not th.invert:
+            cr.set_source_rgb(1, 1, 1)
+            cr.paint()
+            self.draw_background(cr, zoom)
+            for q in L:
+                art.draw_pose(cr, q.pose, q.x, q.y, q.w, q.h, q.f < 0)
+            tone(cr, th.ink, th.paper)
+        else:
+            # a dark strip: line-art backgrounds in negative, colour ones dimmed; the
+            # characters keep their colours (a negative face looks wrong), only dimmed
+            bg = self.lib.backgrounds.get(self.background) if self.lib else None
+            cr.push_group()
+            cr.set_source_rgb(1, 1, 1)
+            cr.paint()
+            self.draw_background(cr, zoom)
+            if bg is None or bg.grey:
+                cr.set_operator(cairo.OPERATOR_DIFFERENCE)
+                cr.set_source_rgb(1, 1, 1)
+                cr.paint()
+                cr.set_operator(cairo.OPERATOR_OVER)
+                tone(cr, th.paper, tuple(p + (i - p) * DARK_LINES for p, i in zip(th.paper, th.ink)))
+            else:
+                cr.set_operator(cairo.OPERATOR_MULTIPLY)
+                cr.set_source_rgb(*(c * DARK_BG for c in th.ink))
+                cr.paint()
+            cr.pop_group_to_source()
+            cr.paint()
+            cr.push_group()
+            for q in L:
+                art.draw_pose(cr, q.pose, q.x, q.y, q.w, q.h, q.f < 0)
+            figures = cr.pop_group()
+            cr.push_group()
+            cr.set_source(figures)
+            cr.paint()
             cr.set_operator(cairo.OPERATOR_MULTIPLY)
-            cr.set_source_rgb(*self.theme.paper)
+            cr.set_source_rgb(*(c * DARK_FIGURES for c in th.ink))
+            cr.mask(figures)
+            cr.pop_group_to_source()
             cr.paint()
-            cr.set_operator(cairo.OPERATOR_SCREEN)
-            cr.set_source_rgb(*self.theme.ink)
-            cr.paint()
-            cr.restore()
         _, pos = self.place_balloons(p, L)
         for i, b in enumerate(p.balloons):
             self.draw_balloon(cr, p, b, i, pos[i])
@@ -516,6 +544,25 @@ class Renderer:
         cr.set_source_rgb(*self.theme.ink)
         cr.set_line_width(G.BORDER)
         cr.stroke()
+
+
+# a dark strip: how bright the negative line art is (0 = paper, 1 = ink), and how much colour
+# backgrounds and the characters are dimmed
+DARK_LINES, DARK_BG, DARK_FIGURES = 0.6, 0.5, 0.92
+
+
+def tone(cr, lo, hi):
+    """Print what is drawn with this ink on this paper: v -> lo + v * (hi - lo), per channel."""
+    if tuple(lo) == (0, 0, 0) and tuple(hi) == (1, 1, 1):
+        return
+    cr.save()
+    cr.set_operator(cairo.OPERATOR_MULTIPLY)
+    cr.set_source_rgb(*(max(0.0, min(1.0, (h - l) / (1 - l))) if l < 1 else 1.0 for l, h in zip(lo, hi)))
+    cr.paint()
+    cr.set_operator(cairo.OPERATOR_SCREEN)
+    cr.set_source_rgb(*lo)
+    cr.paint()
+    cr.restore()
 
 
 def rounded_rect(cr, x, y, w, h, r):

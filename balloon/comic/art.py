@@ -158,6 +158,21 @@ class Background:
     def __init__(self, name, path):
         self.name, self.path = name, path
         self._s = None
+        self._grey = None
+
+    @property
+    def grey(self):
+        """True for black-and-white line art, which a dark strip can print in negative."""
+        if self._grey is None:
+            pb = GdkPixbuf.Pixbuf.new_from_file(self.path)
+            d, n, st = pb.get_pixels(), pb.get_n_channels(), pb.get_rowstride()
+            sat = 0
+            for y in range(0, pb.get_height(), 9):
+                for x in range(0, pb.get_width(), 9):
+                    i = y * st + x * n
+                    sat = max(sat, max(d[i], d[i + 1], d[i + 2]) - min(d[i], d[i + 1], d[i + 2]))
+            self._grey = sat < 24
+        return self._grey
 
     def surface(self):
         if self._s is None:

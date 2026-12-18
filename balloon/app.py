@@ -98,9 +98,20 @@ class App(Adw.Application):
         from .ui.themes import COMIC_THEMES
         return COMIC_THEMES.get(self.settings.get("comic_theme"), COMIC_THEMES["classic"])
 
+    def comic_dark(self):
+        """Draw the strip dark: 'system' follows the desktop's dark style."""
+        mode = self.settings.get("comic_dark")
+        if mode in ("dark", "light"):
+            return mode == "dark"
+        return Adw.StyleManager.get_default().get_dark()
+
     def _apply_comic_settings(self):
         th = self.comic_theme()
-        self.renderer.theme = Theme(ink=th["ink"], paper=th["paper"], tag=th["tag"])
+        if self.comic_dark():
+            d = th["dark"]
+            self.renderer.theme = Theme(ink=d["ink"], paper=d["paper"], tag=d["tag"], invert=True)
+        else:
+            self.renderer.theme = Theme(ink=th["ink"], paper=th["paper"], tag=th["tag"])
         self.renderer.name_tags = self.settings.get("name_tags")
         f = self.renderer.fonts
         fam, size = self.settings.get("comic_font") or "Comic Relief", float(self.settings.get("comic_font_size"))

@@ -107,6 +107,9 @@ class Preferences(Adw.PreferencesDialog):
                    subtitle=_("Smaller letters fit more in a panel"), after=app.rebuild_comics))
         g.add(combo(_("Paper"), [(k, v["name"]) for k, v in COMIC_THEMES.items()], s.get("comic_theme"),
                     lambda v: (s.set("comic_theme", v), restyle())))
+        g.add(combo(_("Dark comic"), [("system", _("Follow the system")), ("dark", _("Always")),
+                                      ("light", _("Never"))], s.get("comic_dark"),
+                    lambda v: (s.set("comic_dark", v), restyle())))
         bgs = list(app.library.backgrounds)
         g.add(combo(_("Default background"), [(b, b.capitalize()) for b in bgs],
                     s.get("default_background") or app.library.default_background,

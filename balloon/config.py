@@ -35,6 +35,7 @@ DEFAULTS = {
     "comic_font": "Comic Relief",
     "comic_font_size": 11.0,
     "comic_theme": "classic",
+    "comic_dark": "system",
     "name_tags": True,
     "extra_rules": True,
     "my_character": "tux",
