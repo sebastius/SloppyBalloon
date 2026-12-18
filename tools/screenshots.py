@@ -92,6 +92,8 @@ def run(scheme):
     a.add_network_dialog = lambda *args, **kw: None   # no first-run dialog
 
     def go():
+        # still pictures; and libadwaita warns once while the member list slides in
+        Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
         ch = fill(a)
         a.set_view(ch, "comic")
         a.win.show_buffer(ch)
