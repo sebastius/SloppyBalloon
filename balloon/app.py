@@ -555,7 +555,7 @@ row .balloon-close:hover { opacity: 1; }
                                        "strip, in the manner of Microsoft Comic Chat (1996). Also connects to "
                                        "The Lounge."),
                             license_type=Gtk.License.MIT_X11,
-                            website="https://github.com/sebastius/sloppy-balloon")
+                            website="https://github.com/sebastius/SloppyBalloon")
         d.add_legal_section("Microsoft Comic Chat", "Copyright © Microsoft Corporation. Characters © 1996–1998 "
                             "Microsoft Corporation; the original set by Jim Woodring.", Gtk.License.MIT_X11,
                             "The characters, backgrounds, emotion rules and panel layout come from Microsoft's "

@@ -29,20 +29,20 @@
     <p>Written by AI, directed and tested by a human.</p>
   </description>
   <launchable type="desktop-id">io.github.sebastius.SloppyBalloon.desktop</launchable>
-  <url type="homepage">https://github.com/sebastius/sloppy-balloon</url>
-  <url type="bugtracker">https://github.com/sebastius/sloppy-balloon/issues</url>
-  <url type="vcs-browser">https://github.com/sebastius/sloppy-balloon</url>
+  <url type="homepage">https://github.com/sebastius/SloppyBalloon</url>
+  <url type="bugtracker">https://github.com/sebastius/SloppyBalloon/issues</url>
+  <url type="vcs-browser">https://github.com/sebastius/SloppyBalloon</url>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/sebastius/sloppy-balloon/main/docs/screenshot-comic-light.png</image>
+      <image>https://raw.githubusercontent.com/sebastius/SloppyBalloon/main/docs/screenshot-comic-light.png</image>
       <caption>A channel as a comic strip</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/sebastius/sloppy-balloon/main/docs/screenshot-comic-dark.png</image>
+      <image>https://raw.githubusercontent.com/sebastius/SloppyBalloon/main/docs/screenshot-comic-dark.png</image>
       <caption>The comic strip in dark mode</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/sebastius/sloppy-balloon/main/docs/screenshot-text-light.png</image>
+      <image>https://raw.githubusercontent.com/sebastius/SloppyBalloon/main/docs/screenshot-text-light.png</image>
       <caption>The same channel as text</caption>
     </screenshot>
   </screenshots>
