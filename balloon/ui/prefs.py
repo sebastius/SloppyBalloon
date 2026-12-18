@@ -80,7 +80,9 @@ class Preferences(Adw.PreferencesDialog):
         g.add(switch(_("Coloured nicknames"), s, "nick_colors", after=restyle))
         g.add(switch(_("mIRC colours"), s, "mirc_colors", _("Show the colours people use in their messages"),
                      after=restyle))
-        g.add(switch(_("Show joins, parts and nick changes"), s, "show_joins", after=restyle))
+        g.add(combo(_("Joins, parts and nick changes"),
+                    [("compact", _("Folded into one line")), ("show", _("Show")), ("hide", _("Hide"))],
+                    s.get("joins"), lambda v: (s.set("joins", v), restyle())))
         g.add(switch(_("Show the message of the day"), s, "show_motd"))
         page.add(g)
         self.add(page)

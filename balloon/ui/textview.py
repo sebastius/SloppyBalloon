@@ -8,13 +8,54 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 from ..comic.engine import find_urls, is_image_url
 
 from .. import model
-from ..i18n import day_label
+from ..i18n import _, day_label
 from ..irc import protocol
 from .themes import TEXT_THEMES, nick_color
 
 URL = re.compile(r"(?i)\b((?:https?|ftp|ircs?|gemini)://[^\s<>\"'\x00-\x1f]+|www\.[^\s<>\"'\x00-\x1f]+)")
 EVENT_SYMBOL = {model.JOIN: "→", model.PART: "←", model.QUIT: "⇠", model.KICK: "✖", model.NICK: "↻",
                 model.TOPIC: "✎", model.MODE: "⚙", model.INVITE: "✉", model.AWAY: "☾"}
+FOLDED = (model.JOIN, model.PART, model.QUIT, model.NICK)
+MARGIN = 12
+
+
+class Fold:
+    """A run of joins, parts and nick changes shown as one line that opens with a click."""
+
+    def __init__(self, tb):
+        end = tb.get_end_iter()
+        self.start = tb.create_mark(None, end, True)
+        self.end = tb.create_mark(None, end, True)
+        self.lines, self.open = [], False
+        self.tag = tb.create_tag(None)
+        self.tag.fold = self
+
+
+def _names(nicks):
+    seen = list(dict.fromkeys(nicks))
+    if len(seen) <= 4:
+        return ", ".join(seen)
+    return _("{names} and {n} more").format(names=", ".join(seen[:3]), n=len(seen) - 3)
+
+
+def fold_summary(lines):
+    joined = [l.nick for l in lines if l.kind == model.JOIN]
+    left = [l.nick for l in lines if l.kind == model.PART]
+    quit_ = [l.nick for l in lines if l.kind == model.QUIT]
+    parts = []
+    for who, one, many in ((joined, "{n} joined", "{names} joined"), (left, "{n} left", "{names} left"),
+                           (quit_, "{n} quit", "{names} quit")):
+        if len(set(who)) == 1:
+            parts.append(_(one).format(n=who[0]))
+        elif who:
+            parts.append(_(many).format(names=_names(who)))
+    for l in [l for l in lines if l.kind == model.NICK][:3]:
+        new = (l.extra or {}).get("new")
+        parts.append(_("{o} is now known as {n}").format(o=l.nick, n=new) if new else protocol.strip(l.text))
+    nicks = len([l for l in lines if l.kind == model.NICK])
+    if nicks > 3:
+        parts.append(_("{n} more nick changes").format(n=nicks - 3))
+    return " · ".join(parts)
 
 
 class ChatText(Gtk.ScrolledWindow):
@@ -22,7 +63,7 @@ class ChatText(Gtk.ScrolledWindow):
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, hexpand=True)
         self.app, self.buf = app, buf
         self.view = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                                 left_margin=12, right_margin=12, top_margin=8, bottom_margin=8,
+                                 left_margin=MARGIN, right_margin=MARGIN, top_margin=8, bottom_margin=8,
                                  pixels_below_lines=2)
         self.view.add_css_class("balloon-chat")
         self.set_child(self.view)
@@ -30,6 +71,9 @@ class ChatText(Gtk.ScrolledWindow):
         self.end_mark = self.tb.create_mark("end", self.tb.get_end_iter(), False)
         self.nick_tags = {}
         self.fmt_tags = {}
+        self.indent_tags = {}
+        self.fold = None
+        self._ins = None
         self.last_day = None
         self.stick = True
         self._make_tags()
@@ -52,8 +96,9 @@ class ChatText(Gtk.ScrolledWindow):
     # ------------------------------------------------------------ tags
     def _make_tags(self):
         t = self.tb.get_tag_table()
-        for tag in list(self.nick_tags.values()) + list(self.fmt_tags.values()):
+        for tag in list(self.nick_tags.values()) + list(self.fmt_tags.values()) + list(self.indent_tags.values()):
             t.remove(tag)
+        self.indent_tags = {}
         for name in ("time", "event", "self", "hl", "link", "notice", "error", "day", "action", "motd", "nick-self"):
             old = t.lookup(name)
             if old:
@@ -139,6 +184,7 @@ class ChatText(Gtk.ScrolledWindow):
         self.tb.set_text("")
         self._make_tags()
         self.last_day = None
+        self.fold = None
         lines = self.buf.lines[-5000:]
         for i, line in enumerate(lines):
             # previews only for the last few lines: not a request for every link in the backlog
@@ -148,8 +194,11 @@ class ChatText(Gtk.ScrolledWindow):
     def restyle(self):
         self.reload()
 
+    def _here(self):
+        return self.tb.get_iter_at_mark(self._ins) if self._ins else self.tb.get_end_iter()
+
     def _insert(self, text, *tags):
-        it = self.tb.get_end_iter()
+        it = self._here()
         tags = [t for t in tags if t is not None]
         if tags:
             self.tb.insert_with_tags(it, text, *tags)
@@ -173,63 +222,170 @@ class ChatText(Gtk.ScrolledWindow):
             if pos < len(chunk):
                 self._insert(chunk[pos:], ft, *base_tags)
 
+    # ------------------------------------------------------------ hanging indent
+    def _width(self, parts):
+        """Pixel width of the text before a message: [(text, scale, bold, italic)]."""
+        lay = self.view.create_pango_layout("")
+        attrs, text = Pango.AttrList(), b""
+        for t, scale, bold, italic in parts:
+            a0 = len(text)
+            text += t.encode()
+            got = [Pango.attr_font_features_new("tnum")]
+            if scale != 1:
+                got.append(Pango.attr_scale_new(scale))
+            if bold:
+                got.append(Pango.attr_weight_new(Pango.Weight.BOLD))
+            if italic:
+                got.append(Pango.attr_style_new(Pango.Style.ITALIC))
+            for a in got:
+                a.start_index, a.end_index = a0, len(text)
+                attrs.insert(a)
+        lay.set_text(text.decode(), -1)
+        lay.set_attributes(attrs)
+        return lay.get_pixel_size()[0]
+
+    def indent_tag(self, w, first=True):
+        """Wrapped lines (and previews: first=False) start where the message text starts."""
+        key = (w, first)
+        tag = self.indent_tags.get(key)
+        if tag is None:
+            # GTK 4: a negative indent moves the wrapped lines, not the first one
+            if first:
+                tag = self.tb.create_tag(None, left_margin=MARGIN, indent=-w)
+            else:
+                tag = self.tb.create_tag(None, left_margin=MARGIN + w)
+            self.indent_tags[key] = tag
+        return tag
+
+    # ------------------------------------------------------------ lines
     def add_line(self, line, scroll=True, preview=True):
-        s = self.app.settings
-        if line.kind in (model.JOIN, model.PART, model.QUIT, model.NICK) and not s.get("show_joins") and \
-                not line.self:
+        mode = self.app.settings.get("joins")
+        folds = line.kind in FOLDED and not line.self
+        if folds and mode == "hide":
             return
         at_end = self.stick
         day = day_label(line.time)
         if day != self.last_day:
+            self.fold = None
             if self.last_day is not None or self.tb.get_char_count() == 0:
                 if self.tb.get_char_count():
                     self._insert("\n")
                 self._insert(f"— {day} —", self.tb.get_tag_table().lookup("day"))
             self.last_day = day
-        if self.tb.get_char_count():
-            self._insert("\n")
-        tt = self.tb.get_tag_table()
-        start_off = self.tb.get_end_iter().get_offset()
-        if s.get("show_timestamps"):
-            self._insert(time.strftime(s.get("timestamp_format") or "%H:%M", time.localtime(line.time)) + "  ",
-                         tt.lookup("time"))
-        k = line.kind
-        if k == model.PRIVMSG:
-            self._insert(line.nick, self.nick_tag(line.nick, line.self))
-            self._insert("  ")
-            self._insert_text(line.text)
-        elif k == model.ACTION:
-            self._insert("• ", tt.lookup("action"))
-            self._insert(line.nick, self.nick_tag(line.nick, line.self), tt.lookup("action"))
-            self._insert(" ")
-            self._insert_text(line.text, (tt.lookup("action"),))
-        elif k == model.NOTICE:
-            self._insert("-", tt.lookup("notice"))
-            if line.nick:
-                self._insert(line.nick, self.nick_tag(line.nick, line.self), tt.lookup("notice"))
-            self._insert("-  ", tt.lookup("notice"))
-            self._insert_text(line.text, (tt.lookup("notice"),))
-        elif k == model.ERROR:
-            self._insert("⚠  " + protocol.strip(line.text), tt.lookup("error"))
-        elif k == model.MOTD:
-            self._insert_text(line.text, (tt.lookup("motd"),))
-        elif k in EVENT_SYMBOL:
-            self._insert(EVENT_SYMBOL[k] + "  ", tt.lookup("event"))
-            self._insert_text(line.text, (tt.lookup("event"),))
+        if folds and mode == "compact" and self.fold is not None:
+            self.fold.lines.append(line)
+            self._draw_fold(self.fold)
         else:
-            self._insert_text(line.text, (tt.lookup("event"),))
-        if line.highlight:
-            self.tb.apply_tag(tt.lookup("hl"), self.tb.get_iter_at_offset(start_off), self.tb.get_end_iter())
-        if preview and k in (model.PRIVMSG, model.ACTION, model.NOTICE):
-            self._previews(line)
+            if self.tb.get_char_count():
+                self._insert("\n")
+            if folds and mode == "compact":
+                self.fold = Fold(self.tb)
+                self.fold.lines.append(line)
+                self._draw_fold(self.fold)
+            else:
+                self.fold = None
+                w = self._write(line)
+                if preview and line.kind in (model.PRIVMSG, model.ACTION, model.NOTICE):
+                    self._previews(line, w)
         # keep the view bounded
         if self.tb.get_line_count() > 6000:
             self.tb.delete(self.tb.get_start_iter(), self.tb.get_iter_at_line(1000)[1])
         if scroll and at_end:
             GLib.idle_add(self.scroll_to_end)
 
+    def _stamp(self, when):
+        s = self.app.settings
+        if not s.get("show_timestamps"):
+            return ""
+        return time.strftime(s.get("timestamp_format") or "%H:%M", time.localtime(when)) + "  "
+
+    def _write(self, line):
+        """Write one line where the insertion point is; returns the indent of its text."""
+        tt = self.tb.get_tag_table()
+        start_off = self._here().get_offset()
+        parts = []
+
+        def pre(text, *tags, scale=1, bold=False, italic=False):
+            self._insert(text, *tags)
+            parts.append((text, scale, bold, italic))
+        stamp = self._stamp(line.time)
+        if stamp:
+            pre(stamp, tt.lookup("time"), scale=0.9)
+        k = line.kind
+        if k == model.PRIVMSG:
+            pre(line.nick, self.nick_tag(line.nick, line.self), bold=True)
+            pre("  ")
+            self._insert_text(line.text)
+        elif k == model.ACTION:
+            act = tt.lookup("action")
+            pre("• ", act, italic=True)
+            pre(line.nick, self.nick_tag(line.nick, line.self), act, bold=True, italic=True)
+            pre(" ", act, italic=True)
+            self._insert_text(line.text, (act,))
+        elif k == model.NOTICE:
+            n = tt.lookup("notice")
+            pre("-", n, italic=True)
+            if line.nick:
+                pre(line.nick, self.nick_tag(line.nick, line.self), n, bold=True, italic=True)
+            pre("-  ", n, italic=True)
+            self._insert_text(line.text, (n,))
+        elif k == model.ERROR:
+            pre("⚠  ", tt.lookup("error"), bold=True)
+            self._insert(protocol.strip(line.text), tt.lookup("error"))
+        elif k == model.MOTD:
+            self._insert_text(line.text, (tt.lookup("motd"),))
+        elif k in EVENT_SYMBOL:
+            pre(EVENT_SYMBOL[k] + "  ", tt.lookup("event"), scale=0.95)
+            self._insert_text(line.text, (tt.lookup("event"),))
+        else:
+            self._insert_text(line.text, (tt.lookup("event"),))
+        w = self._width(parts)
+        a, b = self.tb.get_iter_at_offset(start_off), self._here()
+        self.tb.apply_tag(self.indent_tag(w), a, b)
+        if line.highlight:
+            self.tb.apply_tag(tt.lookup("hl"), a, b)
+        return w
+
+    def _draw_fold(self, fold):
+        """(Re)write a fold in place: one line if it holds one event, else a summary that opens."""
+        tb = self.tb
+        tb.delete(tb.get_iter_at_mark(fold.start), tb.get_iter_at_mark(fold.end))
+        self._ins = tb.create_mark(None, tb.get_iter_at_mark(fold.start), False)
+        try:
+            if len(fold.lines) == 1:
+                self._write(fold.lines[0])
+            else:
+                tt = tb.get_tag_table()
+                start_off = self._here().get_offset()
+                stamp = self._stamp(fold.lines[0].time)
+                if stamp:
+                    self._insert(stamp, tt.lookup("time"))
+                sign = "⊖" if fold.open else "⊕"
+                self._insert(sign, tt.lookup("link"))
+                self._insert("  ")
+                sign += "  "
+                self._insert(fold_summary(fold.lines), tt.lookup("event"))
+                w = self._width([(stamp, 0.9, False, False), (sign, 1, False, False)])
+                a = tb.get_iter_at_offset(start_off)
+                tb.apply_tag(fold.tag, a, self._here())
+                tb.apply_tag(self.indent_tag(w), a, self._here())
+                if fold.open:
+                    for line in fold.lines:
+                        self._insert("\n")
+                        self._write(line)
+            tb.move_mark(fold.end, self._here())
+        finally:
+            tb.delete_mark(self._ins)
+            self._ins = None
+
+    def _toggle_fold(self, fold):
+        if fold.start.get_deleted() or not fold.lines:
+            return
+        fold.open = not fold.open
+        self._draw_fold(fold)
+
     # ------------------------------------------------------------ previews
-    def _previews(self, line):
+    def _previews(self, line, indent=0):
         s = self.app.settings
         pics, links = s.get("image_previews"), s.get("link_previews")
         if not (pics or links):
@@ -238,6 +394,7 @@ class ChatText(Gtk.ScrolledWindow):
         if not urls:
             return
         mark = self.tb.create_mark(None, self.tb.get_end_iter(), True)
+        mark.indent = indent
         for url in urls:
             want = "link" if links else ("image" if pics and is_image_url(url) else None)
             if want:
@@ -253,8 +410,11 @@ class ChatText(Gtk.ScrolledWindow):
             return
         it = self.tb.get_iter_at_mark(mark)
         self.tb.insert(it, "\n")
+        start_off = it.get_offset()
         anchor = self.tb.create_child_anchor(it)
         self.view.add_child_at_anchor(w, anchor)
+        self.tb.apply_tag(self.indent_tag(getattr(mark, "indent", 0), first=False),
+                          self.tb.get_iter_at_offset(start_off), it)
         self.tb.move_mark(mark, it)
 
     def scroll_to_end(self, *a):
@@ -284,26 +444,31 @@ class ChatText(Gtk.ScrolledWindow):
         adj.set_value(adj.get_value() + direction * adj.get_page_size() * 0.9)
 
     # ------------------------------------------------------------ links
-    def _url_at(self, x, y):
+    def _tag_at(self, x, y, attr):
         bx, by = self.view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
         ok, it = self.view.get_iter_at_location(bx, by)
         if not ok:
             return None
         for tag in it.get_tags():
-            url = getattr(tag, "url", None)
-            if url:
-                return url
+            got = getattr(tag, attr, None)
+            if got:
+                return got
         return None
 
     def _on_click(self, gesture, n, x, y):
         if self.tb.get_has_selection():
             return
-        url = self._url_at(x, y)
+        url = self._tag_at(x, y, "url")
         if url:
             Gtk.UriLauncher.new(url).launch(self.get_root(), None, None, None)
+            return
+        fold = self._tag_at(x, y, "fold")
+        if fold:
+            self._toggle_fold(fold)
 
     def _on_motion(self, ctrl, x, y):
-        self.view.set_cursor(Gdk.Cursor.new_from_name("pointer" if self._url_at(x, y) else "text"))
+        hit = self._tag_at(x, y, "url") or self._tag_at(x, y, "fold")
+        self.view.set_cursor(Gdk.Cursor.new_from_name("pointer" if hit else "text"))
 
 
 PREVIEW_BACKLOG = 30

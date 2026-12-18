@@ -31,7 +31,8 @@ DEFAULTS = {
     "timestamp_format": "%H:%M",
     "nick_colors": True,
     "mirc_colors": True,
-    "show_joins": True,
+    "joins": "compact",  # show, compact (folded into one line) or hide
+    "show_channels": True,
     "show_motd": True,
     "comic_panels_per_row": 2,
     "comic_font": "Comic Relief",
@@ -100,6 +101,10 @@ class Settings:
                 self.data.update(json.load(f))
         except (OSError, ValueError):
             pass
+        if "show_joins" in self.data:  # older setting: a switch
+            show = self.data.pop("show_joins")
+            if not show:
+                self.data["joins"] = "hide"
         self.keyring = Secret is not None
         for n in self.data["networks"]:
             n.setdefault("id", uuid.uuid4().hex[:12])

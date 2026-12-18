@@ -367,7 +367,7 @@ row .balloon-close:hover { opacity: 1; }
         elif k == model.NOTICE and line.nick and b.kind != Buffer.SERVER:
             c.say(line.nick, f"({line.text})" if not line.text.startswith("(") else line.text, when=line.time)
         elif k in COMIC_EVENTS:
-            if self.settings.get("show_joins") and not (line.self and k == model.JOIN):
+            if self.settings.get("joins") != "hide" and not (line.self and k == model.JOIN):
                 c.event(line.text, line.time)
         elif k in (model.KICK, model.TOPIC):
             c.event(line.text, line.time)

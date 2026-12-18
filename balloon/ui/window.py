@@ -67,7 +67,6 @@ class Window(Adw.ApplicationWindow):
                                         tooltip_text=_("Main menu")))
         side_tv.add_top_bar(side_hb)
         side_tv.set_content(self.sidebar)
-        side_page = Adw.NavigationPage(title="Sloppy Balloon", child=side_tv)
 
         # ---- content
         self.title = Adw.WindowTitle(title="Sloppy Balloon")
@@ -81,6 +80,10 @@ class Window(Adw.ApplicationWindow):
         vbox.append(self.view_comic)
         vbox.append(self.view_text)
         self.view_box = vbox
+        self.channels_btn = Gtk.ToggleButton(icon_name="sidebar-show-symbolic",
+                                             active=app.settings.get("show_channels"),
+                                             tooltip_text=_("Networks and channels (F9)"))
+        hb.pack_start(self.channels_btn)
         hb.pack_start(vbox)
         self.members_btn = Gtk.ToggleButton(icon_name="system-users-symbolic", tooltip_text=_("People (Ctrl+P)"))
         self.buf_menu = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text=_("Channel menu"))
@@ -152,11 +155,11 @@ class Window(Adw.ApplicationWindow):
         tv.set_content(main)
         tv.add_bottom_bar(ibox)
         tv.set_bottom_bar_style(Adw.ToolbarStyle.RAISED)
-        content_page = Adw.NavigationPage(title="Sloppy Balloon", child=tv)
-        self.content_page = content_page
-
-        self.nav = Adw.NavigationSplitView(sidebar=side_page, content=content_page,
-                                           min_sidebar_width=200, max_sidebar_width=280)
+        self.nav = Adw.OverlaySplitView(sidebar=side_tv, content=tv, min_sidebar_width=200, max_sidebar_width=280,
+                                        show_sidebar=app.settings.get("show_channels"))
+        self.channels_btn.bind_property("active", self.nav, "show-sidebar",
+                                        GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+        self.nav.connect("notify::show-sidebar", self._on_channels_shown)
         self.toasts = Adw.ToastOverlay(child=self.nav)
         self.set_content(self.toasts)
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
@@ -184,6 +187,8 @@ class Window(Adw.ApplicationWindow):
         act("toggle-view", lambda *a: self.toggle_view(), ["<Control>e"])
         act("toggle-members", lambda *a: self.members_btn.set_active(not self.members_btn.get_active()),
             ["<Control>p"])
+        act("toggle-channels", lambda *a: self.channels_btn.set_active(not self.channels_btn.get_active()),
+            ["F9"])
         act("next-buffer", lambda *a: self.cycle(1), ["<Control>Page_Down", "<Alt>Down"])
         act("prev-buffer", lambda *a: self.cycle(-1), ["<Control>Page_Up", "<Alt>Up"])
         act("next-unread", lambda *a: self.next_unread(), ["<Alt>a", "<Control>j"])
@@ -385,7 +390,8 @@ class Window(Adw.ApplicationWindow):
 
     def show_buffer(self, b):
         self.set_buffer(b)
-        self.nav.set_show_content(True)
+        if self.nav.get_collapsed():  # narrow: the list lies over the chat
+            self.nav.set_show_sidebar(False)
 
     def set_buffer(self, b):
         old = self.buffer
@@ -452,11 +458,14 @@ class Window(Adw.ApplicationWindow):
         self.topic_bar.set_text(topic)
         self.topic_bar.set_tooltip_text(topic)
         self.topic_rev.set_reveal_child(bool(topic))
-        self.content_page.set_title(b.label)
         self.nick_btn.set_label(net.nick or "?")
         self.banner.set_title(_("{net}: {status}").format(net=net.name, status=net.status or _("Disconnected")))
         self.banner.set_revealed(not net.connected)
         self.me_portrait.set_look(self.app.cast.self_look)
+
+    def _on_channels_shown(self, *a):
+        if not self.nav.get_collapsed():
+            self.app.settings.set("show_channels", self.nav.get_show_sidebar())
 
     def _on_members_shown(self, *a):
         if self.buffer is not None and self.buffer.kind == Buffer.CHANNEL and not self.split.get_collapsed():
@@ -580,6 +589,7 @@ SHORTCUTS_UI = """<?xml version="1.0" encoding="UTF-8"?>
             <property name="title" translatable="yes">General</property>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;e</property><property name="title">Comic / text view</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;p</property><property name="title">Show or hide people</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">F9</property><property name="title">Show or hide networks and channels</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;comma</property><property name="title">Preferences</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;q</property><property name="title">Quit</property></object></child>
           </object>
