@@ -20,6 +20,11 @@ APP_ID = "io.github.sebastius.SloppyBalloon"
 VERSION = "1.0.0"
 DATA = os.path.join(os.path.dirname(__file__), "data")
 MAX_MENTIONS = 200
+
+
+def notification_id(b):
+    from urllib.parse import quote
+    return f"msg-{quote(b.network.name, safe='')}-{quote(b.network.lower(b.name), safe='')}"
 COMIC_EVENTS = {model.JOIN, model.PART, model.QUIT, model.NICK}
 
 
@@ -584,16 +589,21 @@ row .balloon-close:hover { opacity: 1; }
         n = Gio.Notification.new(f"{line.nick} — {b.name}" if b.kind != Buffer.QUERY else line.nick)
         from .irc.protocol import strip
         n.set_body(strip(line.text)[:300])
-        n.set_default_action_and_target("app.show-buffer", GLib.Variant("s", f"{id(b.network)}\x00{b.name}"))
+        # names, not object ids: a click must still work after a restart, and seeing the
+        # channel takes its notification away
+        n.set_default_action_and_target("app.show-buffer", GLib.Variant("s", f"{b.network.name}\n{b.name}"))
         n.set_priority(Gio.NotificationPriority.HIGH)
-        self.send_notification(f"msg-{id(b)}", n)
-        if self.win and not self.win.is_active():
-            self.win.set_urgency_hint(True) if hasattr(self.win, "set_urgency_hint") else None
+        self.send_notification(notification_id(b), n)
+
+    def seen(self, b):
+        """The user looks at b: its notification can go."""
+        if b is not None:
+            self.withdraw_notification(notification_id(b))
 
     def _on_show_buffer_action(self, action, param):
-        nid, _sep, name = param.get_string().partition("\x00")
+        net_name, _sep, name = param.get_string().partition("\n")
         for net in self.session.networks:
-            if str(id(net)) == nid:
+            if net.name == net_name:
                 b = net.buffer(name)
                 if b and self.win:
                     self.win.show_buffer(b)

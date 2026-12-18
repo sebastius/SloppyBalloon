@@ -189,6 +189,7 @@ class Window(Adw.ApplicationWindow):
 
         self._actions()
         self.connect("close-request", self._on_close)
+        self.connect("notify::is-active", lambda w, *a: w.is_active() and self.app.seen(self.buffer))
         self.set_buffer(None)
 
     # ------------------------------------------------------------ actions
@@ -502,6 +503,8 @@ class Window(Adw.ApplicationWindow):
                 old.network.disconnect(h)
         self._buf_hids, self._net_hids = [], []
         self.buffer = b
+        if self.is_active():
+            self.app.seen(b)
         self.entry.switch(old, b)
         if b is None:
             self.stack.set_visible_child_name("empty")
