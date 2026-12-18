@@ -31,7 +31,7 @@ DEFAULTS = {
     "mirc_colors": True,
     "show_joins": True,
     "show_motd": True,
-    "comic_panel_width": 300,
+    "comic_panels_per_row": 2,
     "comic_font": "Comic Relief",
     "comic_font_size": 11.0,
     "comic_theme": "classic",
@@ -47,6 +47,7 @@ DEFAULTS = {
     "highlight_words": [],
     "logging": False,
     "show_members": True,
+    "collapsed_networks": [],
     "networks": [],
     "window": {"width": 1200, "height": 800, "maximized": False},
     "last_buffer": None,
@@ -121,7 +122,7 @@ class Settings:
             return False
         try:
             return Secret.password_store_sync(SCHEMA, {"network": nid, "field": field}, Secret.COLLECTION_DEFAULT,
-                                              f"Balloon IRC {field}", value, None)
+                                              f"Sloppy Balloon {field}", value, None)
         except GLib.Error:
             self.keyring = False
             return False

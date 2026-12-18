@@ -12,7 +12,7 @@ from ..model import Buffer, Line
 from . import protocol
 from .protocol import ISupport, build
 
-VERSION = "Balloon IRC"
+VERSION = "Sloppy Balloon IRC"
 WANTED_CAPS = {"multi-prefix", "away-notify", "account-notify", "extended-join", "server-time", "message-tags",
                "chghost", "cap-notify", "invite-notify", "userhost-in-names", "setname", "account-tag"}
 
@@ -134,7 +134,7 @@ class IrcConnection:
             self.send_now(build("PASS", self.cfg["password"]))
         self.send_now(build("NICK", self.cfg.get("nick") or "balloon"))
         self.send_now(build("USER", self.cfg.get("username") or (self.cfg.get("nick") or "balloon"), "0", "*",
-                            self.cfg.get("realname") or "Balloon IRC user"))
+                            self.cfg.get("realname") or "Sloppy Balloon user"))
         self._read()
         if not self.ping_id:
             self.ping_id = GLib.timeout_add_seconds(20, self._ping_check)
@@ -142,7 +142,7 @@ class IrcConnection:
     def disconnect(self, reason=None, reconnect=False):
         self.want_connected = reconnect
         if self.conn and reason is not None:
-            self.send_now(build("QUIT", reason or "Balloon IRC"))
+            self.send_now(build("QUIT", reason or "Sloppy Balloon"))
             GLib.timeout_add(400, self._close)
         else:
             self._close()
@@ -772,7 +772,7 @@ class IrcConnection:
         elif cmd == "list":
             self.send(build("LIST", *args))
         elif cmd in ("quit", "disconnect"):
-            self.disconnect(rest or "Balloon IRC")
+            self.disconnect(rest or "Sloppy Balloon")
         elif cmd in ("connect", "reconnect", "server"):
             if self.conn:
                 self.disconnect("Reconnecting", reconnect=False)

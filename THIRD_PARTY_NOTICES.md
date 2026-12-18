@@ -1,6 +1,6 @@
 # Third-party notices
 
-Balloon's own code is MIT licensed (see `LICENSE`). It includes or is derived
+Sloppy Balloon's own code is MIT licensed (see `LICENSE`). It includes or is derived
 from the following works, each under its own licence.
 
 ## Microsoft Comic Chat

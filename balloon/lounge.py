@@ -76,7 +76,7 @@ class LoungeAccount:
         self.cfg = cfg
         self.app = app
         self.soup = Soup.Session()
-        self.soup.set_user_agent("Balloon IRC")
+        self.soup.set_user_agent("Sloppy Balloon")
         self.ws = None
         self.cancel = None
         self.state = "idle"
@@ -338,7 +338,8 @@ class LoungeAccount:
                 b.members.clear()
                 for u in d.get("users", []):
                     if u.get("nick"):
-                        b.add_member(u["nick"], u.get("mode", ""))
+                        modes = u.get("modes") or u.get("mode") or ""
+                        b.add_member(u["nick"], "".join(modes), away=bool(u.get("away")))
                 b.emit("members")
         elif ev == "users":
             b = self.by_id.get(d.get("chan"))
@@ -407,10 +408,25 @@ class LoungeAccount:
         if n.get("nick") and n["nick"] != net.nick:
             net.nick = n["nick"]
             net.emit("nick")
+        self._server_options(net, n.get("serverOptions") or {})
         st = n.get("status") or {}
         net.connected = bool(st.get("connected", True))
         for ch in n.get("channels", []):
             self.add_channel(net, ch, history)
+
+    @staticmethod
+    def _server_options(net, so):
+        """serverOptions.PREFIX is {prefix: [{symbol, mode}, ...]} (or a plain list of those)."""
+        pre = so.get("PREFIX")
+        if isinstance(pre, dict):
+            pre = pre.get("prefix")
+        if isinstance(pre, list) and pre and all(isinstance(p, dict) for p in pre):
+            syms = "".join(p.get("symbol", "") for p in pre)
+            modes = "".join(p.get("mode", "") for p in pre)
+            if syms and len(syms) == len(modes):
+                net.isupport.prefix_chars, net.isupport.prefix_modes = syms, modes
+        if so.get("CHANTYPES"):
+            net.isupport.chantypes = "".join(so["CHANTYPES"])
 
     def add_channel(self, net, ch, history):
         cid = ch.get("id")

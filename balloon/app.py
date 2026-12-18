@@ -29,7 +29,7 @@ class App(Adw.Application):
         self.win = None
         self.backends = {}
         self.pending_open = []
-        GLib.set_application_name("Balloon")
+        GLib.set_application_name("Sloppy Balloon")
 
     # ------------------------------------------------------------ startup
     def do_startup(self):
@@ -81,7 +81,7 @@ class App(Adw.Application):
     def do_shutdown(self):
         for be in self.backends.values():
             try:
-                be.disconnect("Balloon IRC")
+                be.disconnect("Sloppy Balloon")
             except Exception:
                 pass
         if self.settings:
@@ -125,6 +125,11 @@ class App(Adw.Application):
 .balloon-badge { background-color: alpha(currentColor, 0.15); border-radius: 99px; padding: 0 7px;
                  font-size: smaller; font-weight: bold; min-width: 12px; }
 .balloon-badge.highlight { background-color: @accent_bg_color; color: @accent_fg_color; }
+.balloon-prefix { font-weight: bold; }
+.balloon-row-button { min-width: 24px; min-height: 24px; padding: 0; margin: -4px 0; }
+.balloon-close { opacity: 0; }
+row:hover .balloon-close, row:selected .balloon-close, .balloon-close:focus-visible { opacity: 0.7; }
+row .balloon-close:hover { opacity: 1; }
 .balloon-unread { font-weight: bold; }
 .balloon-topic { font-size: smaller; opacity: 0.8; }
 .balloon-network-row { margin-top: 6px; }
@@ -166,7 +171,7 @@ class App(Adw.Application):
         if not be:
             return
         try:
-            be.disconnect("Balloon IRC")
+            be.disconnect("Sloppy Balloon")
         except Exception:
             pass
         for net in list(self.session.networks):
@@ -191,7 +196,7 @@ class App(Adw.Application):
             net.backend.connect()
 
     def disconnect_network(self, net):
-        net.backend.disconnect("Balloon IRC")
+        net.backend.disconnect("Sloppy Balloon")
 
     def send_input(self, buf, text):
         buf.network.backend.input(buf, text)
@@ -237,7 +242,7 @@ class App(Adw.Application):
         if not cfg:
             return
         d = Adw.AlertDialog(heading=_("Remove {name}?").format(name=cfg.get("name") or cfg.get("host")),
-                            body=_("The connection is closed and the network is removed from Balloon."))
+                            body=_("The connection is closed and the network is removed from Sloppy Balloon."))
         d.add_response("cancel", _("Cancel"))
         d.add_response("remove", _("Remove"))
         d.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -533,8 +538,8 @@ class App(Adw.Application):
         Preferences(self).present(self.win)
 
     def show_about(self, *a):
-        d = Adw.AboutDialog(application_name="Balloon", application_icon=APP_ID, version=VERSION,
-                            developer_name="Balloon contributors",
+        d = Adw.AboutDialog(application_name="Sloppy Balloon", application_icon=APP_ID, version=VERSION,
+                            developer_name="Sloppy Balloon contributors",
                             comments=_("A modern IRC client for GNOME that can show every channel as a comic "
                                        "strip, in the manner of Microsoft Comic Chat (1996). Also connects to "
                                        "The Lounge."),

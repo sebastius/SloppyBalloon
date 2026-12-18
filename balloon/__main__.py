@@ -14,7 +14,7 @@ def check():
             return f"{ns} {ver} introspection data is missing; see README.md for the packages."
     from gi.repository import Adw
     if (Adw.get_major_version(), Adw.get_minor_version()) < (1, 5):
-        return "Balloon needs libadwaita 1.5 or newer (GNOME 46+)."
+        return "Sloppy Balloon needs libadwaita 1.5 or newer (GNOME 46+)."
     return None
 
 

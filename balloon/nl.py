@@ -3,8 +3,8 @@
 NL = {
     # app
     "Remove {name}?": "{name} verwijderen?",
-    "The connection is closed and the network is removed from Balloon.":
-        "De verbinding wordt gesloten en het netwerk wordt uit Balloon verwijderd.",
+    "The connection is closed and the network is removed from Sloppy Balloon.":
+        "De verbinding wordt gesloten en het netwerk wordt uit Sloppy Balloon verwijderd.",
     "Cancel": "Annuleren",
     "Remove": "Verwijderen",
     "{nick} appears as {name}": "{nick} verschijnt als {name}",
@@ -102,8 +102,9 @@ NL = {
         "gezichten en gebaren volgen uit wat mensen schrijven.",
     "New channels open as": "Nieuwe kanalen openen als",
     "Text": "Tekst",
-    "Panel width": "Breedte van de plaatjes",
-    "in pixels; the panels fill the window": "in pixels; de plaatjes vullen het venster",
+    "Panels per row": "Plaatjes per rij",
+    "as in Comic Chat: square panels, sized so whole rows fit the window":
+        "zoals in Comic Chat: vierkante plaatjes, zo groot dat hele rijen in het venster passen",
     "Balloon lettering": "Letters in de ballonnen",
     "Lettering size": "Lettergrootte",
     "Smaller letters fit more in a panel": "Met kleinere letters past er meer in een plaatje",
@@ -168,6 +169,11 @@ NL = {
     "1 person": "1 persoon",
     "account": "account",
     "away": "afwezig",
+    "founder": "oprichter",
+    "admin": "beheerder",
+    "operator": "operator",
+    "half-operator": "half-operator",
+    "voice": "voice",
     "drawn as": "getekend als",
     # themes
     "Green terminal": "Groene terminal",
@@ -183,14 +189,14 @@ NL = {
     "Add a network": "Een netwerk toevoegen",
     "Add network…": "Netwerk toevoegen…",
     "Keyboard shortcuts": "Sneltoetsen",
-    "About Balloon": "Over Balloon",
+    "About Sloppy Balloon": "Over Sloppy Balloon",
     "Main menu": "Hoofdmenu",
     "Comic view (Ctrl+E)": "Stripweergave (Ctrl+E)",
     "Text view (Ctrl+E)": "Tekstweergave (Ctrl+E)",
     "People (Ctrl+P)": "Mensen (Ctrl+P)",
     "Channel menu": "Kanaalmenu",
     "Connect": "Verbinden",
-    "Welcome to Balloon": "Welkom bij Balloon",
+    "Welcome to Sloppy Balloon": "Welkom bij Sloppy Balloon",
     "IRC as a comic strip — or as plain text, whichever you like. Add an IRC network or your The "
     "Lounge account to start.":
         "IRC als stripverhaal — of als gewone tekst, net wat je wilt. Voeg een IRC-netwerk of je "

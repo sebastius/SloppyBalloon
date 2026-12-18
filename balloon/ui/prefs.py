@@ -92,8 +92,8 @@ class Preferences(Adw.PreferencesDialog):
             "gestures follow from what people write."))
         g.add(combo(_("New channels open as"), [("comic", _("Comic")), ("text", _("Text"))],
                     s.get("default_view"), lambda v: s.set("default_view", v)))
-        g.add(spin(_("Panel width"), s, "comic_panel_width", 160, 700, 10, subtitle=_("in pixels; the panels "
-                                                                                     "fill the window"),
+        g.add(spin(_("Panels per row"), s, "comic_panels_per_row", 1, 6, 1,
+                   subtitle=_("as in Comic Chat: square panels, sized so whole rows fit the window"),
                    after=restyle))
         fr = Adw.ActionRow(title=_("Balloon lettering"))
         fd = Gtk.FontDialog(title=_("Balloon lettering"))

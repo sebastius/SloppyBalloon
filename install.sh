@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Balloon for the current user (no root): ./install.sh
+# Install Sloppy Balloon for the current user (no root): ./install.sh
 # Remove it again with:                           ./install.sh --uninstall
 set -e
 src="$(dirname "$(readlink -f "$0")")"
@@ -10,7 +10,7 @@ if [ "$1" = "--uninstall" ]; then
     rm -rf "$prefix/share/balloon" "$prefix/bin/balloon" \
         "$prefix/share/applications/$id.desktop" "$prefix/share/metainfo/$id.metainfo.xml" \
         "$prefix/share/icons/hicolor/scalable/apps/$id.svg"
-    echo "Balloon removed. Settings stay in ~/.config/balloon."
+    echo "Sloppy Balloon removed. Settings stay in ~/.config/balloon."
     exit 0
 fi
 
@@ -29,4 +29,4 @@ install -m 644 "$src/balloon/data/$id.metainfo.xml" "$prefix/share/metainfo/"
 install -m 644 "$src/balloon/data/icons/hicolor/scalable/apps/$id.svg" "$prefix/share/icons/hicolor/scalable/apps/"
 gtk-update-icon-cache -q -t "$prefix/share/icons/hicolor" 2>/dev/null || true
 update-desktop-database -q "$prefix/share/applications" 2>/dev/null || true
-echo "Balloon is installed: find it in Activities, or run $prefix/bin/balloon"
+echo "Sloppy Balloon is installed: find it in Activities, or run $prefix/bin/balloon"

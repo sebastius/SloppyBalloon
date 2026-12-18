@@ -15,7 +15,7 @@ from . import hyph
 
 
 class Geom:
-    PW, PH = 176, 252
+    PW, PH = 252, 252
     BORDER = 2
     BAL_TOP = 6
     BAL_PAD_X, BAL_PAD_Y = 10, 6

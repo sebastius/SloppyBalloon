@@ -1,4 +1,6 @@
 """The comic view of a buffer: its panels in rows that fill the window width."""
+import math
+
 import cairo
 from gi.repository import Adw, GLib, Gtk
 
@@ -6,6 +8,7 @@ from ..comic.engine import G
 from ..i18n import _
 
 GAP = 14
+MIN_PANEL = 200   # Comic Chat: MINUNITPANELWIDTH, 2.3 inch
 
 
 class ComicView(Gtk.Overlay):
@@ -76,10 +79,17 @@ class ComicView(Gtk.Overlay):
         return True
 
     def _relayout(self):
-        w = self.width or 900
-        want = float(self.app.settings.get("comic_panel_width") or 300)
-        cols = max(1, int((w - GAP) // (want + GAP)))
-        pw = min(want * 1.35, (w - GAP * (cols + 1)) / cols)
+        # Comic Chat's CPageView::GetProspectivePanelWidth: n square panels fill the width,
+        # then shrink so that a whole number of rows fits the height
+        w, h = self.width or 900, self.height or 700
+        cols = max(1, int(self.app.settings.get("comic_panels_per_row") or 2))
+        while True:
+            pw = (w - GAP * (cols + 1)) / cols
+            rows_fit = max(1, math.ceil((h - GAP) / (pw + GAP)))
+            pw = min(pw, (h - GAP * (rows_fit + 1)) / rows_fit)
+            if pw >= MIN_PANEL or cols == 1:
+                break
+            cols -= 1
         self.cols, self.pw = cols, max(80.0, pw)
         n = len(self.panels())
         self.empty.set_visible(n == 0)

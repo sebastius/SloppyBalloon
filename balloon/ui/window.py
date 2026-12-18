@@ -35,7 +35,7 @@ class BufferPage(Gtk.Stack):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Balloon")
+        super().__init__(application=app, title="Sloppy Balloon")
         self.app = app
         self.buffer = None
         self.menu_buffer = None
@@ -58,16 +58,16 @@ class Window(Adw.ApplicationWindow):
         sec.append(_("Add network…"), "app.add-network")
         sec.append(_("Preferences"), "app.preferences")
         sec.append(_("Keyboard shortcuts"), "win.show-help-overlay")
-        sec.append(_("About Balloon"), "app.about")
+        sec.append(_("About Sloppy Balloon"), "app.about")
         menu.append_section(None, sec)
         side_hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True,
                                         tooltip_text=_("Main menu")))
         side_tv.add_top_bar(side_hb)
         side_tv.set_content(self.sidebar)
-        side_page = Adw.NavigationPage(title="Balloon", child=side_tv)
+        side_page = Adw.NavigationPage(title="Sloppy Balloon", child=side_tv)
 
         # ---- content
-        self.title = Adw.WindowTitle(title="Balloon")
+        self.title = Adw.WindowTitle(title="Sloppy Balloon")
         hb = Adw.HeaderBar(title_widget=self.title)
         self.view_comic = Gtk.ToggleButton(icon_name="balloon-symbolic", tooltip_text=_("Comic view (Ctrl+E)"))
         self.view_text = Gtk.ToggleButton(icon_name="balloon-text-symbolic", tooltip_text=_("Text view (Ctrl+E)"),
@@ -92,7 +92,7 @@ class Window(Adw.ApplicationWindow):
         self.topic_bar.add_css_class("balloon-topic")
         self.topic_rev = Gtk.Revealer(child=self.topic_bar, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
         self.stack = Gtk.Stack(vexpand=True, hexpand=True)
-        self.placeholder = Adw.StatusPage(icon_name="balloon-symbolic", title=_("Welcome to Balloon"),
+        self.placeholder = Adw.StatusPage(icon_name="balloon-symbolic", title=_("Welcome to Sloppy Balloon"),
                                           description=_("IRC as a comic strip — or as plain text, whichever you "
                                                         "like. Add an IRC network or your The Lounge account to "
                                                         "start."))
@@ -124,25 +124,27 @@ class Window(Adw.ApplicationWindow):
         ibox.append(send)
         self.input_box = ibox
 
-        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        main.append(self.banner)
-        main.append(self.topic_rev)
-        main.append(self.stack)
-
         self.members = MemberList(self)
-        self.split = Adw.OverlaySplitView(sidebar_position=Gtk.PackType.END, content=main, sidebar=self.members,
+        self.split = Adw.OverlaySplitView(sidebar_position=Gtk.PackType.END, content=self.stack,
+                                          sidebar=self.members,
                                           min_sidebar_width=180, max_sidebar_width=260,
                                           show_sidebar=app.settings.get("show_members"))
         self.members_btn.bind_property("active", self.split, "show-sidebar",
                                        GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
         self.split.connect("notify::show-sidebar", self._on_members_shown)
 
+        # banner and topic span the whole width, above the member list
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        main.append(self.banner)
+        main.append(self.topic_rev)
+        main.append(self.split)
+
         tv = Adw.ToolbarView()
         tv.add_top_bar(hb)
-        tv.set_content(self.split)
+        tv.set_content(main)
         tv.add_bottom_bar(ibox)
         tv.set_bottom_bar_style(Adw.ToolbarStyle.RAISED)
-        content_page = Adw.NavigationPage(title="Balloon", child=tv)
+        content_page = Adw.NavigationPage(title="Sloppy Balloon", child=tv)
         self.content_page = content_page
 
         self.nav = Adw.NavigationSplitView(sidebar=side_page, content=content_page,
@@ -245,6 +247,12 @@ class Window(Adw.ApplicationWindow):
         return p
 
     def drop_page(self, b):
+        if b is self.buffer:   # closed while shown (The Lounge closes it later): go to its network
+            net = b.network
+            nxt = net.server if net in self.app.session.networks and net.server is not b else None
+            if nxt is None:
+                nxt = next((x for x in self.ordered_buffers() if x is not b), None)
+            self.set_buffer(nxt)
         p = self.pages.pop(id(b), None)
         if p:
             p.text.destroy_view()
@@ -268,7 +276,7 @@ class Window(Adw.ApplicationWindow):
         self.entry.switch(old, b)
         if b is None:
             self.stack.set_visible_child_name("empty")
-            self.title.set_title("Balloon")
+            self.title.set_title("Sloppy Balloon")
             self.title.set_subtitle("")
             self.input_box.set_sensitive(False)
             self.view_box.set_sensitive(False)
@@ -292,7 +300,8 @@ class Window(Adw.ApplicationWindow):
         self.split.set_show_sidebar(b.kind == Buffer.CHANNEL and self.app.settings.get("show_members"))
         self.members.set_buffer(b if b.kind == Buffer.CHANNEL else None)
         self._buf_hids = [b.connect("topic", lambda bb: self._update_title()),
-                          b.connect("state", lambda bb: self._update_title())]
+                          b.connect("state", lambda bb: self._update_title()),
+                          b.connect("members", lambda bb: self._update_title())]
         self._net_hids = [b.network.connect("state", lambda n: self._update_title()),
                           b.network.connect("nick", lambda n: self._update_title())]
         self._update_title()

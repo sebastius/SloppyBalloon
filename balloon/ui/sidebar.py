@@ -1,19 +1,25 @@
 """The list of networks and their buffers, and the member list."""
-from gi.repository import Adw, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
 
 from ..i18n import _
 from ..model import Buffer
 from .themes import TEXT_THEMES, nick_color
-from .widgets import Portrait
 
 
 class BufferRow(Gtk.ListBoxRow):
-    def __init__(self, buf):
+    def __init__(self, sidebar, buf):
         super().__init__()
+        self.sidebar = sidebar
         self.buf = buf
         box = Gtk.Box(spacing=8, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
+        self.expander = None
         if buf.kind == Buffer.SERVER:
             icon = "network-server-symbolic"
+            self.expander = Gtk.Button(valign=Gtk.Align.CENTER)
+            self.expander.add_css_class("flat")
+            self.expander.add_css_class("balloon-row-button")
+            self.expander.connect("clicked", lambda b: sidebar.toggle_collapsed(buf.network))
+            box.append(self.expander)
         elif buf.kind == Buffer.CHANNEL:
             icon = "balloon-channel-symbolic"
         else:
@@ -25,11 +31,20 @@ class BufferRow(Gtk.ListBoxRow):
         self.badge = Gtk.Label()
         self.badge.add_css_class("balloon-badge")
         box.append(self.badge)
+        if buf.kind != Buffer.SERVER:
+            close = Gtk.Button(icon_name="window-close-symbolic", valign=Gtk.Align.CENTER,
+                               tooltip_text=_("Leave and close") if buf.kind == Buffer.CHANNEL else _("Close"))
+            close.add_css_class("flat")
+            close.add_css_class("circular")
+            close.add_css_class("balloon-row-button")
+            close.add_css_class("balloon-close")
+            close.connect("clicked", lambda b: sidebar.app.close_buffer(buf))
+            box.append(close)
         self.set_child(box)
         if buf.kind == Buffer.SERVER:
             self.add_css_class("balloon-network-row")
         else:
-            box.set_margin_start(18)
+            box.set_margin_start(30)
         self.update()
 
     def update(self):
@@ -38,31 +53,42 @@ class BufferRow(Gtk.ListBoxRow):
         self.label.set_text(name)
         dim = (b.kind == Buffer.CHANNEL and not b.joined) or (b.kind == Buffer.SERVER and not b.network.connected)
         self.label.set_opacity(0.55 if dim else 1.0)
+        unread, highlights = b.unread, b.highlights
         if b.kind == Buffer.SERVER:
             self.label.add_css_class("heading")
             self.set_tooltip_text(b.network.status or "")
-        n = b.highlights or b.unread
+            collapsed = self.sidebar.is_collapsed(b.network)
+            self.expander.set_icon_name("pan-end-symbolic" if collapsed else "pan-down-symbolic")
+            self.expander.set_tooltip_text(_("Expand") if collapsed else _("Collapse"))
+            if collapsed:   # the hidden channels' counts show on the network
+                for c in b.network.buffers.values():
+                    if c is not b:
+                        unread += c.unread
+                        highlights += c.highlights
+        n = highlights or unread
         self.badge.set_visible(n > 0)
         self.badge.set_text(str(n) if n < 1000 else "999+")
-        if b.highlights:
+        if highlights:
             self.badge.add_css_class("highlight")
         else:
             self.badge.remove_css_class("highlight")
-        if b.unread and not b.highlights:
+        if unread and not highlights:
             self.label.add_css_class("balloon-unread")
         else:
             self.label.remove_css_class("balloon-unread")
 
 
-class Sidebar(Gtk.ScrolledWindow):
+class Sidebar(Gtk.Box):
     def __init__(self, win):
-        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        super().__init__(vexpand=True)
         self.win = win
         self.app = win.app
+        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, hexpand=True)
         self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.list.add_css_class("navigation-sidebar")
         self.list.connect("row-selected", self._on_selected)
-        self.set_child(self.list)
+        sw.set_child(self.list)
+        self.append(sw)
         self.rows = {}
         self.hooks = {}
         self._rebuild_id = 0
@@ -90,20 +116,43 @@ class Sidebar(Gtk.ScrolledWindow):
         r = self.rows.get(id(b))
         if r:
             r.update()
+        if b.kind != Buffer.SERVER and self.is_collapsed(b.network):
+            r = self.rows.get(id(b.network.server))
+            if r:
+                r.update()
+
+    # ---- collapsing a network with its channels
+    def _collapsed(self):
+        return self.app.settings.get("collapsed_networks") or []
+
+    def is_collapsed(self, net):
+        return net.name.lower() in self._collapsed()
+
+    def toggle_collapsed(self, net):
+        c = [n for n in self._collapsed() if n != net.name.lower()]
+        if not self.is_collapsed(net):
+            c.append(net.name.lower())
+        self.app.settings.set("collapsed_networks", c)
+        self.rebuild()
 
     def rebuild_soon(self):
         if not self._rebuild_id:
             self._rebuild_id = GLib.idle_add(self.rebuild)
 
     def rebuild(self):
+        if self._rebuild_id:
+            GLib.source_remove(self._rebuild_id)
         self._rebuild_id = 0
         self._selecting = True
         cur = self.win.buffer
         self.list.remove_all()
         self.rows = {}
         for net in self.app.session.networks:
+            collapsed = self.is_collapsed(net)
             for b in net.ordered():
-                r = BufferRow(b)
+                if collapsed and b is not net.server and b is not cur:
+                    continue
+                r = BufferRow(self, b)
                 self.rows[id(b)] = r
                 self.list.append(r)
         if cur is not None and id(cur) in self.rows:
@@ -112,6 +161,8 @@ class Sidebar(Gtk.ScrolledWindow):
         return False
 
     def select(self, b):
+        if id(b) not in self.rows:   # a channel of a collapsed network
+            self.rebuild()
         r = self.rows.get(id(b))
         if r and self.list.get_selected_row() is not r:
             self._selecting = True
@@ -127,15 +178,35 @@ class Sidebar(Gtk.ScrolledWindow):
         if not row:
             return
         b = row.buf
+        # the popover hangs on this box, not on the list: a list box takes every child for a row
         menu = Gtk.PopoverMenu.new_from_model(self.win.buffer_menu_model(b))
-        menu.set_parent(self.list)
-        from gi.repository import Gdk
+        menu.set_parent(self)
+        ok, pt = self.list.compute_point(self, Graphene.Point().init(x, y))
         rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        rect.x, rect.y = (int(pt.x), int(pt.y)) if ok else (int(x), int(y))
+        rect.width = rect.height = 1
         menu.set_pointing_to(rect)
         menu.set_has_arrow(False)
+        menu.connect("closed", lambda m: GLib.idle_add(lambda: (m.unparent(), False)[1]))
         self.win.menu_buffer = b
         menu.popup()
+
+
+PREFIX_TIP = {"~": "founder", "&": "admin", "@": "operator", "%": "half-operator", "+": "voice"}
+
+
+def prefix_label(prefix, isup):
+    """The member's highest prefix (@, +, ...), as IRC clients show it."""
+    top = ""
+    if prefix:
+        chars = isup.prefix_chars if isup else "@+"
+        top = min(prefix, key=lambda c: chars.find(c) if c in chars else 99)
+    lab = Gtk.Label(label=top or " ", width_chars=1, xalign=1)
+    lab.add_css_class("balloon-prefix")
+    if top:
+        if top in PREFIX_TIP:
+            lab.set_tooltip_text(_(PREFIX_TIP[top]))
+    return lab
 
 
 class MemberList(Gtk.Box):
@@ -184,22 +255,20 @@ class MemberList(Gtk.Box):
         self.count.set_text(_("{n} people").format(n=len(members)) if len(members) != 1 else _("1 person"))
         th = TEXT_THEMES.get(self.app.settings.get("text_theme"), TEXT_THEMES["adwaita"])
         dark = Adw.StyleManager.get_default().get_dark()
-        portraits = len(members) <= 300
         for m in members[:3000]:
             row = Gtk.ListBoxRow()
             row.nick = m.nick
-            box = Gtk.Box(spacing=8, margin_start=4, margin_end=4, margin_top=1, margin_bottom=1)
-            if portraits:
-                box.append(Portrait(self.app, self.app.cast.look_for(m.nick), 22))
-            pre = Gtk.Label(label=m.prefix[:1] or " ", width_chars=1)
-            pre.add_css_class("dim-label")
+            box = Gtk.Box(spacing=2, margin_start=4, margin_end=4, margin_top=3, margin_bottom=3)
+            pre = prefix_label(m.prefix, b.network.isupport)
             box.append(pre)
             lab = Gtk.Label(label=m.nick, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
             if self.app.settings.get("nick_colors") and not b.network.is_self(m.nick):
                 color = nick_color(m.nick, th, dark if not th["bg"] else False)
                 lab.set_markup(f'<span foreground="{color}">{GLib.markup_escape_text(m.nick)}</span>')
+                pre.set_markup(f'<span foreground="{color}">{GLib.markup_escape_text(pre.get_text())}</span>')
             if m.away:
                 lab.set_opacity(0.5)
+                pre.set_opacity(0.5)
             box.append(lab)
             row.set_child(box)
             row.set_tooltip_text(m.nick + (f"\n{m.host}" if m.host else "") +

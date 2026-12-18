@@ -1,4 +1,4 @@
-# Balloon
+# Sloppy Balloon
 
 > **Written by AI.** This project, including its code, tools and documentation, was written
 > by an AI coding assistant, directed and tested by a human.
@@ -9,7 +9,7 @@
 
 A modern IRC client for the GNOME desktop that can show every channel as a **comic strip**,
 the way **Microsoft Comic Chat** (1996) did, or as an ordinary IRC text window. You can switch
-between the two at any moment with one button (Ctrl+E). Balloon also connects to a
+between the two at any moment with one button (Ctrl+E). Sloppy Balloon also connects to a
 **The Lounge** server, so you keep your networks, channels and history when your computer is off.
 
 It's the desktop sibling of the Comic Chat app for the WHY2025 badge and the
@@ -60,7 +60,7 @@ outlines, so it stays sharp at any size and on HiDPI screens.
 
 ## Installing
 
-Balloon is written in Python with PyGObject. It needs **GNOME 46 or newer** (libadwaita 1.5).
+Sloppy Balloon is written in Python with PyGObject. It needs **GNOME 46 or newer** (libadwaita 1.5).
 
 ### 1. Install the dependencies
 
@@ -99,7 +99,7 @@ Or install it for your user (into `~/.local`, no root needed), so it shows up in
 
 ### Flatpak
 
-A Flatpak manifest is included. It uses the GNOME 48 runtime, which already has everything Balloon needs:
+A Flatpak manifest is included. It uses the GNOME 48 runtime, which already has everything Sloppy Balloon needs:
 
 ```sh
 flatpak install flathub org.gnome.Platform//48 org.gnome.Sdk//48
@@ -139,7 +139,7 @@ and Pillow.
 
 ## Licence
 
-Balloon is MIT licensed (see `LICENSE`). The Comic Chat art and behaviour come from
+Sloppy Balloon is MIT licensed (see `LICENSE`). The Comic Chat art and behaviour come from
 [Microsoft Comic Chat](https://github.com/microsoft/comic-chat) (MIT), the lettering font is
 Comic Relief (SIL OFL 1.1), and the hyphenation patterns come from hyph-utf8.
 See `THIRD_PARTY_NOTICES.md` for details. "Microsoft" and "Comic Chat" are trademarks of
