@@ -25,11 +25,10 @@ jobs:
       - name: Install Flatpak, the builder and the GNOME SDK
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q flatpak
+          sudo apt-get install -y -q flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           runtime=$(sed -n "s/^runtime-version: *'\{0,1\}\([0-9.]*\)'\{0,1\}/\1/p" io.github.sebastius.SloppyBalloon.yml)
-          flatpak install --user -y --noninteractive flathub org.flatpak.Builder \
-            org.gnome.Platform//$runtime org.gnome.Sdk//$runtime
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//$runtime org.gnome.Sdk//$runtime
 
       - name: Signing key
         env:
@@ -51,6 +50,8 @@ jobs:
           echo "VERSION=$v" >> $GITHUB_ENV
 
       - name: Build
+        env:
+          FLATPAK_BUILDER: flatpak-builder
         run: flatpak/build-release.sh "$VERSION" "$RUNNER_TEMP/out"
 
       - name: Release with the bundle

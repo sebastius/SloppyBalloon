@@ -19,6 +19,8 @@ TOP=$(dirname "$HERE")
 WORK=${WORK:-$HOME/.cache/sloppy-balloon-flatpak}
 : "${GPG_KEY_ID:?set GPG_KEY_ID to the signing key fingerprint}"
 GPG_HOME=${GNUPGHOME:-$HOME/.gnupg}
+# the Flatpak of flatpak-builder by default; CI uses the distribution's
+FLATPAK_BUILDER=${FLATPAK_BUILDER:-flatpak run org.flatpak.Builder}
 
 # Signing happens out here with the system's flatpak: gpg in the builder's sandbox starts an agent
 # of its own that outlives the build (and holds its output open)
@@ -29,7 +31,7 @@ mkdir -p "$OUT/site" "$WORK"
 REPO=$OUT/site/repo
 
 # 1. build and commit into a fresh repository (users only need the newest build), then sign it
-flatpak run org.flatpak.Builder --force-clean --disable-rofiles-fuse --state-dir="$WORK/state" \
+$FLATPAK_BUILDER --force-clean --disable-rofiles-fuse --state-dir="$WORK/state" \
     --default-branch=stable --repo="$REPO" --subject="Sloppy Balloon $VERSION" "$WORK/build" "$TOP/$APP.yml"
 for ref in $(flatpak repo --branches "$REPO" | cut -f1 | grep "^\(app\|runtime\)/.*/$ARCH/stable$"); do
     kind=$(echo "$ref" | cut -d/ -f1)
