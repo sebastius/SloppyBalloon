@@ -179,7 +179,7 @@ impl Shared {
     }
 }
 
-fn runtime() -> &'static tokio::runtime::Runtime {
+pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
@@ -375,21 +375,32 @@ async fn reconnect_wait(shared: &Shared, rx: &mut mpsc::UnboundedReceiver<Cmd>) 
     }
 }
 
-trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
 async fn open(cfg: &ConnConfig) -> Result<Box<dyn Stream>, String> {
-    let addr = (cfg.host.as_str(), cfg.port);
+    open_stream(&cfg.host, cfg.port, cfg.tls, cfg.verify_tls).await
+}
+
+/// TCP, and TLS over it when asked; the certificate checked against the system's unless verify is false.
+pub(crate) async fn open_stream(
+    host: &str,
+    port: u16,
+    tls: bool,
+    verify: bool,
+) -> Result<Box<dyn Stream>, String> {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let addr = (host, port);
     let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
         .await
         .map_err(|_| "timed out".to_string())?
         .map_err(|e| e.to_string())?;
     let _ = tcp.set_nodelay(true);
-    if !cfg.tls {
+    if !tls {
         return Ok(Box::new(tcp));
     }
-    let tls = tls_config(cfg.verify_tls).map_err(|e| e.to_string())?;
-    let name = ServerName::try_from(cfg.host.clone()).map_err(|e| e.to_string())?;
+    let tls = tls_config(verify).map_err(|e| e.to_string())?;
+    let name = ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
     let conn = tokio_rustls::TlsConnector::from(Arc::new(tls)).connect(name, tcp);
     let s = tokio::time::timeout(CONNECT_TIMEOUT, conn)
         .await

@@ -18,10 +18,13 @@ path = "uniffi-bindgen.rs"
 [dependencies]
 base64 = "0.23.1"
 encoding_rs = "0.8.44"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7.1"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 uniffi = { version = "0.33.0", features = ["cli"] }
 
 [profile.release]

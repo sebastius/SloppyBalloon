@@ -1,25 +1,24 @@
 """The Lounge (thelounge.chat, v4) as a backend: The Lounge stays connected to IRC
-and keeps the history; we talk to it as its web page does, with socket.io v4
-(Engine.IO 4) over a web socket. Ported from the WHY2025 badge app.
+and keeps the history. The connection to it (the web socket, Socket.IO, logging in,
+reconnecting) is the shared core's (core/src/lounge.rs); this turns The Lounge's events
+into networks, channels and lines:
 
-  <- 0{"sid":...}  Engine.IO open             -> 40          connect to "/"
-  <- 2             ping                       -> 3           pong
-  <- 42["auth:start",hash]                    -> 42["auth:perform",{user,password|token,...}]
-  <- 42["init",{networks:[{uuid,name,nick,channels:[...]}],token}]
-  <- 42["msg",{chan,msg}] join part quit nick topic names users more channel:state ...
-                                              -> 42["input",{target,text}] open names more
+  <- init {networks:[{uuid,name,nick,channels:[...]}]}
+  <- msg {chan,msg}, join part quit nick topic names users more channel:state ...
+  -> input {target,text}, open, names, more
 """
 import json
+import sys
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 import gi
 
 gi.require_version("Soup", "3.0")
-from gi.repository import Gio, GLib, Soup  # noqa: E402
+from gi.repository import GLib, Soup  # noqa: E402
 
 from . import model  # noqa: E402
+from .irc.protocol import _core  # noqa: E402
 from .i18n import _  # noqa: E402
 from .model import Buffer, Line  # noqa: E402
 
@@ -97,35 +96,43 @@ class LoungeNet:
                                     "text": "/disconnect" + (" " + reason if reason else "")})
 
 
+class _Listener(_core.LoungeListener):
+    """The core tells on its own threads: hand it to the GLib main loop, in order."""
+
+    def __init__(self, acct):
+        self.acct = acct
+
+    def on_event(self, event):
+        GLib.idle_add(self.acct._on_core, event)
+
+
 class LoungeAccount:
+    core = None                         # the core's LoungeConnection, made on connect()
+
     def __init__(self, session, cfg, app=None):
         self.session = session
         self.cfg = cfg
         self.app = app
-        self.soup = Soup.Session()
+        self.soup = Soup.Session()      # for uploads
         self.soup.set_user_agent("Sloppy Balloon")
-        self.ws = None
-        self.cancel = None
-        self.state = "idle"
         self.error = ""
-        self.ever_init = False
         self.last_msg_id = -1
         self.net_by_uuid = {}
         self.by_id = {}                 # lounge channel id -> Buffer
         self.host_lookups = {}          # lowercase nick -> when we asked (a quiet WHOIS)
         self.whois_windows = set()      # query ids The Lounge opened only to show a WHOIS in
         self.pending = {}               # id -> [msg] (live messages while history loads)
-        self.want = False
-        self.reconnect_id = 0
-        self.backoff = 3
-        self.ping_id = 0
-        self.last_rx = 0
         # a status network until The Lounge tells us its networks
         self.status_net = None
         # file uploads, if the server has them turned on (its "configuration")
         self.upload_enabled = False
         self.upload_max = 0             # bytes; 0: no limit
         self.uploads = []               # waiting for a token: (name, ctype, data, done)
+
+    @property
+    def state(self):
+        """"on" once The Lounge let us in."""
+        return "on" if self.core and self.core.is_logged_in() else "idle"
 
     # ------------------------------------------------------------ status
     def _status(self, text, error=False):
@@ -148,7 +155,7 @@ class LoungeAccount:
     def say(self, buf, text, action=False):
         self.input(buf, text)
 
-    # ------------------------------------------------------------ connection
+    # ------------------------------------------------------------ connection (in the core)
     def http_base(self):
         """The Lounge's web address, ending in a slash (uploads are relative to it)."""
         url = self.cfg.get("url", "").strip()
@@ -177,159 +184,68 @@ class LoungeAccount:
         self.uploads.append((name, ctype, data, done, tid))
         self.emit("upload:auth")
 
-    def ws_url(self):
-        url = self.cfg.get("url", "").strip()
-        if "://" not in url:
-            url = "https://" + url
-        u = urlparse(url)
-        scheme = "wss" if u.scheme == "https" else "ws"
-        path = u.path or "/"
-        if not path.endswith("/"):
-            path += "/"
-        return f"{scheme}://{u.netloc}{path}socket.io/?EIO=4&transport=websocket", f"{u.scheme}://{u.netloc}"
+    def _core_config(self):
+        c = self.cfg
+        return _core.LoungeConfig(url=c.get("url", ""), user=c.get("user", ""),
+                                  password=c.get("password") or None, token=c.get("token") or None,
+                                  verify_tls=c.get("verify_tls", True))
 
     def connect(self):
-        self.want = True
-        if self.ws or self.state == "connecting":
-            return
-        url, origin = self.ws_url()
-        self.state = "connecting"
-        self._status(_("Connecting to The Lounge…"))
-        msg = Soup.Message.new("GET", url)
-        if msg is None:
-            self.state = "failed"
-            self._status(_("Invalid address: {u}").format(u=self.cfg.get("url")), True)
-            return
-        if not self.cfg.get("verify_tls", True):
-            msg.connect("accept-certificate", lambda *a: True)
-        self.cancel = Gio.Cancellable()
-        self.soup.websocket_connect_async(msg, origin, None, GLib.PRIORITY_DEFAULT, self.cancel, self._on_ws)
-
-    def _on_ws(self, session, res):
-        try:
-            self.ws = session.websocket_connect_finish(res)
-        except GLib.Error as e:
-            self.ws = None
-            self.state = "idle"
-            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
-                self._status(_("Cannot reach The Lounge: {e}").format(e=e.message), True)
-                self._schedule()
-            return
-        self.ws.set_max_incoming_payload_size(64 * 1024 * 1024)
-        self.ws.set_keepalive_interval(25)
-        self.ws.connect("message", self._on_message)
-        self.ws.connect("closed", self._on_closed)
-        self.state = "auth"
-        self.backoff = 3
-        self.last_rx = time.monotonic()
-        if not self.ping_id:
-            self.ping_id = GLib.timeout_add_seconds(30, self._watchdog)
-
-    def _watchdog(self):
-        if not self.ws:
-            self.ping_id = 0
-            return False
-        if time.monotonic() - self.last_rx > 90:
-            self.ws.close(Soup.WebsocketCloseCode.NORMAL, None)
-        return True
-
-    def _on_closed(self, ws):
-        self.ws = None
-        for p in self.pending.values():
-            p.clear()
-        self.pending.clear()
-        if self.state != "failed":
-            self.state = "idle"
-            self._status(_("Connection to The Lounge lost"), True)
-            self._schedule()
-
-    def _schedule(self):
-        if not self.want or self.reconnect_id:
-            return
-        d = self.backoff
-        self.backoff = min(60, self.backoff * 2)
-
-        def go():
-            self.reconnect_id = 0
-            self.connect()
-            return False
-        self.reconnect_id = GLib.timeout_add_seconds(d, go)
+        if self.core is None:
+            self.core = _core.LoungeConnection(self._core_config(), _Listener(self))
+        elif not self.core.is_connected():
+            self.core.set_config(self._core_config())
+        self.core.connect()
 
     def disconnect(self, reason=None, reconnect=False):
-        self.want = reconnect
-        if self.cancel:
-            self.cancel.cancel()
-        if self.ws:
-            self.state = "failed" if not reconnect else "idle"
-            self.ws.close(Soup.WebsocketCloseCode.NORMAL, None)
-
-    def send_raw(self, s):
-        if self.ws and self.ws.get_state() == Soup.WebsocketState.OPEN:
-            self.ws.send_text(s)
+        if self.core:
+            self.core.disconnect(reconnect)
 
     def emit(self, event, data=None):
-        arr = [event] if data is None else [event, data]
-        self.send_raw("42" + json.dumps(arr, separators=(",", ":")))
+        if self.core:
+            self.core.emit(event, None if data is None else json.dumps(data, separators=(",", ":")))
+
+    def _on_core(self, e):
+        E = _core.LoungeEvent
+        if isinstance(e, E.EVENT):
+            try:
+                self.on_event(e.name, None if e.data is None else json.loads(e.data))
+            except Exception:
+                import traceback
+                traceback.print_exc()
+        elif isinstance(e, E.TRACE):
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), f"[{self.cfg.get('name') or 'The Lounge'}]", e.text,
+                  file=sys.stderr, flush=True)
+        elif isinstance(e, E.CONNECTING):
+            self._status(_("Connecting to The Lounge…"))
+        elif isinstance(e, E.BAD_ADDRESS):
+            self._status(_("Invalid address: {u}").format(u=e.url), True)
+        elif isinstance(e, E.CONNECT_FAILED):
+            self._status(_("Cannot reach The Lounge: {e}").format(e=e.message), True)
+        elif isinstance(e, E.LOGGING_IN):
+            self._status(_("Logging in to The Lounge…"))
+        elif isinstance(e, E.LOGIN_FAILED):
+            self._status(_("Login to The Lounge failed: check user name and password"), True)
+        elif isinstance(e, E.REFUSED):
+            self._status(_("The Lounge refused the connection"), True)
+        elif isinstance(e, E.SIGNED_OUT):
+            self._status(_("Signed out of The Lounge"), True)
+        elif isinstance(e, E.TOKEN):
+            self.cfg["token"] = e.token
+            if e.token:
+                self.cfg["password"] = ""
+            if self.app:
+                self.app.save_lounge_token(self.cfg, e.token)
+        elif isinstance(e, E.LOST):
+            for p in self.pending.values():
+                p.clear()
+            self.pending.clear()
+            self._status(_("Connection to The Lounge lost"), True)
+        return False
 
     # ------------------------------------------------------------ protocol
-    def _on_message(self, ws, kind, data):
-        self.last_rx = time.monotonic()
-        s = data.get_data().decode("utf-8", "replace")
-        if not s:
-            return
-        t = s[0]
-        if t == "0":
-            self.send_raw("40")
-        elif t == "2":
-            self.send_raw("3")
-        elif t == "4" and len(s) > 1:
-            st = s[1]
-            if st == "0":
-                self.state = "auth"
-            elif st == "4":
-                self.state = "failed"
-                self._status(_("The Lounge refused the connection"), True)
-            elif st == "2":
-                j = 2
-                while j < len(s) and s[j].isdigit():
-                    j += 1
-                try:
-                    arr = json.loads(s[j:])
-                except ValueError:
-                    return
-                if arr and isinstance(arr[0], str):
-                    try:
-                        self.on_event(arr[0], arr[1] if len(arr) > 1 else None)
-                    except Exception:
-                        import traceback
-                        traceback.print_exc()
-
-    def _auth(self):
-        d = {"user": self.cfg.get("user", "")}
-        token = self.cfg.get("token")
-        self.using_token = bool(token)
-        if token:
-            d.update(token=token, lastMessage=self.last_msg_id if self.ever_init else -1,
-                     openChannel=None, hasConfig=False)   # False: send "configuration" (uploads)
-        else:
-            d["password"] = self.cfg.get("password", "")
-        self.emit("auth:perform", d)
-        self._status(_("Logging in to The Lounge…"))
-
     def on_event(self, ev, d):
-        if ev == "auth:start":
-            self._auth()
-        elif ev == "auth:failed":
-            if getattr(self, "using_token", False):
-                self.cfg["token"] = ""
-                if self.app:
-                    self.app.save_lounge_token(self.cfg, "")
-                if self.cfg.get("password"):
-                    self._auth()
-                    return
-            self.state = "failed"
-            self._status(_("Login to The Lounge failed: check user name and password"), True)
-        elif ev == "init":
+        if ev == "init":
             self.on_init(d)
         elif ev == "configuration" and isinstance(d, dict):
             self.upload_enabled = bool(d.get("fileUpload"))
@@ -340,12 +256,6 @@ class LoungeAccount:
             name, ctype, data, done, tid = self.uploads.pop(0)
             GLib.source_remove(tid)
             lounge_post(self, d, name, ctype, data, done)
-        elif ev == "sign-out":
-            self.cfg["token"] = ""
-            if self.app:
-                self.app.save_lounge_token(self.cfg, "")
-            self.state = "failed"
-            self._status(_("Signed out of The Lounge"), True)
         elif ev == "msg":
             b = self.by_id.get(d.get("chan"))
             m = d.get("msg")
@@ -448,12 +358,6 @@ class LoungeAccount:
                 net.server.emit("state")
 
     def on_init(self, d):
-        token = d.get("token")
-        if token:
-            self.cfg["token"] = token
-            self.cfg["password"] = ""
-            if self.app:
-                self.app.save_lounge_token(self.cfg, token)
         if self.status_net:
             self.session.remove(self.status_net)
             self.status_net = None
@@ -473,8 +377,6 @@ class LoungeAccount:
                 self.session.remove(self.net_by_uuid.pop(uuid))
         for n in d.get("networks", []):
             self.add_network(n, True)
-        self.ever_init = True
-        self.state = "on"
         for net in self.net_by_uuid.values():
             net.set_status(net.connected, _("Connected") if net.connected else _("Network offline"))
 
@@ -574,7 +476,10 @@ class LoungeAccount:
             if mid <= last:
                 return
             b._lounge_last = mid
-            self.last_msg_id = max(self.last_msg_id, mid)
+            if mid > self.last_msg_id:
+                self.last_msg_id = mid
+                if self.core:
+                    self.core.set_last_message(mid)
         typ = m.get("type", "")
         text = m.get("text", "") or ""
         frm = (m.get("from") or {}).get("nick", "")

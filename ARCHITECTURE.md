@@ -41,9 +41,10 @@ The Python/GTK app keeps working the whole way: it uses the core through UniFFI'
 bindings, one piece at a time.
 
 1. **Core** (`core/`), piece by piece, each piece used by the current app as soon as it is done:
-   1. IRC protocol: parsing and building messages, ISUPPORT, case mapping, formatting codes.
-   2. IRC connection: TLS, registration, SASL, IRCv3 capabilities, reconnecting.
-   3. The Lounge protocol.
+   1. IRC protocol: parsing and building messages, ISUPPORT, case mapping, formatting codes. (done)
+   2. IRC connection: TLS, registration, SASL, IRCv3 capabilities, reconnecting. (done)
+   3. The Lounge connection: web socket, Socket.IO, logging in with a token, reconnecting. (done;
+      turning its events into channels and lines comes with the model)
    4. The model: networks, buffers, lines, members.
    5. The comic engine and its drawing, checked against the Python renderer with image tests.
 2. **Linux, Windows and Mac apps**: the GTK app moves from Python to Rust (gtk-rs), one program
