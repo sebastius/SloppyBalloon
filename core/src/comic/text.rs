@@ -43,7 +43,11 @@ fn is_control_like(c: char) -> bool {
 fn mirc() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"\x03(\d{1,2}(,\d{1,2})?)?|\x04[0-9a-fA-F]{0,6}(,[0-9a-fA-F]{6})?|[\x02\x0f\x11\x16\x1d\x1e\x1f]")
+        Regex::new(concat!(
+            r"\x03(\d{1,2}(,\d{1,2})?)?|\x04[0-9a-fA-F]{0,6}(,[0-9a-fA-F]{6})?|[\x02\x0f\x11\x16\x1d\x1e\x1f]",
+            // a terminal's ANSI codes: ESC [ ... final byte, or ESC and one character
+            r"|\x1b\[[0-?]*[ -/]*[@-~]?|\x1b[ -/]*.?"
+        ))
             .unwrap()
     })
 }
@@ -454,6 +458,14 @@ pub fn link_label(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_codes_go() {
+        assert_eq!(
+            clean("\x1b[0;1;32;92m|_\x1b[0;1;33;93m_ \x1b(B\x1b[m [ok]\x1b"),
+            "|__  [ok]"
+        );
+    }
 
     #[test]
     fn moods() {

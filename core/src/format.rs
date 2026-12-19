@@ -1,4 +1,5 @@
-//! mIRC formatting codes (bold, colours, ...) and splitting long messages.
+//! mIRC formatting codes (bold, colours, ...), a terminal's ANSI codes (ASCII art from
+//! toilet or lolcat), and splitting long messages.
 
 /// The 99 mIRC colours (0-15 the classic ones, 16-98 the extended palette).
 pub const MIRC_COLOURS: [&str; 99] = [
@@ -36,7 +37,34 @@ pub struct Span {
     pub style: Style,
 }
 
+/// A terminal's 16 colours (xterm's).
+const ANSI_COLOURS: [&str; 16] = [
+    "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
+    "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+];
+
+/// Colour n of a terminal's 256.
+fn ansi256(n: u32) -> Option<String> {
+    Some(match n {
+        0..=15 => ANSI_COLOURS[n as usize].to_string(),
+        16..=231 => {
+            let lv = |v: u32| if v == 0 { 0 } else { 55 + 40 * v };
+            let n = n - 16;
+            format!("#{:02x}{:02x}{:02x}", lv(n / 36), lv(n / 6 % 6), lv(n % 6))
+        }
+        232..=255 => {
+            let g = 8 + 10 * (n - 232);
+            format!("#{g:02x}{g:02x}{g:02x}")
+        }
+        _ => return None,
+    })
+}
+
 enum Code {
+    /// A terminal code that is not about how text looks: it goes.
+    Skip,
+    /// ANSI "select graphic rendition": ESC [ n;n;... m
+    Sgr(Vec<u32>),
     Toggle(u8),
     /// Back to the default colours.
     NoColour,
@@ -100,7 +128,86 @@ fn code_at(s: &str, i: usize) -> Option<(Code, usize)> {
                 j - i,
             ))
         }
+        0x1b => {
+            // ESC [ parameters final-byte (CSI); ESC and one more character otherwise
+            if b.get(i + 1) == Some(&b'[') {
+                let mut j = i + 2;
+                while j < b.len() && (0x30..=0x3f).contains(&b[j]) {
+                    j += 1;
+                }
+                while j < b.len() && (0x20..=0x2f).contains(&b[j]) {
+                    j += 1;
+                }
+                if j < b.len() && (0x40..=0x7e).contains(&b[j]) {
+                    let code = if b[j] == b'm' {
+                        let params = &s[i + 2..j];
+                        Code::Sgr(
+                            params
+                                .split([';', ':'])
+                                .map(|p| p.parse().unwrap_or(0))
+                                .collect(),
+                        )
+                    } else {
+                        Code::Skip
+                    };
+                    return Some((code, j + 1 - i));
+                }
+                return Some((Code::Skip, j - i));
+            }
+            // ESC, intermediates (as "(" in ESC ( B), and a final character
+            let mut j = i + 1;
+            while j < b.len() && (0x20..=0x2f).contains(&b[j]) {
+                j += 1;
+            }
+            j += s[j..].chars().next().map_or(0, char::len_utf8);
+            Some((Code::Skip, j - i))
+        }
         _ => None,
+    }
+}
+
+/// An ANSI colour after 38 or 48: 5;n or 2;r;g;b. Moves past what it used.
+fn extended(p: &mut std::slice::Iter<u32>) -> Option<String> {
+    match p.next()? {
+        5 => ansi256(*p.next()?),
+        2 => {
+            let (r, g, b) = (*p.next()?, *p.next()?, *p.next()?);
+            Some(format!(
+                "#{:02x}{:02x}{:02x}",
+                r.min(255),
+                g.min(255),
+                b.min(255)
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn sgr(st: &mut Style, params: &[u32]) {
+    let mut p = params.iter();
+    while let Some(&n) = p.next() {
+        match n {
+            0 => *st = Style::default(),
+            1 => st.bold = true,
+            3 => st.italic = true,
+            4 => st.underline = true,
+            7 => st.reverse = true,
+            9 => st.strike = true,
+            22 => st.bold = false,
+            23 => st.italic = false,
+            24 => st.underline = false,
+            27 => st.reverse = false,
+            29 => st.strike = false,
+            30..=37 => st.fg = Some(ANSI_COLOURS[(n - 30) as usize].into()),
+            90..=97 => st.fg = Some(ANSI_COLOURS[(n - 90 + 8) as usize].into()),
+            40..=47 => st.bg = Some(ANSI_COLOURS[(n - 40) as usize].into()),
+            100..=107 => st.bg = Some(ANSI_COLOURS[(n - 100 + 8) as usize].into()),
+            38 => st.fg = extended(&mut p),
+            48 => st.bg = extended(&mut p),
+            39 => st.fg = None,
+            49 => st.bg = None,
+            _ => {}
+        }
     }
 }
 
@@ -125,6 +232,8 @@ pub fn format_spans(text: String) -> Vec<Span> {
         i += len;
         pos = i;
         match code {
+            Code::Skip => {}
+            Code::Sgr(params) => sgr(&mut st, &params),
             Code::Toggle(0x02) => st.bold = !st.bold,
             Code::Toggle(0x1d) => st.italic = !st.italic,
             Code::Toggle(0x1f) => st.underline = !st.underline,
@@ -240,6 +349,41 @@ mod tests {
         assert!(st.italic && st.underline && st.strike && st.mono && st.reverse);
         assert_eq!(spans(""), vec![]);
         assert_eq!(spans("héllo\x02 wörld").len(), 2);
+    }
+
+    #[test]
+    fn ansi() {
+        // toilet --gay: bold, then bright colours, then reset
+        let s = spans("\x1b[0;1;32;92m|_\x1b[0;1;33;93m_ \x1b[0m plain");
+        assert_eq!(s.len(), 3);
+        assert_eq!(
+            (s[0].0.as_str(), s[0].1.fg.as_deref(), s[0].1.bold),
+            ("|_", Some("#00ff00"), true)
+        );
+        assert_eq!(
+            (s[1].0.as_str(), s[1].1.fg.as_deref()),
+            ("_ ", Some("#ffff00"))
+        );
+        assert_eq!((s[2].0.as_str(), &s[2].1), (" plain", &Style::default()));
+        // 256 colours, true colour, backgrounds, and back to the default
+        let s = spans("\x1b[38;5;196;48;2;0;0;255ma\x1b[39mb\x1b[49mc");
+        assert_eq!(
+            (s[0].1.fg.as_deref(), s[0].1.bg.as_deref()),
+            (Some("#ff0000"), Some("#0000ff"))
+        );
+        assert_eq!(
+            (s[1].1.fg.as_deref(), s[1].1.bg.as_deref()),
+            (None, Some("#0000ff"))
+        );
+        assert_eq!(s[2].1, Style::default());
+        assert_eq!(spans("\x1b[38;5;244mg")[0].1.fg.as_deref(), Some("#808080"));
+        assert_eq!(spans("\x1b[mx")[0].1, Style::default()); // ESC [ m resets
+        // other terminal codes go
+        assert_eq!(strip("\x1b[2J\x1b[1;1Hhi\x1b(B!\x1b".into()), "hi!");
+        assert_eq!(
+            strip("\x1b[0;1;32;92mgreen\x1b[0m and [brackets] stay".into()),
+            "green and [brackets] stay"
+        );
     }
 
     #[test]
