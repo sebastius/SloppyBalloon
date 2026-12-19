@@ -572,6 +572,68 @@ pub fn ask(
     d.present(Some(w));
 }
 
+thread_local! {
+    /// The accounts whose login dialog is open: one at a time.
+    static ASKING_LOGIN: RefCell<Vec<String>> = RefCell::default();
+}
+
+/// The Lounge did not let us in: ask for the password (there is none, or it was wrong, or the
+/// session token could not be read, as in a Flatpak with its own keyring) and try again.
+pub fn lounge_login(app: &Rc<App>, id: &str) {
+    let Some(w) = app.window() else { return };
+    let Some(cfg) = app.settings.network(id) else {
+        return;
+    };
+    if ASKING_LOGIN.with(|a| a.borrow().iter().any(|x| x == id)) {
+        return;
+    }
+    let s = |k: &str| cfg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let words = [("user", s("user")), ("url", s("url"))];
+    let words: Vec<(&str, &str)> = words.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let body = if s("password").is_empty() {
+        trf(
+            "Sloppy Balloon is not logged in as {user} on {url}. Enter your password once; after that only a session token is kept.",
+            &words,
+        )
+    } else {
+        trf(
+            "The password for {user} on {url} was not accepted. Try again?",
+            &words,
+        )
+    };
+    let e = gtk::PasswordEntry::builder()
+        .show_peek_icon(true)
+        .activates_default(true)
+        .placeholder_text(tr("Password"))
+        .build();
+    let d = adw::AlertDialog::builder()
+        .heading(tr("Log in to The Lounge"))
+        .body(body)
+        .extra_child(&e)
+        .build();
+    d.add_responses(&[("cancel", &tr("Cancel")), ("ok", &tr("Log in"))]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("ok"));
+    d.set_close_response("cancel");
+    ASKING_LOGIN.with(|a| a.borrow_mut().push(id.to_string()));
+    let (a, id) = (Rc::downgrade(app), id.to_string());
+    d.connect_response(None, move |_, resp| {
+        ASKING_LOGIN.with(|x| x.borrow_mut().retain(|x| *x != id));
+        let password = e.text().to_string();
+        if resp != "ok" || password.is_empty() {
+            return;
+        }
+        if let Some(app) = a.upgrade()
+            && let Some(mut cfg) = app.settings.network(&id)
+        {
+            cfg.insert("password".into(), password.into());
+            cfg.insert("token".into(), "".into());
+            app.save_network(cfg, false);
+        }
+    });
+    d.present(Some(&w.win));
+}
+
 pub fn remove_network(app: &Rc<App>, network: u64) {
     let Some(id) = app.config_id_of(network) else {
         return;

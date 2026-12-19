@@ -1061,10 +1061,14 @@ impl App {
                 trf("Cannot reach The Lounge: {e}", &[("e", &message)]),
                 true,
             ),
-            LoungeEvent::LoginFailed => (
-                tr("Login to The Lounge failed: check user name and password"),
-                true,
-            ),
+            LoungeEvent::LoginFailed => {
+                let (me, id2) = (self.clone(), id.to_string());
+                glib::idle_add_local_once(move || crate::dialogs::lounge_login(&me, &id2));
+                (
+                    tr("Login to The Lounge failed: check user name and password"),
+                    true,
+                )
+            }
             LoungeEvent::Refused => (tr("The Lounge refused the connection"), true),
             LoungeEvent::SignedOut => (tr("Signed out of The Lounge"), true),
             LoungeEvent::Lost { .. } => (tr("Connection to The Lounge lost"), true),

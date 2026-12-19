@@ -1068,3 +1068,15 @@ msgstr "Uitklappen"
 
 msgid "Collapse"
 msgstr "Inklappen"
+
+msgid "Log in to The Lounge"
+msgstr "Aanmelden bij The Lounge"
+
+msgid "Log in"
+msgstr "Aanmelden"
+
+msgid "Sloppy Balloon is not logged in as {user} on {url}. Enter your password once; after that only a session token is kept."
+msgstr "Sloppy Balloon is niet aangemeld als {user} op {url}. Vul één keer je wachtwoord in; daarna wordt alleen een sessietoken bewaard."
+
+msgid "The password for {user} on {url} was not accepted. Try again?"
+msgstr "Het wachtwoord voor {user} op {url} werd niet geaccepteerd. Opnieuw proberen?"

@@ -60,7 +60,12 @@ fn main() -> glib::ExitCode {
     glib::set_application_name(NAME);
     let gtk = adw::Application::builder()
         .application_id(APP_ID)
-        .flags(gio::ApplicationFlags::empty())
+        .flags(if std::env::var_os("SLOPPY_BALLOON_SNAPSHOT").is_some() {
+            // a test run (window::test_hook) runs next to the app that is open
+            gio::ApplicationFlags::NON_UNIQUE
+        } else {
+            gio::ApplicationFlags::empty()
+        })
         .build();
     let state: Rc<RefCell<Option<Rc<app::App>>>> = Rc::new(RefCell::new(None));
     let s = state.clone();
