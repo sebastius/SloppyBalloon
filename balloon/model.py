@@ -2,6 +2,7 @@
 
 Backends (irc.client.IrcConnection, lounge.LoungeAccount) fill these in; the
 UI listens. Listeners are plain callables: obj.connect("signal", fn)."""
+import fnmatch
 import itertools
 import time
 
@@ -121,6 +122,24 @@ class Buffer(Signals):
     def sorted_members(self):
         isup = self.network.isupport
         return sorted(self.members.values(), key=lambda m: (isup.rank(m.prefix) if isup else 99, m.nick.lower()))
+
+    def expand_nicks(self, args, mode, add):
+        """The nicks for /op, /voice and friends: a word with * or ? matches the people
+        in the channel (yourself left out) who do not have mode yet (add) or do (not add)."""
+        net, isup = self.network, self.network.isupport
+        modes, chars = (isup.prefix_modes, isup.prefix_chars) if isup else ("ov", "@+")
+        pc = chars[modes.index(mode)] if mode in modes else ""
+        out = []
+        for a in args:
+            if "*" not in a and "?" not in a:
+                out.append(a)
+                continue
+            pat = net.lower(a)
+            out += [m.nick for m in self.sorted_members()
+                    if not net.is_self(m.nick) and fnmatch.fnmatchcase(net.lower(m.nick), pat)
+                    and (pc in m.prefix) != add]
+        seen = set()
+        return [n for n in out if not (net.lower(n) in seen or seen.add(net.lower(n)))]
 
     def mark_read(self):
         if self.unread or self.highlights:

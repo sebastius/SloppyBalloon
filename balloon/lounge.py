@@ -57,6 +57,13 @@ class LoungeNet:
             if cmd in ("appear", "appears", "look", "avatar") and self.account.app:
                 self.account.app.appear(buf, rest)
                 return
+            if cmd in ("op", "deop", "voice", "devoice") and buf.kind == "channel" and any(
+                    c in rest for c in "*?"):   # The Lounge knows no wildcards: name the people
+                nicks = buf.expand_nicks(rest.split(), "o" if "op" in cmd else "v", not cmd.startswith("de"))
+                if not nicks:
+                    buf.add(Line(model.INFO, "", _("Nobody to give or take that mode")))
+                    return
+                text = f"/{cmd} " + " ".join(nicks)
         if text.startswith("//"):
             text = text[1:]
         target = buf.lounge_id if buf.lounge_id is not None else buf.network.server.lounge_id

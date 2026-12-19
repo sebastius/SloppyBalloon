@@ -771,7 +771,14 @@ class IrcConnection:
                 self.send(build("MODE", buf.name, *args))
         elif cmd in ("op", "deop", "voice", "devoice") and args:
             c = {"op": "+o", "deop": "-o", "voice": "+v", "devoice": "-v"}[cmd]
-            self.send(build("MODE", buf.name, c[0] + c[1] * len(args), *args))
+            nicks = buf.expand_nicks(args, c[1], c[0] == "+")
+            if not nicks:
+                self.info(_("Nobody to give or take that mode"), buf)
+            m = n.isupport.raw.get("MODES", "")
+            per = max(1, int(m)) if m.isdigit() else 3   # modes per MODE line the server takes
+            for i in range(0, len(nicks), per):
+                part = nicks[i:i + per]
+                self.send(build("MODE", buf.name, c[0] + c[1] * len(part), *part))
         elif cmd == "kick" and args:
             self.send(build("KICK", buf.name, args[0], rest[len(args[0]):].strip() or n.nick))
         elif cmd == "ban" and args:

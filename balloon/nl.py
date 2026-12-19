@@ -317,4 +317,5 @@ NL = {
     'Change topic…': 'Onderwerp wijzigen…',
     'Double-click to change the topic': 'Dubbelklik om het onderwerp te wijzigen',
     'Cancel (Escape)': 'Annuleren (Escape)',
+    'Nobody to give or take that mode': 'Niemand om die modus te geven of af te nemen',
 }
