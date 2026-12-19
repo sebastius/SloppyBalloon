@@ -84,6 +84,12 @@ class ChatText(Gtk.ScrolledWindow):
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._on_motion)
         self.view.add_controller(motion)
+        # scrolling up lets go of the end at once (wheel, touchpad), however little
+        wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
+        wheel.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        wheel.connect("scroll", self._on_wheel)
+        self.add_controller(wheel)
+        self._last = (0.0, 0.0)          # the adjustment's value and upper, last seen
         self.get_vadjustment().connect("value-changed", self._on_scroll)
         self.get_vadjustment().connect("changed", self._on_adj_changed)
         self.hids = [buf.connect("line", lambda b, line: self.add_line(line)),
@@ -440,10 +446,22 @@ class ChatText(Gtk.ScrolledWindow):
         self.stick = True
         return False
 
+    def _on_wheel(self, ctrl, dx, dy):
+        if dy < 0:
+            self.stick = False
+        return False
+
     def _on_scroll(self, adj):
-        if getattr(self, "_pending", False) or getattr(self, "_auto", False):
+        value, upper = adj.get_value(), adj.get_upper()
+        last_value, last_upper = self._last
+        self._last = (value, upper)
+        if getattr(self, "_auto", False):
             return
-        self.stick = adj.get_value() >= adj.get_upper() - adj.get_page_size() - 24
+        if value < last_value - 0.5 and upper == last_upper:
+            # moved up while the text stayed as long: the user did (scrollbar, keys)
+            self.stick = False
+        elif value >= upper - adj.get_page_size() - 24 and not getattr(self, "_pending", False):
+            self.stick = True
 
     def _on_adj_changed(self, adj):
         if self.stick and not getattr(self, "_pending", False):
