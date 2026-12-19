@@ -68,6 +68,7 @@ class IrcConnection:
         self.nick_tries = 0
         self.names_pending = set()
         self.bans_pending = {}
+        self.host_lookups = set()
         self.whois_target = None
         self.channel_keys = {}
 
@@ -444,6 +445,13 @@ class IrcConnection:
             target.add(Line(model.WHOIS, "", t))
             if n in (318, 369):
                 self.whois_target = None
+        elif n == 302 and self.host_lookups:   # USERHOST: "nick=+user@host nick2*=-user@host"
+            for item in p[-1].split():
+                nick, _eq, uh = item.partition("=")
+                nick = nick.rstrip("*")
+                if self.net.lower(nick) in self.host_lookups:
+                    self.host_lookups.discard(self.net.lower(nick))
+                    self.net.set_host(nick, uh[1:])
         elif n == 367 and len(p) > 2:   # ban list: me chan mask [by time]
             b = self.net.buffer(p[1])
             if b:
@@ -707,6 +715,11 @@ class IrcConnection:
             else:
                 self.send(build("PRIVMSG", buf.name, piece))
             buf.add(Line(model.ACTION if action else model.PRIVMSG, self.net.nick, piece, True))
+
+    def lookup_host(self, nick):
+        """Find out nick's user@host without a word in any window (USERHOST, reply 302)."""
+        self.host_lookups.add(self.net.lower(nick))
+        self.send(build("USERHOST", nick))
 
     def request_bans(self, buf):
         self.bans_pending.pop(buf.key, None)

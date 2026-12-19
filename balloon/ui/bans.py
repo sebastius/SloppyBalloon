@@ -118,25 +118,23 @@ class KickBan(Adw.AlertDialog):
         self.app, self.buf, self.nick, self.kick, self.ban = app, buf, nick, kick, ban
         group = Adw.PreferencesGroup()
         self.mask = self.reason = None
+        self.hid = None
         if ban:
             m = buf.members.get(buf.network.lower(nick))
-            masks = ban_masks(nick, m.host if m else None)
-            self.mask = Adw.EntryRow(title=_("Ban mask"), text=masks[0], activates_default=True)
-            if len(masks) > 1:
-                pick = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER,
-                                      tooltip_text=_("Other masks"))
-                pick.add_css_class("flat")
-                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-                pop = Gtk.Popover(child=box)
-                for mk in masks:
-                    b = Gtk.Button(label=mk)
-                    b.add_css_class("flat")
-                    b.get_child().set_xalign(0)
-                    b.connect("clicked", lambda b, mk=mk: (self.mask.set_text(mk), pop.popdown()))
-                    box.append(b)
-                pick.set_popover(pop)
-                self.mask.add_suffix(pick)
+            host = m.host if m else None
+            self.mask = Adw.EntryRow(title=_("Ban mask"), activates_default=True)
+            self.pick = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER,
+                                       tooltip_text=_("Other masks"), visible=False)
+            self.pick.add_css_class("flat")
+            self.mask.add_suffix(self.pick)
+            self._set_masks(host)
             group.add(self.mask)
+            lookup = getattr(buf.network.backend, "lookup_host", None)
+            if not (host and "@" in host) and lookup and buf.network.connected:
+                # not known yet: ask the server quietly, and put the better mask in when it comes
+                self.mask.set_title(_("Ban mask (looking up the host…)"))
+                self.hid = buf.network.connect("userhost", self._on_userhost)
+                lookup(nick)
         if kick:
             self.reason = Adw.EntryRow(title=_("Reason (optional)"), activates_default=True)
             group.add(self.reason)
@@ -148,6 +146,32 @@ class KickBan(Adw.AlertDialog):
         self.set_default_response(self.ok)
         self.set_close_response("cancel")
         self.connect("response", self._on_response)
+        self.connect("closed", lambda d: self.hid and self.buf.network.disconnect(self.hid))
+
+    def _set_masks(self, host):
+        self.masks = ban_masks(self.nick, host)
+        self.mask.set_text(self.masks[0])
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        pop = Gtk.Popover(child=box)
+        for mk in self.masks:
+            b = Gtk.Button(label=mk)
+            b.add_css_class("flat")
+            b.get_child().set_xalign(0)
+            b.connect("clicked", lambda b, mk=mk: (self.mask.set_text(mk), pop.popdown()))
+            box.append(b)
+        self.pick.set_popover(pop)
+        self.pick.set_visible(len(self.masks) > 1)
+
+    def _on_userhost(self, net, nick, host):
+        if net.lower(nick) != net.lower(self.nick):
+            return
+        self.mask.set_title(_("Ban mask"))
+        if self.mask.get_text() == self.masks[0]:   # not edited by hand: take the better one
+            self._set_masks(host)
+        else:
+            old = self.mask.get_text()
+            self._set_masks(host)
+            self.mask.set_text(old)
 
     def _on_response(self, d, response):
         if response != self.ok:

@@ -104,6 +104,8 @@ class Buffer(Signals):
             m.nick = nick
             if prefix:
                 m.prefix = prefix
+            if kw.get("host"):
+                m.host = kw["host"]
         else:
             m = self.members[self.network.lower(nick)] = Member(nick, prefix, **kw)
         return m
@@ -150,7 +152,7 @@ class Buffer(Signals):
 
 
 class Network(Signals):
-    """signals: buffer-added(Buffer), buffer-removed(Buffer), state, nick"""
+    """signals: buffer-added(Buffer), buffer-removed(Buffer), state, nick, userhost(nick, host)"""
 
     def __init__(self, name, backend=None):
         super().__init__()
@@ -208,6 +210,16 @@ class Network(Signals):
         self.connected = connected
         self.status = status
         self.emit("state")
+
+    def set_host(self, nick, host):
+        """nick's user@host, as found out: into every channel they are in."""
+        if not host or "@" not in host:
+            return
+        for b in self.buffers.values():
+            m = b.members.get(self.lower(nick))
+            if m:
+                m.host = host
+        self.emit("userhost", nick, host)
 
     def is_self(self, nick):
         return bool(nick) and self.lower(nick) == self.lower(self.nick)

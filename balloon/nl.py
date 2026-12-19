@@ -349,4 +349,5 @@ NL = {
     'Ban mask': 'Banmasker',
     'Other masks': 'Andere maskers',
     'Reason (optional)': 'Reden (mag leeg)',
+    'Ban mask (looking up the host…)': 'Banmasker (host wordt opgezocht…)',
 }

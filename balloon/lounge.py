@@ -49,6 +49,13 @@ class LoungeNet:
             buf.muted = on
             self.account.emit("mute", {"target": buf.lounge_id, "setMutedTo": on})
 
+    def lookup_host(self, nick):
+        """The Lounge passes no USERHOST reply on: a WHOIS whose answer is kept out of sight."""
+        self.account.host_lookups[nick.lower()] = time.monotonic()
+        net = self.account.net_by_uuid.get(self.uuid)
+        if net is not None:
+            self.input(net.server, f"/whois {nick}")
+
     def request_bans(self, buf):
         self.input(buf, "/banlist")
 
@@ -105,6 +112,7 @@ class LoungeAccount:
         self.last_msg_id = -1
         self.net_by_uuid = {}
         self.by_id = {}                 # lounge channel id -> Buffer
+        self.host_lookups = {}          # lowercase nick -> when we asked (a quiet WHOIS)
         self.pending = {}               # id -> [msg] (live messages while history loads)
         self.want = False
         self.reconnect_id = 0
@@ -573,7 +581,7 @@ class LoungeAccount:
         hl = bool(m.get("highlight"))
         if typ in ("join",):
             if not history:
-                b.add_member(frm)
+                b.add_member(frm, host=m.get("hostmask"))
                 b.emit("members")
             text = _("{n} joined").format(n=frm)
         elif typ in ("part", "quit"):
@@ -607,6 +615,12 @@ class LoungeAccount:
             return
         elif typ == "whois":
             w = m.get("whois") or {}
+            who = str(w.get("nick", "")).lower()
+            if w.get("ident") and w.get("hostname"):
+                b.network.set_host(w.get("nick", ""), f"{w['ident']}@{w['hostname']}")
+            asked = self.host_lookups.pop(who, None)
+            if asked is not None and time.monotonic() - asked < 15 and not history:
+                return
             text = " · ".join(f"{k}: {v}" for k, v in w.items() if isinstance(v, (str, int)) and v != "")
         elif typ == "ctcp":
             text = f"CTCP {frm}: {m.get('ctcpMessage', text)}"
