@@ -314,4 +314,7 @@ NL = {
     'Normal size (Ctrl+0)': 'Normale grootte (Ctrl+0)',
     'Bigger / smaller (letters or comic panels)': 'Groter / kleiner (letters of stripplaatjes)',
     'Normal size': 'Normale grootte',
+    'Change topic…': 'Onderwerp wijzigen…',
+    'Double-click to change the topic': 'Dubbelklik om het onderwerp te wijzigen',
+    'Cancel (Escape)': 'Annuleren (Escape)',
 }

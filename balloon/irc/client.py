@@ -697,6 +697,9 @@ class IrcConnection:
                 self.send(build("PRIVMSG", buf.name, piece))
             buf.add(Line(model.ACTION if action else model.PRIVMSG, self.net.nick, piece, True))
 
+    def set_topic(self, buf, text):
+        self.send(build("TOPIC", buf.name, text))
+
     def input(self, buf, text):
         """A line typed into buf: /command or a message."""
         if not text:

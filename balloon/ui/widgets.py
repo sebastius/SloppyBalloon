@@ -167,6 +167,21 @@ class InputLine(Gtk.Entry):
             return True
         return False
 
+    def _complete_topic(self, text, pos):
+        """/topic <Tab> (or /topic #channel <Tab>) fills in the current topic, to edit it."""
+        b = self.buf
+        parts = text[:pos].split()
+        if not parts or parts[0].lower() != "/topic" or len(parts) > 2 or text[pos:].strip():
+            return
+        if len(parts) == 2:
+            if not b.network.is_channel(parts[1]):
+                return
+            b = b.network.buffers.get(b.network.lower(parts[1]))
+        if b is None or b.kind != "channel" or not b.topic:
+            return
+        self.set_text(text[:pos] + b.topic)
+        self.set_position(-1)
+
     def complete(self):
         b = self.buf
         text = self.get_text()
@@ -177,6 +192,7 @@ class InputLine(Gtk.Entry):
                 start -= 1
             word = text[start:pos]
             if not word:
+                self._complete_topic(text, pos)
                 return
             cands = []
             lw = word.lower()

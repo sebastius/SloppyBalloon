@@ -430,13 +430,18 @@ class ChatText(Gtk.ScrolledWindow):
         self.tb.move_mark(mark, it)
 
     def scroll_to_end(self, *a):
-        self.tb.move_mark(self.end_mark, self.tb.get_end_iter())
-        self.view.scroll_to_mark(self.end_mark, 0, True, 0, 1)
+        """Straight to the bottom, without scroll_to_mark: that one animates towards a guess of
+        where the end is, and the guess changes while the lines are measured, so the text
+        danced up and down (and could lose hold of the end)."""
+        adj = self.get_vadjustment()
+        self._auto = True
+        adj.set_value(adj.get_upper() - adj.get_page_size())
+        self._auto = False
         self.stick = True
         return False
 
     def _on_scroll(self, adj):
-        if getattr(self, "_pending", False):
+        if getattr(self, "_pending", False) or getattr(self, "_auto", False):
             return
         self.stick = adj.get_value() >= adj.get_upper() - adj.get_page_size() - 24
 

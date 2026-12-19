@@ -112,10 +112,7 @@ class Window(Adw.ApplicationWindow):
 
         self.banner = Adw.Banner(button_label=_("Connect"))
         self.banner.connect("button-clicked", lambda b: self.buffer and self.app.connect_network(self.buffer.network))
-        self.topic_bar = Gtk.Label(xalign=0, wrap=False, ellipsize=3, margin_start=12, margin_end=12,
-                                   margin_top=4, margin_bottom=4, selectable=False)
-        self.topic_bar.add_css_class("balloon-topic")
-        self.topic_rev = Gtk.Revealer(child=self.topic_bar, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.topic_rev = Gtk.Revealer(child=self._topic_area(), transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
         self.stack = Gtk.Stack(vexpand=True, hexpand=True)
         self.placeholder = Adw.StatusPage(icon_name="balloon-symbolic", title=_("Welcome to Sloppy Balloon"),
                                           description=_("IRC as a comic strip — or as plain text, whichever you "
@@ -220,6 +217,7 @@ class Window(Adw.ApplicationWindow):
         act("focus-entry", lambda *a: self.entry.grab_focus(), ["<Control>l"])
         act("close-buffer", lambda *a: self._menu_target() and self.app.close_buffer(self._menu_target()),
             ["<Control>w"])
+        act("edit-topic", lambda *a: self._menu_target() and self.edit_topic(self._menu_target()))
         act("clear-buffer", lambda *a: self._menu_target() and self.app.clear_buffer(self._menu_target()))
         act("connect", lambda *a: self._menu_target() and self.app.connect_network(self._menu_target().network))
         act("disconnect", lambda *a: self._menu_target() and
@@ -257,6 +255,8 @@ class Window(Adw.ApplicationWindow):
                 bgm.append(name.capitalize(), f"win.background::{name}")
             sec = Gio.Menu()
             sec.append_submenu(_("Background"), bgm)
+            if b.kind == Buffer.CHANNEL:
+                sec.append(_("Change topic…"), "win.edit-topic")
             sec.append(_("Clear"), "win.clear-buffer")
             sec.append(_("Leave and close") if b.kind == Buffer.CHANNEL else _("Close"), "win.close-buffer")
             m.append_section(None, sec)
@@ -622,6 +622,7 @@ class Window(Adw.ApplicationWindow):
             self.members_btn.set_sensitive(False)
             self.buf_menu.set_sensitive(False)
             self.banner.set_revealed(False)
+            self.topic_stack.set_visible_child_name("show")
             self.topic_rev.set_reveal_child(False)
             self.members.set_buffer(None)
             return
@@ -649,6 +650,79 @@ class Window(Adw.ApplicationWindow):
         self.app.on_buffer_shown(b)
         GLib.idle_add(lambda: (self.entry.grab_focus_without_selecting(), False)[1])
 
+    # ------------------------------------------------------------ topic
+    def _topic_area(self):
+        """The topic above the conversation: wrapped over as many lines as it needs;
+        double-click it to change it in place (Enter saves, Escape cancels)."""
+        self.topic_buffer = None
+        self.topic_bar = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                                   margin_start=12, margin_end=12, margin_top=4, margin_bottom=4,
+                                   tooltip_text=_("Double-click to change the topic"))
+        self.topic_bar.add_css_class("balloon-topic")
+        click = Gtk.GestureClick()
+        click.connect("pressed", lambda g, n, x, y: n == 2 and self.buffer and self.edit_topic(self.buffer))
+        self.topic_bar.add_controller(click)
+
+        self.topic_text = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, hexpand=True, accepts_tab=False,
+                                       top_margin=4, bottom_margin=4, left_margin=6, right_margin=6)
+        self.topic_text.add_css_class("balloon-topic-edit")
+        key = Gtk.EventControllerKey()
+        key.connect("key-pressed", self._on_topic_key)
+        self.topic_text.add_controller(key)
+        save = Gtk.Button(label=_("Save"), valign=Gtk.Align.START)
+        save.add_css_class("suggested-action")
+        save.connect("clicked", lambda b: self._save_topic())
+        cancel = Gtk.Button(icon_name="window-close-symbolic", tooltip_text=_("Cancel (Escape)"),
+                            valign=Gtk.Align.START)
+        cancel.add_css_class("flat")
+        cancel.connect("clicked", lambda b: self._end_topic())
+        edit = Gtk.Box(spacing=6, margin_start=8, margin_end=8, margin_top=4, margin_bottom=4)
+        edit.append(self.topic_text)
+        edit.append(save)
+        edit.append(cancel)
+
+        self.topic_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vhomogeneous=False,
+                                     interpolate_size=True)
+        self.topic_stack.add_named(self.topic_bar, "show")
+        self.topic_stack.add_named(edit, "edit")
+        return self.topic_stack
+
+    def edit_topic(self, b):
+        if b.kind != Buffer.CHANNEL:
+            return
+        if b is not self.buffer:
+            self.app.show_buffer(b)
+        self.topic_buffer = b
+        tb = self.topic_text.get_buffer()
+        tb.set_text(b.topic or "")
+        tb.select_range(tb.get_end_iter(), tb.get_end_iter())
+        self.topic_stack.set_visible_child_name("edit")
+        self.topic_rev.set_reveal_child(True)
+        self.topic_text.grab_focus()
+
+    def _on_topic_key(self, ctrl, keyval, keycode, state):
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self._save_topic()
+            return True
+        if keyval == Gdk.KEY_Escape:
+            self._end_topic()
+            return True
+        return False
+
+    def _save_topic(self):
+        b = self.topic_buffer
+        tb = self.topic_text.get_buffer()
+        text = " ".join(tb.get_text(tb.get_start_iter(), tb.get_end_iter(), False).split("\n")).strip()
+        if b is not None and text != (b.topic or "").strip():
+            b.network.backend.set_topic(b, text)
+        self._end_topic()
+
+    def _end_topic(self):
+        self.topic_buffer = None
+        self.topic_stack.set_visible_child_name("show")
+        self._update_title()
+        self.entry.grab_focus_without_selecting()
+
     def _update_title(self):
         b = self.buffer
         if not b:
@@ -666,8 +740,9 @@ class Window(Adw.ApplicationWindow):
         self.title.set_subtitle(f"{net.name} · {sub}" if b.kind != Buffer.SERVER else sub)
         topic = protocol.strip(b.topic or "")
         self.topic_bar.set_text(topic)
-        self.topic_bar.set_tooltip_text(topic)
-        self.topic_rev.set_reveal_child(bool(topic))
+        if self.topic_stack.get_visible_child_name() == "edit" and self.topic_buffer is not b:
+            self.topic_stack.set_visible_child_name("show")
+        self.topic_rev.set_reveal_child(bool(topic) or self.topic_stack.get_visible_child_name() == "edit")
         self.nick_btn.set_label(net.nick or "?")
         self.banner.set_title(_("{net}: {status}").format(net=net.name, status=net.status or _("Disconnected")))
         self.banner.set_revealed(not net.connected)

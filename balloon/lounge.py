@@ -43,6 +43,10 @@ class LoungeNet:
     def __init__(self, account, uuid):
         self.account, self.uuid = account, uuid
 
+    def set_topic(self, buf, text):
+        if text:   # The Lounge's /topic takes the rest of the line as the topic; empty only shows it
+            self.input(buf, "/topic " + text)
+
     def input(self, buf, text):
         if text.startswith("/") and not text.startswith("//"):
             cmd, _sp, rest = text[1:].partition(" ")

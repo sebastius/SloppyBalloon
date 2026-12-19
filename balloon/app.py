@@ -158,6 +158,7 @@ row:hover .balloon-close, row:selected .balloon-close, .balloon-close:focus-visi
 row .balloon-close:hover { opacity: 1; }
 .balloon-unread { font-weight: bold; }
 .balloon-topic { font-size: smaller; opacity: 0.8; }
+.balloon-topic-edit { font-size: smaller; border-radius: 6px; }
 .balloon-network-row { margin-top: 6px; }
 """)
         self.css.load_from_string("\n".join(css)) if hasattr(self.css, "load_from_string") else \
