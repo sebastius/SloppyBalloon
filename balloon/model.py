@@ -1,7 +1,7 @@
 """Networks, buffers (server window, channels, queries) and their messages.
 
-Backends fill these in: IRC networks through the core's model (mirrored by
-core_session.Mirror), The Lounge directly (lounge.LoungeAccount). The UI listens. Listeners are plain callables: obj.connect("signal", fn)."""
+The shared core's model fills these in (mirrored by core_session.Mirror), for IRC
+networks and The Lounge's alike. The UI listens. Listeners are plain callables: obj.connect("signal", fn)."""
 import fnmatch
 import itertools
 import time

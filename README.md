@@ -177,14 +177,15 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 ## Project layout
 
 ```
-core/               the shared core in Rust: IRC protocol, connections and model, The
-                    Lounge's connection (see ARCHITECTURE.md)
+core/               the shared core in Rust: IRC protocol and connections, The Lounge,
+                    and the model of networks and channels (see ARCHITECTURE.md)
 testenv/            a test setup: two IRC networks with services, The Lounge and bots
 balloon/
   app.py            application: settings, networks, notifications, logs
-  model.py          networks, buffers, lines, members
+  model.py          networks, buffers, lines, members (a mirror of the core's model)
+  core_session.py   keeps that mirror, and words the core's lines
   irc/              IRC connection; protocol.py wraps the core
-  lounge.py         The Lounge (socket.io) client
+  lounge.py         The Lounge account: status, token, uploads, commands
   comic/            comic engine: rules, layout, hyphenation, rendering, art
   ui/               GTK windows: main window, text and comic views, preferences
   data/             art, fonts, hyphenation patterns, icons, desktop files

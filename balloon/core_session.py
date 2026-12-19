@@ -3,8 +3,9 @@ UI listens to. The core tells what changed on its own threads; the changes are a
 GLib main loop, in order. Lines come from the core as what happened (a join, a kick with its
 victim and reason); here they get their words, in the user's language.
 
-Networks of the core get into the mirror through track_network(); The Lounge's networks are
-still made in Python (lounge.py) and do not pass through here.
+A backend that makes its networks in Python (IRC: irc/client.py) hands them over with
+track_network(); for networks the core makes by itself (The Lounge's), the backends' factories
+make the model.Network (and say which model.Session it goes in).
 """
 from gi.repository import GLib
 
@@ -155,6 +156,8 @@ class Mirror:
     def __init__(self):
         self.nets = {}      # core network id -> model.Network
         self.bufs = {}      # core buffer id -> model.Buffer
+        self.made = {}      # core network id -> the model.Session a factory's network went in
+        self.factories = []  # fn(NetworkInfo) -> model.Network or None, for networks the core made
 
     def track_network(self, core_id, net):
         """net (a model.Network, already in the app's session) mirrors the core's network core_id."""
@@ -183,6 +186,10 @@ class Mirror:
             b = net.server if kind == Buffer.SERVER else net.add_buffer(info.name, kind)
             b.core_id = info.id
             b.joined = info.joined
+            if getattr(net.backend, "is_lounge", False):
+                b.lounge_id = info.id        # a buffer of The Lounge's (closed with its /close)
+                b.muted = info.muted
+                b.unread, b.highlights = info.unread, info.highlights
             self.bufs[info.id] = b
         return b
 
@@ -244,8 +251,16 @@ class Mirror:
                 b.topic_by = info.topic_by
                 b.emit("topic")
             b.topic_by = info.topic_by or b.topic_by
+            state = False
             if b.joined != info.joined:
                 b.joined = info.joined
+                state = True
+            if info.muted is not None and info.muted != b.muted:
+                b.muted = info.muted
+                if b.muted:
+                    b.unread = 0
+                state = True
+            if state:
                 b.emit("state")
         elif isinstance(e, E.BUFFER_REMOVED):
             b = self.bufs.pop(e.buffer, None)
@@ -259,6 +274,18 @@ class Mirror:
             info = e.network
             net = self.nets.get(info.id)
             if net is None:
+                for make in list(self.factories):
+                    made = make(info)
+                    if made is not None:
+                        net, where = made
+                        self.track_network(info.id, net)
+                        net.server.core_id = info.server
+                        net.server.lounge_id = info.server
+                        self.bufs[info.server] = net.server
+                        self.made[info.id] = where
+                        where.add(net)
+                        break
+            if net is None:
                 return
             if info.name != net.name:
                 net.name = net.server.name = info.name
@@ -270,7 +297,11 @@ class Mirror:
             if (connected, text) != (net.connected, net.status):
                 net.set_status(connected, text)
         elif isinstance(e, E.NETWORK_REMOVED):
+            net = self.nets.get(e.network)
             self.untrack_network(e.network)
+            where = self.made.pop(e.network, None)
+            if where is not None and net is not None:
+                where.remove(net)
         elif isinstance(e, E.NICK_CHANGED):
             net = self.nets.get(e.network)
             app = getattr(net and net.backend, "app", None)
@@ -301,6 +332,19 @@ class Mirror:
             net = self.nets.get(e.network)
             if net and hasattr(net.backend, "on_welcome"):
                 net.backend.on_welcome()
+        elif isinstance(e, (E.HISTORY_BEGIN, E.HISTORY_END)):
+            b = self.bufs.get(e.buffer)
+            app = getattr(b and b.network.backend, "app", None)
+            if b is not None:
+                if isinstance(e, E.HISTORY_END):
+                    b.history_done = True
+                if app:
+                    (app.history_begin if isinstance(e, E.HISTORY_BEGIN) else app.history_end)(b)
+        elif isinstance(e, E.WANT_OPEN):
+            b = self.bufs.get(e.buffer)
+            app = getattr(b and b.network.backend, "app", None)
+            if app:
+                app.want_open(b.network, b.name)
         elif isinstance(e, E.JOINED):
             b = self.bufs.get(e.buffer)
             app = getattr(b and b.network.backend, "app", None)

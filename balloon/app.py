@@ -220,7 +220,7 @@ row .balloon-close:hover { opacity: 1; }
         be = self.backend_of(net)
         if be is None:
             return
-        if hasattr(be, "net_by_uuid") and be.state != "on":
+        if getattr(be, "is_lounge", False) and be.state != "on":
             be.connect()
         else:
             net.backend.connect()

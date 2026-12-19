@@ -217,6 +217,11 @@ pub struct BufferInfo {
     pub joined: bool,
     pub topic: String,
     pub topic_by: String,
+    /// Muted on the backend's side (The Lounge); None: the backend has no say.
+    pub muted: Option<bool>,
+    /// Unread lines and highlights the backend counted before we came (The Lounge).
+    pub unread: u32,
+    pub highlights: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -306,6 +311,17 @@ pub enum ModelEvent {
     Joined {
         buffer: u64,
     },
+    /// The backlog of a buffer comes now (lines with history set), then HistoryEnd.
+    HistoryBegin {
+        buffer: u64,
+    },
+    HistoryEnd {
+        buffer: u64,
+    },
+    /// The backend asks to show this buffer (The Lounge: a query someone opened).
+    WantOpen {
+        buffer: u64,
+    },
 }
 
 #[uniffi::export(with_foreign)]
@@ -323,6 +339,9 @@ pub(crate) struct Buf {
     pub topic_by: String,
     pub members: HashMap<String, Member>,
     pub lines: VecDeque<Line>,
+    pub muted: Option<bool>,
+    pub unread: u32,
+    pub highlights: u32,
 }
 
 impl Buf {
@@ -335,6 +354,9 @@ impl Buf {
             joined: self.joined,
             topic: self.topic.clone(),
             topic_by: self.topic_by.clone(),
+            muted: self.muted,
+            unread: self.unread,
+            highlights: self.highlights,
         }
     }
 }
@@ -417,6 +439,9 @@ impl Edit<'_> {
                 topic_by: String::new(),
                 members: HashMap::new(),
                 lines: VecDeque::new(),
+                muted: None,
+                unread: 0,
+                highlights: 0,
             },
         );
         let info = self.st.nets[&id].info();
@@ -507,6 +532,9 @@ impl Edit<'_> {
             topic_by: String::new(),
             members: HashMap::new(),
             lines: VecDeque::new(),
+            muted: None,
+            unread: 0,
+            highlights: 0,
         };
         self.events
             .push(ModelEvent::BufferAdded { buffer: b.info() });
@@ -572,6 +600,26 @@ impl Edit<'_> {
             b.topic = topic.to_string();
             if let Some(by) = by {
                 b.topic_by = by.to_string();
+            }
+        }
+        self.buf_changed(buf);
+    }
+
+    /// Muted, and unread counts, as the backend says.
+    pub fn set_counts(
+        &mut self,
+        buf: u64,
+        muted: Option<bool>,
+        unread: Option<u32>,
+        highlights: Option<u32>,
+    ) {
+        if let Some(b) = self.st.bufs.get_mut(&buf) {
+            b.muted = muted.or(b.muted);
+            if let Some(u) = unread {
+                b.unread = u;
+            }
+            if let Some(h) = highlights {
+                b.highlights = h;
             }
         }
         self.buf_changed(buf);

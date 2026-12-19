@@ -7,6 +7,7 @@ pub mod conn;
 pub mod format;
 pub mod irc;
 pub mod lounge;
+pub mod lounge_model;
 pub mod model;
 pub mod proto;
 
