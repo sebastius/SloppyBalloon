@@ -18,7 +18,7 @@ from .irc.protocol import _core  # noqa: E402
 from .model import Buffer  # noqa: E402
 
 APP_ID = "io.github.sebastius.SloppyBalloon"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 DATA = os.path.join(os.path.dirname(__file__), "data")
 MAX_MENTIONS = 200
 
