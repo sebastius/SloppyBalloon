@@ -122,7 +122,7 @@ impl Window {
         let num = |k: &str, d: i64| geo.get(k).and_then(Value::as_i64).unwrap_or(d) as i32;
         let win = adw::ApplicationWindow::builder()
             .application(&app.gtk)
-            .title("Sloppy Balloon")
+            .title(crate::NAME)
             .default_width(num("width", 1200))
             .default_height(num("height", 800))
             .width_request(360)
@@ -169,7 +169,7 @@ impl Window {
         side_tv.set_content(Some(&sidebar.widget));
 
         // ---- header
-        let title = adw::WindowTitle::new("Sloppy Balloon", "");
+        let title = adw::WindowTitle::new(crate::NAME, "");
         let hb = adw::HeaderBar::builder().title_widget(&title).build();
         let view_comic = gtk::ToggleButton::builder()
             .icon_name("balloon-symbolic")
@@ -1055,7 +1055,7 @@ impl Window {
         }
         let Some(b) = b else {
             self.stack.set_visible_child_name("empty");
-            self.title.set_title("Sloppy Balloon");
+            self.title.set_title(crate::NAME);
             self.title.set_subtitle("");
             for w in [
                 self.input_box.upcast_ref::<gtk::Widget>(),

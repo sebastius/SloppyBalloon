@@ -26,12 +26,14 @@ pub const APP_ID: &str = "io.github.sebastius.SloppyBalloon.Rust";
 /// The icon is the Python app's for now.
 const ICON: &str = "io.github.sebastius.SloppyBalloon";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// While it runs next to the Python app, it says it is the Rust one.
+pub const NAME: &str = "Sloppy Balloon (Rust)";
 
 fn about(app: &app::App) {
     let d = adw::AboutDialog::builder()
         .application_name("Sloppy Balloon")
         .application_icon(ICON)
-        .version(VERSION)
+        .version(format!("{VERSION} (Rust)"))
         .developer_name("Sloppy Balloon contributors")
         .comments(tr("A modern IRC client for GNOME that can show every channel as a comic strip, in the manner of Microsoft Comic Chat (1996). Also connects to The Lounge."))
         .license_type(gtk::License::MitX11)
@@ -59,7 +61,7 @@ fn about(app: &app::App) {
 }
 
 fn main() -> glib::ExitCode {
-    glib::set_application_name("Sloppy Balloon");
+    glib::set_application_name(NAME);
     let gtk = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::empty())
