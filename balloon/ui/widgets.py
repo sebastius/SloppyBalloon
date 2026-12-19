@@ -171,28 +171,35 @@ class InputLine(Gtk.Entry):
         """/topic <Tab> (or /topic #channel <Tab>) fills in the current topic, to edit it."""
         b = self.buf
         parts = text[:pos].split()
-        if not parts or parts[0].lower() != "/topic" or len(parts) > 2 or text[pos:].strip():
-            return
+        if not text[:pos].endswith(" ") or not parts or parts[0].lower() != "/topic" or len(parts) > 2 \
+                or text[pos:].strip():
+            return False
         if len(parts) == 2:
             if not b.network.is_channel(parts[1]):
-                return
+                return False
             b = b.network.buffers.get(b.network.lower(parts[1]))
         if b is None or b.kind != "channel" or not b.topic:
-            return
+            return False
+        self._completing_now = True
         self.set_text(text[:pos] + b.topic)
+        self._completing_now = False
         self.set_position(-1)
+        return True
 
     def complete(self):
         b = self.buf
         text = self.get_text()
         pos = self.get_position()
+        # "/topic" Tab makes "/topic "; the next Tab fills in the topic (unless there is a choice to cycle through)
+        if (self.completing is None or len(self.completing[3]) == 1) and self._complete_topic(text, pos):
+            self.completing = None
+            return
         if self.completing is None:
             start = pos
             while start > 0 and not text[start - 1].isspace():
                 start -= 1
             word = text[start:pos]
             if not word:
-                self._complete_topic(text, pos)
                 return
             cands = []
             lw = word.lower()
