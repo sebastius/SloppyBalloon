@@ -61,6 +61,15 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.4.1" date="2026-12-19">
+      <description>
+        <p>Logging in to The Lounge when it does not let you in.</p>
+        <ul>
+          <li>When The Lounge refuses the login, the app asks for your password and tries again</li>
+          <li>This also helps after moving to the Flatpak, which keeps its passwords apart and cannot read the session saved before</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-12-19">
       <description>
         <p>The whole app is now written in Rust: one program on the shared core, without Python.</p>
