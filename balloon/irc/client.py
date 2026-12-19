@@ -1,21 +1,19 @@
-"""An IRC connection on the GLib main loop: TLS, IRCv3 capabilities, SASL,
-flood control, reconnects, CTCP, and the usual /commands."""
-import base64
+"""An IRC network for the GTK app. The connection itself (TLS, IRCv3 capabilities, SASL,
+flood control, reconnects) is the shared core's (core/src/conn.rs); this handles what the
+server says (channels, members, lines), CTCP and the usual /commands."""
 import platform
 import sys
 import time
 
-from gi.repository import Gio, GLib, GObject
+from gi.repository import GLib
 
 from .. import model
 from ..i18n import _
 from ..model import Buffer, Line
 from . import protocol
-from .protocol import ISupport, build
+from .protocol import ISupport, _core, build
 
 VERSION = "Sloppy Balloon IRC"
-WANTED_CAPS = {"multi-prefix", "away-notify", "account-notify", "extended-join", "server-time", "message-tags",
-               "chghost", "cap-notify", "invite-notify", "userhost-in-names", "setname", "account-tag"}
 
 
 def is_highlight(net, text, words=()):
@@ -34,6 +32,17 @@ def is_highlight(net, text, words=()):
     return False
 
 
+class _Listener(_core.ConnListener):
+    """The core tells about the connection on its own threads: hand it to the GLib main loop
+    (idle callbacks run in the order they were added)."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def on_event(self, event):
+        GLib.idle_add(self.conn._on_event, event)
+
+
 class IrcConnection:
     """Backend for one IRC network. cfg: dict (see config.py)."""
 
@@ -46,26 +55,7 @@ class IrcConnection:
         self.net.nick = cfg.get("nick") or "balloon"
         self.session = session
         session.add(self.net)
-        self.conn = None
-        self.inp = None
-        self.out = None
-        self.cancel = None
-        self.queue = []
-        self.writing = False
-        self.tokens = 6.0
-        self.last_fill = time.monotonic()
-        self.drain_id = 0
-        self.ping_id = 0
-        self.reconnect_id = 0
-        self.backoff = 5
-        self.last_rx = time.monotonic()
-        self.pinged = False
-        self.want_connected = False
-        self.registered = False
-        self.caps = set()
-        self.cap_ls = {}
-        self.cap_negotiating = False
-        self.nick_tries = 0
+        self.core = None
         self.names_pending = set()
         self.bans_pending = {}
         self.host_lookups = set()
@@ -77,6 +67,18 @@ class IrcConnection:
     @property
     def words(self):
         return self.app.settings.get("highlight_words", []) if self.app else []
+
+    @property
+    def connected(self):
+        return bool(self.core and self.core.is_connected())
+
+    @property
+    def registered(self):
+        return bool(self.core and self.core.is_registered())
+
+    @property
+    def caps(self):
+        return set(self.core.caps()) if self.core else set()
 
     def trace(self, text):
         """Connection events on stderr, to follow a flaky connection."""
@@ -92,219 +94,92 @@ class IrcConnection:
         kind = kind or (Buffer.CHANNEL if self.net.is_channel(name) else Buffer.QUERY)
         return self.net.add_buffer(name, kind)
 
-    # ------------------------------------------------------------ connecting
+    # ------------------------------------------------------------ the connection (in the core)
+    def _core_config(self):
+        c = self.cfg
+        tls = c.get("tls", True)
+        return _core.ConnConfig(
+            host=c["host"], port=int(c.get("port") or (6697 if tls else 6667)), tls=tls,
+            verify_tls=c.get("verify_tls", True), password=c.get("password") or None,
+            nick=c.get("nick") or "balloon", alt_nick=c.get("alt_nick") or None,
+            username=c.get("username") or None, realname=c.get("realname") or None,
+            sasl_user=c.get("sasl_user") or None, sasl_password=c.get("sasl_password") or None,
+            fallback_encoding=c.get("fallback_encoding") or None)
+
     def connect(self):
-        self.want_connected = True
-        if self.reconnect_id:
-            GLib.source_remove(self.reconnect_id)
-            self.reconnect_id = 0
-        if self.conn:
-            return
-        host, port, tls = self.cfg["host"], int(self.cfg.get("port") or (6697 if self.cfg.get("tls", True) else 6667)), \
-            self.cfg.get("tls", True)
-        self.net.set_status(False, _("Connecting to {host}…").format(host=host))
-        self.info(_("Connecting to {host}:{port}{tls}…").format(host=host, port=port, tls=" (TLS)" if tls else ""))
-        client = Gio.SocketClient.new()
-        client.set_tls(tls)
-        client.set_timeout(30)
-        if tls and not self.cfg.get("verify_tls", True):
-            # SocketClient.connect() is a method of its own: connect the signal through GObject
-            GObject.Object.connect(client, "event", self._on_client_event)
-        self.cancel = Gio.Cancellable()
-        self.trace(f"connecting to {host}:{port}{' (TLS)' if tls else ''}")
-        client.connect_to_host_async(host, port, self.cancel, self._on_connected)
-
-    def _on_client_event(self, client, event, connectable, conn):
-        if event == Gio.SocketClientEvent.TLS_HANDSHAKING:
-            conn.connect("accept-certificate", lambda *a: True)
-
-    def _on_connected(self, client, res):
-        try:
-            self.conn = client.connect_to_host_finish(res)
-        except GLib.Error as e:
-            self.conn = None
-            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
-                self.trace(f"cannot connect: {e.message}")
-                self.info(_("Cannot connect: {err}").format(err=e.message), kind=model.ERROR)
-                self._schedule_reconnect()
-            return
-        # the 30 s timeout is for connecting only: Gio would also apply it to every read and drop a
-        # quiet connection; _ping_check finds a dead one
-        self.conn.get_socket().set_timeout(0)
-        self.inp = Gio.DataInputStream.new(self.conn.get_input_stream())
-        self.inp.set_newline_type(Gio.DataStreamNewlineType.ANY)
-        self.out = self.conn.get_output_stream()
-        self.registered = False
-        self.caps = set()
-        self.cap_ls = {}
-        self.nick_tries = 0
-        self.tokens = 6.0
-        self.last_rx = time.monotonic()
-        self.pinged = False
-        self.net.set_status(False, _("Logging in…"))
-        self.cap_negotiating = True
-        self.send_now("CAP LS 302")
-        if self.cfg.get("password"):
-            self.send_now(build("PASS", self.cfg["password"]))
-        self.send_now(build("NICK", self.cfg.get("nick") or "balloon"))
-        self.send_now(build("USER", self.cfg.get("username") or (self.cfg.get("nick") or "balloon"), "0", "*",
-                            self.cfg.get("realname") or "Sloppy Balloon user"))
-        self._read()
-        if not self.ping_id:
-            self.ping_id = GLib.timeout_add_seconds(20, self._ping_check)
+        if self.core is None:
+            self.core = _core.Connection(self._core_config(), _Listener(self))
+        else:
+            self.core.set_config(self._core_config())
+        self.core.connect()
 
     def disconnect(self, reason=None, reconnect=False):
-        self.want_connected = reconnect
-        if self.conn and reason is not None:
-            self.send_now(build("QUIT", reason or "Sloppy Balloon"))
-            GLib.timeout_add(400, self._close)
-        else:
-            self._close()
+        """With a reason: say QUIT first."""
+        if self.core:
+            self.core.disconnect(reason, reconnect)
 
-    def _close(self, *_a):
-        if self.cancel:
-            self.cancel.cancel()
-        if self.conn:
+    def send(self, line):
+        """Queued with flood control (bursts of 6, then one line every 0.6 s)."""
+        if self.core:
+            self.core.send(line)
+
+    def send_now(self, line):
+        if self.core:
+            self.core.send_now(line)
+
+    def _on_event(self, e):
+        E = _core.ConnEvent
+        if isinstance(e, E.MESSAGE):
+            m = e.message
+            msg = protocol.Message.__new__(protocol.Message)
+            msg.command, msg.params, msg.prefix, msg.tags = m.command, m.params, m.prefix, m.tags
             try:
-                self.conn.close(None)
-            except GLib.Error:
-                pass
-        self.conn = self.inp = self.out = None
-        self.queue.clear()
-        self.writing = False
-        self.registered = False
+                self.handle(msg)
+            except Exception as err:  # never let one odd line kill the connection
+                import traceback
+                traceback.print_exc()
+                self.info(f"internal error on {msg!r}: {err}", kind=model.ERROR)
+        elif isinstance(e, E.TRACE):
+            self.trace(e.text)
+        elif isinstance(e, E.CONNECTING):
+            self.net.set_status(False, _("Connecting to {host}…").format(host=e.host))
+            self.info(_("Connecting to {host}:{port}{tls}…").format(host=e.host, port=e.port,
+                                                                    tls=" (TLS)" if e.tls else ""))
+        elif isinstance(e, E.CONNECT_FAILED):
+            self.info(_("Cannot connect: {err}").format(err=e.message), kind=model.ERROR)
+        elif isinstance(e, E.CONNECTED):
+            self.net.set_status(False, _("Logging in…"))
+        elif isinstance(e, E.NICK_TAKEN):
+            self.info(_("Nickname {n} is taken, trying {m}").format(n=e.taken, m=e.trying))
+        elif isinstance(e, E.SASL_LOGGED_IN):
+            self.info(_("Logged in with SASL"))
+        elif isinstance(e, E.SASL_FAILED):
+            if e.code == 904:
+                self.info(_("SASL login failed"), kind=model.ERROR)
+        elif isinstance(e, E.SASL_NO_PLAIN):
+            self.info(_("The server offers no SASL PLAIN"), kind=model.ERROR)
+        elif isinstance(e, E.LOST):
+            r = e.reason
+            why = _("closed by the server") if r.is_closed_by_server() else \
+                _("no answer from the server") if r.is_no_answer() else r.message
+            self.info(_("Connection lost: {why}").format(why=why), kind=model.ERROR)
+            self._closed()
+        elif isinstance(e, E.CLOSED):
+            self._closed()
+        elif isinstance(e, E.RECONNECTING):
+            self.info(_("Reconnecting in {n} seconds…").format(n=e.seconds))
+            self.net.set_status(False, _("Waiting to reconnect"))
+        return False
+
+    def _closed(self):
         for b in self.net.buffers.values():
             if b.kind == Buffer.CHANNEL and b.joined:
                 b.joined = False
                 b.emit("state")
         self.net.set_status(False, _("Disconnected"))
-        if self.want_connected:
-            self._schedule_reconnect()
-        return False
-
-    def _schedule_reconnect(self):
-        if not self.want_connected or self.reconnect_id:
-            return
-        delay = self.backoff
-        self.backoff = min(self.backoff * 2, 120)
-        self.trace(f"reconnecting in {delay} s")
-        self.info(_("Reconnecting in {n} seconds…").format(n=delay))
-        self.net.set_status(False, _("Waiting to reconnect"))
-
-        def go():
-            self.reconnect_id = 0
-            self.connect()
-            return False
-        self.reconnect_id = GLib.timeout_add_seconds(delay, go)
-
-    def _lost(self, why):
-        if self.conn:
-            self.trace(f"connection lost: {why} (last data {time.monotonic() - self.last_rx:.0f} s ago)")
-            self.info(_("Connection lost: {why}").format(why=why), kind=model.ERROR)
-        self._close()
-
-    def _ping_check(self):
-        if not self.conn:
-            self.ping_id = 0
-            return False
-        idle = time.monotonic() - self.last_rx
-        if idle > 60 and not self.pinged:
-            self.trace(f"quiet for {idle:.0f} s, sending PING")
-        if idle > 240:
-            self._lost(_("no answer from the server"))
-        elif idle > 60 and not self.pinged:
-            self.pinged = True
-            self.send_now("PING :balloon")
-        return True
-
-    # ------------------------------------------------------------ reading
-    def _read(self):
-        if self.inp:
-            self.inp.read_line_async(GLib.PRIORITY_DEFAULT, self.cancel, self._on_line)
-
-    def _on_line(self, stream, res):
-        try:
-            data, _n = stream.read_line_finish(res)
-        except GLib.Error as e:
-            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
-                self._lost(e.message)
-            return
-        if data is None:
-            self._lost(_("closed by the server"))
-            return
-        self.last_rx = time.monotonic()
-        self.pinged = False
-        try:
-            line = data.decode("utf-8")
-        except UnicodeDecodeError:
-            line = data.decode(self.cfg.get("fallback_encoding") or "latin-1", "replace")
-        if line:
-            msg = protocol.parse(line)
-            if msg:
-                try:
-                    self.handle(msg)
-                except Exception as e:  # never let one odd line kill the connection
-                    import traceback
-                    traceback.print_exc()
-                    self.info(f"internal error on {line!r}: {e}", kind=model.ERROR)
-        self._read()
-
-    # ------------------------------------------------------------ writing
-    def send_now(self, line):
-        self._write(line)
-
-    def send(self, line):
-        """Queued with flood control (bursts of 6, then one line every 0.6 s)."""
-        self.queue.append(line)
-        self._drain()
-
-    def _drain(self):
-        now = time.monotonic()
-        self.tokens = min(6.0, self.tokens + (now - self.last_fill) / 0.6)
-        self.last_fill = now
-        while self.queue and self.tokens >= 1:
-            self.tokens -= 1
-            self._write(self.queue.pop(0))
-        if self.queue and not self.drain_id:
-            def later():
-                self.drain_id = 0
-                self._drain()
-                return False
-            self.drain_id = GLib.timeout_add(600, later)
-
-    def _write(self, line):
-        if not self.out:
-            return
-        data = (line + "\r\n").encode("utf-8")
-        self._outq = getattr(self, "_outq", [])
-        self._outq.append(data)
-        if not self.writing:
-            self._write_next()
-
-    def _write_next(self):
-        if not self._outq or not self.out:
-            self.writing = False
-            return
-        self.writing = True
-        data = b"".join(self._outq)
-        self._outq = []
-        self.out.write_all_async(data, GLib.PRIORITY_DEFAULT, self.cancel, self._on_written)
-
-    def _on_written(self, stream, res):
-        try:
-            stream.write_all_finish(res)
-        except GLib.Error as e:
-            self.writing = False
-            if not e.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
-                self._lost(e.message)
-            return
-        self._write_next()
 
     # ------------------------------------------------------------ incoming
     def handle(self, m):
-        if m.command == "PING":
-            self.send_now(build("PONG", *m.params) if m.params else "PONG")
-            return
         fn = getattr(self, "on_" + m.command, None)
         if fn:
             fn(m)
@@ -314,75 +189,11 @@ class IrcConnection:
     def _self_line(self, m):
         return self.net.is_self(m.nick)
 
-    # registration / caps
-    def on_CAP(self, m):
-        sub = m.param(1).upper()
-        if sub == "LS":
-            more = m.param(2) == "*"
-            caps = m.params[3] if more else m.param(2)
-            for c in caps.split():
-                k, _e, v = c.partition("=")
-                self.cap_ls[k] = v
-            if more:
-                return
-            want = WANTED_CAPS & set(self.cap_ls)
-            if self.cfg.get("sasl_user") and "sasl" in self.cap_ls:
-                want.add("sasl")
-            if want:
-                self.send_now(build("CAP", "REQ", " ".join(sorted(want))))
-            else:
-                self._cap_end()
-        elif sub == "ACK":
-            acked = set(m.params[-1].split())
-            for c in acked:
-                if c.startswith("-"):
-                    self.caps.discard(c[1:])
-                else:
-                    self.caps.add(c)
-            if "sasl" in acked and self.cap_negotiating:
-                mechs = self.cap_ls.get("sasl", "")
-                if mechs and "PLAIN" not in mechs.split(","):
-                    self.info(_("The server offers no SASL PLAIN"), kind=model.ERROR)
-                    self._cap_end()
-                else:
-                    self.send_now("AUTHENTICATE PLAIN")
-            elif self.cap_negotiating:
-                self._cap_end()
-        elif sub == "NAK":
-            if self.cap_negotiating:
-                self._cap_end()
-        elif sub == "NEW":
-            want = WANTED_CAPS & {c.partition("=")[0] for c in m.params[-1].split()}
-            want -= self.caps
-            if want:
-                self.send_now(build("CAP", "REQ", " ".join(sorted(want))))
-        elif sub == "DEL":
-            for c in m.params[-1].split():
-                self.caps.discard(c)
-
-    def _cap_end(self):
-        if self.cap_negotiating:
-            self.cap_negotiating = False
-            self.send_now("CAP END")
-
-    def on_AUTHENTICATE(self, m):
-        if m.param(0) == "+":
-            user = self.cfg.get("sasl_user", "")
-            pw = self.cfg.get("sasl_password", "")
-            payload = base64.b64encode(f"{user}\0{user}\0{pw}".encode()).decode()
-            for i in range(0, len(payload), 400):
-                self.send_now("AUTHENTICATE " + payload[i:i + 400])
-            if len(payload) % 400 == 0:
-                self.send_now("AUTHENTICATE +")
-
     def on_numeric(self, m):
         n = int(m.command)
         p = m.params
         text = " ".join(p[1:])
         if n == 1:
-            self.trace("logged in")
-            self.registered = True
-            self.backoff = 5
             self.net.nick = p[0]
             self.net.emit("nick")
             self.net.set_status(True, _("Connected"))
@@ -469,22 +280,8 @@ class IrcConnection:
             (b or self.net.server).add(Line(model.MODE, "", _("Channel modes: {m}").format(m=" ".join(p[2:]))))
         elif n == 329:
             pass
-        elif n in (433, 432, 436, 437) and not self.registered:
-            self.nick_tries += 1
-            alt = self.cfg.get("alt_nick")
-            base = self.cfg.get("nick") or "balloon"
-            nick = alt if (alt and self.nick_tries == 1) else base + "_" * self.nick_tries
-            self.info(_("Nickname {n} is taken, trying {m}").format(n=p[1] if len(p) > 1 else "", m=nick))
-            self.send_now(build("NICK", nick[:30]))
         elif n in (900,):
             self.info(p[-1])
-        elif n == 903:
-            self.info(_("Logged in with SASL"))
-            self._cap_end()
-        elif n in (902, 904, 905, 906, 908):
-            if n == 904:
-                self.info(_("SASL login failed"), kind=model.ERROR)
-            self._cap_end()
         elif n in (401, 406) and len(p) > 1 and self.net.lower(p[1]) in self.whois_info:
             self.whois_info.pop(self.net.lower(p[1]), None)
             if self.app:
@@ -704,7 +501,6 @@ class IrcConnection:
         pass
 
     def on_ERROR(self, m):
-        self.trace(f"server says: {m.param(0)}")
         self.info(m.param(0), kind=model.ERROR)
 
     # ------------------------------------------------------------ outgoing
@@ -712,7 +508,7 @@ class IrcConnection:
         if buf.kind == Buffer.SERVER:
             self.info(_("You can't talk in the server window; use /msg or /quote"), kind=model.ERROR)
             return
-        if not self.conn:
+        if not self.connected:
             buf.add(Line(model.ERROR, "", _("Not connected")))
             return
         prefix = 400 - len(buf.name) - len(self.net.nick) - 80
@@ -871,9 +667,9 @@ class IrcConnection:
         elif cmd in ("quit", "disconnect"):
             self.disconnect(rest or "Sloppy Balloon")
         elif cmd in ("connect", "reconnect", "server"):
-            if self.conn:
+            if self.connected:
                 self.disconnect("Reconnecting", reconnect=False)
-            GLib.timeout_add(600, lambda: (self.connect(), False)[1])
+            self.connect()
         elif cmd in ("close", "wc"):
             if self.app:
                 self.app.close_buffer(buf)
