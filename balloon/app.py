@@ -42,6 +42,7 @@ class App(Adw.Application):
         Adw.Application.do_startup(self)
         self.settings = config.Settings()
         self.mentions, self.mentions_unseen = [], 0
+        self.whois_pending = {}   # (network name, lowercase nick) -> when you asked
         i18n.set_language(self.settings.get("language"))
         lettering.register_fonts()
         Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(os.path.join(DATA, "icons"))
@@ -226,9 +227,12 @@ row .balloon-close:hover { opacity: 1; }
         net.backend.disconnect("Sloppy Balloon")
 
     def send_input(self, buf, text):
-        if text.split(" ", 1)[0].lower() in ("/banlist", "/bans") and buf.kind == Buffer.CHANNEL and self.win:
+        words = text.split()
+        if words and words[0].lower() in ("/banlist", "/bans") and buf.kind == Buffer.CHANNEL and self.win:
             self.win.show_bans(buf)
             return
+        if len(words) >= 2 and words[0].lower() in ("/whois", "/wi", "/whowas"):
+            self.whois_pending[(buf.network.name, buf.network.lower(words[-1]))] = time.monotonic()
         buf.network.backend.input(buf, text)
 
     # ------------------------------------------------------------ networks (settings)
@@ -531,6 +535,22 @@ row .balloon-close:hover { opacity: 1; }
                 if not any(b.network.lower(c.split()[0]) == b.network.lower(b.name) for c in aj if c.split()):
                     aj.append(b.name)
                     self.settings.save_soon()
+
+    def whois_asked(self, net, nick):
+        """Did you ask for nick's WHOIS a moment ago?"""
+        t = self.whois_pending.get((net.name, net.lower(nick)))
+        return t is not None and time.monotonic() - t < 30
+
+    def on_whois(self, net, info):
+        """A WHOIS answer: in a dialog if you asked for it (the text lines stay where they went)."""
+        if not self.whois_asked(net, info.get("nick", "")) or not self.win:
+            return
+        self.whois_pending.pop((net.name, net.lower(info.get("nick", ""))), None)
+        if info.get("error"):
+            self.win.toast(_("There is nobody called {nick} on {net}").format(nick=info["nick"], net=net.name))
+            return
+        from .ui.whois import WhoisDialog
+        WhoisDialog(self, net, info).present(self.win)
 
     def is_muted(self, b):
         if b.muted is not None:

@@ -113,6 +113,7 @@ class LoungeAccount:
         self.net_by_uuid = {}
         self.by_id = {}                 # lounge channel id -> Buffer
         self.host_lookups = {}          # lowercase nick -> when we asked (a quiet WHOIS)
+        self.whois_windows = set()      # query ids The Lounge opened only to show a WHOIS in
         self.pending = {}               # id -> [msg] (live messages while history loads)
         self.want = False
         self.reconnect_id = 0
@@ -380,7 +381,9 @@ class LoungeAccount:
                 self.special_list(net, ch.get("id"), ch.get("special"), ch.get("name", ""), ch.get("data"))
             elif net and ch:
                 b = self.add_channel(net, ch, False)
-                if b and d.get("shouldOpen") and self.app:
+                if b and ch.get("type") == "query" and self.app and self.app.whois_asked(net, b.name):
+                    self.whois_windows.add(b.lounge_id)   # shown in the WHOIS dialog instead
+                elif b and d.get("shouldOpen") and self.app:
                     self.app.want_open(net, b.name)
         elif ev == "part":
             b = self.by_id.pop(d.get("chan"), None)
@@ -611,6 +614,8 @@ class LoungeAccount:
             text = _("{n} invites you to {c}").format(n=frm, c=m.get("channel", ""))
         elif typ == "error":
             text = text or m.get("error", "error")
+            if text.startswith("No such nick: ") and not history and self.app:
+                self.app.on_whois(b.network, {"nick": text[len("No such nick: "):], "error": True})
         elif typ in ("ctcp_request", "chghost", "login", "logout", "topic_set_by", "raw", "away", "back"):
             return
         elif typ == "whois":
@@ -621,6 +626,17 @@ class LoungeAccount:
             asked = self.host_lookups.pop(who, None)
             if asked is not None and time.monotonic() - asked < 15 and not history:
                 return
+            if not history and self.app:
+                info = dict(w)
+                if isinstance(info.get("idle"), (int, float)):
+                    info["idle"] = int(info["idle"])
+                if isinstance(info.get("logon"), (int, float)):
+                    info["logon"] = int(info["logon"])
+                self.app.on_whois(b.network, info)
+                if b.lounge_id in self.whois_windows:   # opened by The Lounge just for this
+                    self.whois_windows.discard(b.lounge_id)
+                    self.emit("input", {"target": b.lounge_id, "text": "/close"})
+                    return
             text = " · ".join(f"{k}: {v}" for k, v in w.items() if isinstance(v, (str, int)) and v != "")
         elif typ == "ctcp":
             text = f"CTCP {frm}: {m.get('ctcpMessage', text)}"

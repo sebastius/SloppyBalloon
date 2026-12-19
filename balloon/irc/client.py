@@ -69,6 +69,7 @@ class IrcConnection:
         self.names_pending = set()
         self.bans_pending = {}
         self.host_lookups = set()
+        self.whois_info = {}            # lowercase nick -> what the WHOIS replies said so far
         self.whois_target = None
         self.channel_keys = {}
 
@@ -430,6 +431,7 @@ class IrcConnection:
                 self.names_pending.discard(b.key)
                 b.emit("members")
         elif n in (311, 312, 313, 317, 318, 319, 330, 338, 378, 671, 276, 307, 320, 301, 314, 369):
+            self._gather_whois(n, p)
             target = self.whois_target or self.net.server
             labels = {311: "{1} ({2}@{3}): {5}", 312: "{1} on {2} ({3})", 317: "{1} idle {2}s",
                       318: "{1}: end of WHOIS", 319: "{1} in {2}", 330: "{1} is logged in as {2}",
@@ -483,6 +485,11 @@ class IrcConnection:
             if n == 904:
                 self.info(_("SASL login failed"), kind=model.ERROR)
             self._cap_end()
+        elif n in (401, 406) and len(p) > 1 and self.net.lower(p[1]) in self.whois_info:
+            self.whois_info.pop(self.net.lower(p[1]), None)
+            if self.app:
+                self.app.on_whois(self.net, {"nick": p[1], "error": True})
+            self.net.server.add(Line(model.ERROR, "", " ".join(p[1:])))
         elif n in (401, 403, 404, 405, 406, 471, 473, 474, 475, 477, 482, 442, 443, 441, 461, 421, 433, 432):
             b = self.net.buffer(p[1]) if len(p) > 2 else None
             (b or self.net.server).add(Line(model.ERROR, "", " ".join(p[1:])))
@@ -715,6 +722,41 @@ class IrcConnection:
             else:
                 self.send(build("PRIVMSG", buf.name, piece))
             buf.add(Line(model.ACTION if action else model.PRIVMSG, self.net.nick, piece, True))
+
+    def _gather_whois(self, n, p):
+        if len(p) < 2:
+            return
+        w = self.whois_info.setdefault(self.net.lower(p[1]), {"nick": p[1]})
+        last = p[-1]
+        if n in (311, 314) and len(p) > 5:
+            w.update(ident=p[2], hostname=p[3], real_name=last)
+            if n == 314:
+                w["whowas"] = True
+        elif n == 312 and len(p) > 2:
+            w.update(server=p[2], server_info=last)
+        elif n == 313:
+            w["operator"] = last
+        elif n == 317 and len(p) > 2 and p[2].isdigit():
+            w["idle"] = int(p[2])
+            if len(p) > 3 and p[3].isdigit():
+                w["logon"] = int(p[3])
+        elif n == 319:
+            w["channels"] = (w.get("channels", "") + " " + last).strip()
+        elif n == 330 and len(p) > 2:
+            w["account"] = p[2]
+        elif n == 671:
+            w["secure"] = True
+        elif n == 301:
+            w["away"] = last
+        elif n in (338, 378):
+            w["actual_host"] = " ".join(p[2:])
+        elif n in (318, 369):
+            info = self.whois_info.pop(self.net.lower(p[1]), None)
+            if info and len(info) > 1:
+                if info.get("ident") and info.get("hostname"):
+                    self.net.set_host(info["nick"], f"{info['ident']}@{info['hostname']}")
+                if self.app:
+                    self.app.on_whois(self.net, info)
 
     def lookup_host(self, nick):
         """Find out nick's user@host without a word in any window (USERHOST, reply 302)."""
