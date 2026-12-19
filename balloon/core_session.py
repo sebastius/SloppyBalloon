@@ -130,6 +130,14 @@ def words(cl, buf):
         return _("You can't talk in the server window; use /msg or /quote")
     if code == "not-connected":
         return _("Not connected")
+    if code == "no-one-for-mode":
+        return _("Nobody to give or take that mode")
+    if code == "sent":
+        return f"→ {_arg(a, 0)}: {_arg(a, 1)}"
+    if code == "help":
+        return _("Commands: /join /part /msg /query /me /nick /topic /whois /mode /op /voice /kick /ban "
+                 "/invite /away /back /notice /ctcp /ping /names /list /quote /close /clear "
+                 "/appear <character> /connect /quit")
     return cl.text or " ".join(a)
 
 

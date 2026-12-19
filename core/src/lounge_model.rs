@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::commands::{self, Input};
 use crate::lounge::{LoungeConfig, LoungeConnection, LoungeEvent, LoungeListener};
 use crate::model::{
     Ban, BufferKind, Edit, Line, LineKind, Member, ModelEvent, NetStatus, Session, WhoisInfo,
@@ -177,25 +178,89 @@ impl LoungeAccount {
             .unwrap_or(false)
     }
 
-    /// A line typed in buffer ("/command" or a message), as The Lounge's own input field takes it.
-    pub fn input(&self, buffer: u64, text: String) {
+    /// A line typed in buffer: The Lounge carries out its commands itself; a few are ours.
+    pub fn input(&self, buffer: u64, text: String) -> Input {
         let inner = &self.inner;
         let Some(target) = inner.target(buffer) else {
-            return;
+            return Input::Done;
         };
-        if let Some(rest) = text
-            .strip_prefix("/whois ")
-            .or_else(|| text.strip_prefix("/wi "))
-        {
-            let nick = rest.split_whitespace().last().unwrap_or("").to_string();
-            if !nick.is_empty() {
-                inner
-                    .state()
-                    .whois
-                    .insert(nick.to_lowercase(), (false, Instant::now()));
+        let mut text = text;
+        if let Some((cmd, rest)) = commands::split(&text) {
+            let args: Vec<&str> = rest.split_whitespace().collect();
+            let info = inner.session.buffer(buffer);
+            let channel = info.as_ref().is_some_and(|b| b.kind == BufferKind::Channel);
+            match cmd.as_str() {
+                "clear" => {
+                    inner.session.clear(buffer);
+                    return Input::Clear { buffer };
+                }
+                "appear" | "appears" | "look" | "avatar" => {
+                    return Input::Appear {
+                        buffer,
+                        character: rest.trim().to_string(),
+                    };
+                }
+                "banlist" | "bans" if channel => return Input::Bans { buffer },
+                "whois" | "wi" if !args.is_empty() => {
+                    let nick = args[args.len() - 1].to_string();
+                    inner
+                        .state()
+                        .whois
+                        .insert(nick.to_lowercase(), (false, Instant::now()));
+                    inner.emit("input", json!({"target": target, "text": text}));
+                    return Input::Whois { nick };
+                }
+                "op" | "deop" | "voice" | "devoice" if channel && rest.contains(['*', '?']) => {
+                    // The Lounge knows no wildcards: name the people
+                    let net = info.as_ref().map(|b| b.network).unwrap_or(0);
+                    let own = inner
+                        .session
+                        .read(|s| s.nets.get(&net).map(|n| n.nick.clone()))
+                        .unwrap_or_default();
+                    let isup = inner.session.isupport(net).unwrap_or_default();
+                    let mode = if cmd.ends_with("op") { 'o' } else { 'v' };
+                    let members = inner.session.members(buffer);
+                    let nicks = commands::expand_nicks(
+                        &members,
+                        &isup,
+                        &own,
+                        &args,
+                        mode,
+                        !cmd.starts_with("de"),
+                    );
+                    if nicks.is_empty() {
+                        inner.session.edit(|e| {
+                            e.add_line(
+                                buffer,
+                                Line::coded(LineKind::Info, "no-one-for-mode", vec![]),
+                            )
+                        });
+                        return Input::Done;
+                    }
+                    text = format!("/{cmd} {}", nicks.join(" "));
+                }
+                _ => {}
             }
         }
+        // "//x" goes as it is: The Lounge reads it as the message "/x" itself
         inner.emit("input", json!({"target": target, "text": text}));
+        Input::Done
+    }
+
+    /// Say text in buffer as a message, also when it starts with "/"; action: /me.
+    pub fn say(&self, buffer: u64, text: String, action: bool) {
+        let text = text.replace('\n', " ");
+        let line = if action {
+            format!("/me {text}")
+        } else if text.starts_with('/') {
+            format!("/{text}")
+        } else {
+            text
+        };
+        if let Some(target) = self.inner.target(buffer) {
+            self.inner
+                .emit("input", json!({"target": target, "text": line}));
+        }
     }
 
     /// The user looks at buffer: The Lounge marks it read (and we refresh a channel's members).
@@ -247,12 +312,18 @@ impl LoungeAccount {
 
     /// Ask for a channel's ban list; a Bans event.
     pub fn request_bans(&self, buffer: u64) {
-        self.input(buffer, "/banlist".into());
+        if let Some(t) = self.inner.target(buffer) {
+            self.inner
+                .emit("input", json!({"target": t, "text": "/banlist"}));
+        }
     }
 
     /// Leave and forget a buffer (The Lounge's /close).
     pub fn close(&self, buffer: u64) {
-        self.input(buffer, "/close".into());
+        if let Some(t) = self.inner.target(buffer) {
+            self.inner
+                .emit("input", json!({"target": t, "text": "/close"}));
+        }
     }
 }
 

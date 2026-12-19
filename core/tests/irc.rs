@@ -329,3 +329,95 @@ fn queries_notices_ctcp_whois_and_bans() {
     assert_eq!(p.until("QUIT"), "QUIT bye");
     ev.wait("Disconnected", |e| matches!(e, ModelEvent::NetworkChanged { network } if network.status == NetStatus::Disconnected));
 }
+
+#[test]
+fn typed_commands() {
+    use balloon_core::commands::Input;
+    let (session, ev, net, mut p) = setup();
+    p.until("JOIN");
+    p.send(":me!u@h JOIN #test");
+    p.send(":srv 353 me = #test :me @op bot1 bot2 +carol");
+    p.send(":srv 366 me #test :End");
+    ev.wait(
+        "members",
+        |e| matches!(e, ModelEvent::MembersReset { members, .. } if members.len() == 5),
+    );
+    let id = net.id();
+    let t = buffer(&session, id, "#test");
+    let server = session.networks()[0].server;
+    let typed = |text: &str| net.input(t, text.into());
+
+    assert_eq!(typed("hello"), Input::Done);
+    assert_eq!(p.until("PRIVMSG"), "PRIVMSG #test hello");
+    typed("//etc is a path");
+    assert_eq!(p.line(), "PRIVMSG #test :/etc is a path");
+    typed("/me waves");
+    assert_eq!(p.line(), "PRIVMSG #test :\x01ACTION waves\x01");
+    typed("/op bot*");
+    assert_eq!(p.line(), "MODE #test +oo bot1 bot2");
+    typed("/devoice *");
+    assert_eq!(p.line(), "MODE #test -v carol");
+    typed("/kick bot1 go away");
+    assert_eq!(p.line(), "KICK #test bot1 :go away");
+    typed("/ban bot2");
+    assert_eq!(p.line(), "MODE #test +b bot2!*@*");
+    typed("/topic a new topic");
+    assert_eq!(p.line(), "TOPIC #test :a new topic");
+    typed("/part #test bye now");
+    assert_eq!(p.line(), "PART #test :bye now");
+    typed("/msg NickServ identify secret");
+    assert_eq!(p.line(), "PRIVMSG NickServ :identify secret");
+    typed("/notice bob psst");
+    assert_eq!(p.line(), "NOTICE bob psst");
+    typed("/ctcp bob version");
+    assert_eq!(p.line(), "PRIVMSG bob \x01VERSION\x01");
+    typed("/mode +i");
+    assert_eq!(p.line(), "MODE #test +i");
+    typed("/mode me +x");
+    assert_eq!(p.line(), "MODE me +x");
+    typed("/away lunch");
+    assert_eq!(p.line(), "AWAY lunch");
+    typed("/frobnicate x y");
+    assert_eq!(p.line(), "frobnicate x y");
+
+    // the app's part
+    let Input::Open { buffer: j } = typed("/join other") else {
+        panic!()
+    };
+    assert_eq!(p.line(), "JOIN #other");
+    assert_eq!(session.buffer(j).unwrap().name, "#other");
+    let Input::Open { buffer: q } = typed("/query bob hi bob") else {
+        panic!()
+    };
+    assert_eq!(p.line(), "PRIVMSG bob :hi bob");
+    assert_eq!(session.buffer(q).unwrap().kind, BufferKind::Query);
+    assert_eq!(typed("/whois bob"), Input::Whois { nick: "bob".into() });
+    assert_eq!(p.line(), "WHOIS bob");
+    assert_eq!(typed("/banlist"), Input::Bans { buffer: t });
+    assert_eq!(net.input(server, "/banlist".into()), Input::Done); // not a channel: The server's /banlist
+    assert_eq!(p.line(), "banlist");
+    assert_eq!(typed("/close"), Input::Close { buffer: t });
+    assert_eq!(
+        typed("/appear bob"),
+        Input::Appear {
+            buffer: t,
+            character: "bob".into()
+        }
+    );
+    assert_eq!(typed("/clear"), Input::Clear { buffer: t });
+    assert!(session.lines(t, 100).is_empty());
+    typed("/op nobody*");
+    let l = session.lines(t, 100);
+    assert_eq!(
+        (l[0].kind, l[0].code.as_str()),
+        (LineKind::Info, "no-one-for-mode")
+    );
+    let sent = session
+        .lines(server, 100)
+        .into_iter()
+        .find(|l| l.code == "sent")
+        .unwrap();
+    assert_eq!(sent.args, vec!["NickServ", "identify secret"]);
+    typed("/quit see you");
+    assert_eq!(p.line(), "QUIT :see you");
+}

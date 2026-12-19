@@ -46,8 +46,9 @@ bindings, one piece at a time.
    3. The Lounge connection: web socket, Socket.IO, logging in with a token, reconnecting. (done;
       turning its events into channels and lines comes with the model)
    4. The model: networks, buffers, lines, members, and what IRC messages and The Lounge's
-      events do to it (done; the /commands follow). Lines carry what happened, not
-      sentences: each app words them in its own language.
+      events do to it, and the /commands (done). Lines carry what happened, not sentences:
+      each app words them in its own language. What only an app can do (open or close a
+      window, show a dialog) comes back to it from a typed line as an Input.
    5. The comic engine and its drawing, checked against the Python renderer with image tests.
 2. **Linux, Windows and Mac apps**: the GTK app moves from Python to Rust (gtk-rs), one program
    without Python; it also serves Windows at first. The Mac app in SwiftUI.

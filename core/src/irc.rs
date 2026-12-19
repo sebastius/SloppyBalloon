@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::commands::{self, Input};
 use crate::conn::{ConnConfig, ConnEvent, ConnListener, Connection, LostReason};
 use crate::format::{split_utf8, strip};
 use crate::model::{
@@ -348,6 +349,266 @@ impl IrcNetwork {
         if let Ok(l) = build("USERHOST".into(), vec![nick]) {
             self.inner.send(l);
         }
+    }
+
+    /// A line typed in buffer: a /command (carried out here) or a message.
+    pub fn input(&self, buffer: u64, text: String) -> Input {
+        let inner = &self.inner;
+        let Some(buf) = inner.session.buffer(buffer) else {
+            return Input::Done;
+        };
+        let Some((cmd, rest)) = commands::split(&text) else {
+            if !text.is_empty() {
+                self.say(buffer, commands::message(&text).to_string(), false);
+            }
+            return Input::Done;
+        };
+        let isup = inner.isupport();
+        let own = inner
+            .session
+            .read(|s| s.nets.get(&inner.net).map(|n| n.nick.clone()))
+            .unwrap_or_default();
+        let args: Vec<&str> = rest.split_whitespace().collect();
+        let first = args.first().copied().unwrap_or("");
+        let rest1 = commands::after_first(rest);
+        let send = |cmd: &str, params: Vec<String>| {
+            if let Ok(l) = build(cmd.into(), params) {
+                inner.send(l);
+            }
+        };
+        let line = |b: u64, l: Line| inner.session.edit(|e| e.add_line(b, l));
+        let server = buf.network;
+        let server_buf = inner
+            .session
+            .read(|s| s.nets.get(&server).map(|n| n.server))
+            .unwrap_or(buffer);
+        // the channel a command is about: named first, or the buffer's
+        let chan_arg = || {
+            if isup.is_channel(first.to_string()) {
+                (first.to_string(), rest1.to_string())
+            } else {
+                (buf.name.clone(), rest.trim().to_string())
+            }
+        };
+        match cmd.as_str() {
+            "me" | "action" => self.say(buffer, rest.to_string(), true),
+            "join" | "j" if !args.is_empty() => {
+                let chan = if isup.is_channel(first.to_string()) {
+                    first.to_string()
+                } else {
+                    format!("#{first}")
+                };
+                let b = self.join(chan, args.get(1).map(|k| k.to_string()));
+                return Input::Open { buffer: b };
+            }
+            "part" | "leave" => {
+                let (chan, why) = chan_arg();
+                let mut p = vec![chan];
+                p.extend(Some(why).filter(|w| !w.is_empty()));
+                send("PART", p);
+            }
+            "cycle" | "rejoin" => {
+                send("PART", vec![buf.name.clone()]);
+                send("JOIN", vec![buf.name.clone()]);
+            }
+            "msg" | "m" if args.len() >= 2 => {
+                let low = isup.lower(first.to_string());
+                if ["nickserv", "chanserv", "memoserv", "operserv", "hostserv"]
+                    .contains(&low.as_str())
+                    || first.starts_with('*')
+                {
+                    // to services, quietly: no query window
+                    send("PRIVMSG", vec![first.to_string(), rest1.to_string()]);
+                    let mut l = Line::coded(
+                        LineKind::Info,
+                        "sent",
+                        vec![first.to_string(), rest1.to_string()],
+                    );
+                    l.nick = own.clone();
+                    line(server_buf, l);
+                } else {
+                    self.message(first.to_string(), rest1.to_string(), false);
+                }
+            }
+            "query" | "q" if !args.is_empty() => {
+                let q = self.open_query(first.to_string());
+                if !rest1.is_empty() {
+                    self.say(q, rest1.to_string(), false);
+                }
+                return Input::Open { buffer: q };
+            }
+            "notice" if args.len() >= 2 => {
+                send("NOTICE", vec![first.to_string(), rest1.to_string()]);
+                line(
+                    buffer,
+                    Line::new(LineKind::Notice, &own, &format!("{first}: {rest1}")).own(true),
+                );
+            }
+            "nick" if !args.is_empty() => {
+                send("NICK", vec![first.to_string()]);
+                if !self.is_registered() {
+                    inner
+                        .cfg
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .conn
+                        .nick = first.to_string();
+                    return Input::Nick {
+                        nick: first.to_string(),
+                    };
+                }
+            }
+            "topic" => {
+                let (chan, t) = chan_arg();
+                let mut p = vec![chan];
+                p.extend(Some(t).filter(|t| !t.is_empty()));
+                send("TOPIC", p);
+            }
+            "quote" | "raw" => inner.send(rest.to_string()),
+            "whois" | "wi" | "whowas" if !args.is_empty() => {
+                let nick = args[args.len() - 1].to_string();
+                self.whois(nick.clone(), Some(buffer), cmd == "whowas");
+                return Input::Whois { nick };
+            }
+            "mode" => {
+                let mut p: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+                if args.is_empty()
+                    || !(isup.is_channel(first.to_string())
+                        || isup.lower(first.to_string()) == isup.lower(own.clone()))
+                {
+                    p.insert(0, buf.name.clone());
+                }
+                send("MODE", p);
+            }
+            "op" | "deop" | "voice" | "devoice" if !args.is_empty() => {
+                let add = !cmd.starts_with("de");
+                let mode = if cmd.ends_with("op") { 'o' } else { 'v' };
+                let members = inner.session.members(buffer);
+                let nicks = commands::expand_nicks(&members, &isup, &own, &args, mode, add);
+                if nicks.is_empty() {
+                    line(
+                        buffer,
+                        Line::coded(LineKind::Info, "no-one-for-mode", vec![]),
+                    );
+                }
+                let per = isup
+                    .raw("MODES".into())
+                    .and_then(|m| m.parse::<usize>().ok())
+                    .unwrap_or(3)
+                    .max(1);
+                for part in nicks.chunks(per) {
+                    let flags = format!(
+                        "{}{}",
+                        if add { '+' } else { '-' },
+                        mode.to_string().repeat(part.len())
+                    );
+                    let mut p = vec![buf.name.clone(), flags];
+                    p.extend(part.iter().cloned());
+                    send("MODE", p);
+                }
+            }
+            "kick" if !args.is_empty() => {
+                let why = if rest1.is_empty() {
+                    own.clone()
+                } else {
+                    rest1.to_string()
+                };
+                send("KICK", vec![buf.name.clone(), first.to_string(), why]);
+            }
+            "ban" if !args.is_empty() => {
+                let mask = if first.contains(['!', '@']) {
+                    first.to_string()
+                } else {
+                    format!("{first}!*@*")
+                };
+                send("MODE", vec![buf.name.clone(), "+b".into(), mask]);
+            }
+            "banlist" | "bans" if buf.kind == BufferKind::Channel => return Input::Bans { buffer },
+            "invite" if !args.is_empty() => {
+                send(
+                    "INVITE",
+                    vec![
+                        first.to_string(),
+                        args.get(1)
+                            .map(|c| c.to_string())
+                            .unwrap_or(buf.name.clone()),
+                    ],
+                );
+            }
+            "away" => {
+                if rest.trim().is_empty() {
+                    inner.send("AWAY".into());
+                } else {
+                    send("AWAY", vec![rest.to_string()]);
+                }
+            }
+            "back" => inner.send("AWAY".into()),
+            "names" => send(
+                "NAMES",
+                vec![if first.is_empty() {
+                    buf.name.clone()
+                } else {
+                    first.to_string()
+                }],
+            ),
+            "ctcp" if !args.is_empty() => {
+                let what: Vec<String> = args[1..]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| {
+                        if i == 0 {
+                            a.to_uppercase()
+                        } else {
+                            a.to_string()
+                        }
+                    })
+                    .collect();
+                send(
+                    "PRIVMSG",
+                    vec![first.to_string(), format!("\x01{}\x01", what.join(" "))],
+                );
+            }
+            "ping" if !args.is_empty() => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                send(
+                    "PRIVMSG",
+                    vec![first.to_string(), format!("\x01PING {now}\x01")],
+                );
+            }
+            "list" => send("LIST", args.iter().map(|a| a.to_string()).collect()),
+            "quit" | "disconnect" => {
+                let why = if rest.trim().is_empty() {
+                    "Sloppy Balloon".to_string()
+                } else {
+                    rest.to_string()
+                };
+                self.disconnect(Some(why), false);
+            }
+            "connect" | "reconnect" | "server" => {
+                if self.is_connected() {
+                    self.disconnect(Some("Reconnecting".into()), false);
+                }
+                self.connect();
+            }
+            "close" | "wc" => return Input::Close { buffer },
+            "clear" => {
+                inner.session.clear(buffer);
+                return Input::Clear { buffer };
+            }
+            "appear" | "appears" | "look" | "avatar" => {
+                return Input::Appear {
+                    buffer,
+                    character: rest.trim().to_string(),
+                };
+            }
+            "help" => line(buffer, Line::coded(LineKind::Info, "help", vec![])),
+            // unknown (or without what it needs): as a raw command, as most clients do
+            _ => inner.send(text[1..].to_string()),
+        }
+        Input::Done
     }
 
     /// Ask for a channel's ban list; a Bans event.

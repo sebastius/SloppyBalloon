@@ -55,33 +55,14 @@ class LoungeNet:
             self.input(buf, "/topic " + text)
 
     def input(self, buf, text):
-        if text.startswith("/") and not text.startswith("//"):
-            cmd, _sp, rest = text[1:].partition(" ")
-            cmd = cmd.lower()
-            if cmd == "clear":
-                if self.app:
-                    self.app.clear_buffer(buf)
-                else:
-                    buf.clear()
-                return
-            if cmd in ("appear", "appears", "look", "avatar") and self.app:
-                self.app.appear(buf, rest)
-                return
-            if cmd in ("op", "deop", "voice", "devoice") and buf.kind == "channel" and any(
-                    c in rest for c in "*?"):   # The Lounge knows no wildcards: name the people
-                nicks = buf.expand_nicks(rest.split(), "o" if "op" in cmd else "v", not cmd.startswith("de"))
-                if not nicks:
-                    buf.add(Line(model.INFO, "", _("Nobody to give or take that mode")))
-                    return
-                text = f"/{cmd} " + " ".join(nicks)
-        if text.startswith("//"):
-            text = text[1:]
+        """A line typed into buf; what the app is to do (commands.Input)."""
         target = self._id(buf) if self._id(buf) is not None else self._id(buf.network.server)
-        if target is not None:
-            self.account.core.input(target, text)
+        return self.account.core.input(target, text) if target is not None else None
 
     def say(self, buf, text, action=False):
-        self.input(buf, ("/me " if action else "") + text.replace("\n", " "))
+        target = self._id(buf) if self._id(buf) is not None else self._id(buf.network.server)
+        if target is not None:
+            self.account.core.say(target, text, action)
 
     def connect(self):
         net = core_session.mirror().nets.get(self.core_id)

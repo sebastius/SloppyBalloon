@@ -225,6 +225,33 @@ fn an_account_in_the_model() {
     acc.set_muted(t.id, false);
     assert_eq!(p.until("mute"), json!({"target": 2, "setMutedTo": false}));
 
+    // our few commands; the rest is The Lounge's
+    use balloon_core::commands::Input;
+    assert_eq!(acc.input(t.id, "/voice *".into()), Input::Done);
+    assert_eq!(p.until("input"), json!({"target": 2, "text": "/voice bob"}));
+    acc.input(t.id, "//not a command".into());
+    assert_eq!(
+        p.until("input"),
+        json!({"target": 2, "text": "//not a command"})
+    );
+    acc.say(t.id, "/etc".into(), false);
+    assert_eq!(p.until("input"), json!({"target": 2, "text": "//etc"}));
+    acc.say(t.id, "waves".into(), true);
+    assert_eq!(p.until("input"), json!({"target": 2, "text": "/me waves"}));
+    assert_eq!(
+        acc.input(t.id, "/banlist".into()),
+        Input::Bans { buffer: t.id }
+    );
+    assert_eq!(
+        acc.input(t.id, "/appear bob".into()),
+        Input::Appear {
+            buffer: t.id,
+            character: "bob".into()
+        }
+    );
+    acc.input(t.id, "/close".into());
+    assert_eq!(p.until("input"), json!({"target": 2, "text": "/close"}));
+
     // whois: The Lounge opens a query to show it in; it is closed again, the answer goes to the app
     let server = session.networks()[0].server;
     acc.input(server, "/whois dave".into());

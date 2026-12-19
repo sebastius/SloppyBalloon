@@ -10,10 +10,11 @@ gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from . import config, i18n, model  # noqa: E402
+from . import config, core_session, i18n, model  # noqa: E402
 from .comic import art, engine, lettering  # noqa: E402
 from .comic.render import Renderer, Theme  # noqa: E402
 from .i18n import _  # noqa: E402
+from .irc.protocol import _core  # noqa: E402
 from .model import Buffer  # noqa: E402
 
 APP_ID = "io.github.sebastius.SloppyBalloon"
@@ -229,13 +230,34 @@ row .balloon-close:hover { opacity: 1; }
         net.backend.disconnect("Sloppy Balloon")
 
     def send_input(self, buf, text):
-        words = text.split()
-        if words and words[0].lower() in ("/banlist", "/bans") and buf.kind == Buffer.CHANNEL and self.win:
-            self.win.show_bans(buf)
-            return
-        if len(words) >= 2 and words[0].lower() in ("/whois", "/wi", "/whowas"):
-            self.whois_pending[(buf.network.name, buf.network.lower(words[-1]))] = time.monotonic()
-        buf.network.backend.input(buf, text)
+        """A line the user typed: the core carries it out; what is left is the app's."""
+        self.on_input(buf, buf.network.backend.input(buf, text))
+
+    def on_input(self, buf, r):
+        """What the app is to do after a typed line (the core's commands.Input)."""
+        I = _core.Input
+        net = buf.network
+        if isinstance(r, I.OPEN):
+            b = core_session.mirror().buffer(r.buffer)
+            if b is not None:
+                self.want_open(net, b.name)
+        elif isinstance(r, I.CLOSE):
+            self.close_buffer(buf)
+        elif isinstance(r, I.CLEAR):
+            self.clear_buffer(buf)
+        elif isinstance(r, I.APPEAR):
+            self.appear(buf, r.character)
+        elif isinstance(r, I.BANS):
+            if self.win:
+                self.win.show_bans(buf)
+            else:
+                net.backend.request_bans(buf)
+        elif isinstance(r, I.WHOIS):
+            self.whois_pending[(net.name, net.lower(r.nick))] = time.monotonic()
+        elif isinstance(r, I.NICK):
+            cfg = self.settings.network(net.config_id)
+            if cfg is not None:
+                cfg["nick"] = r.nick
 
     # ------------------------------------------------------------ networks (settings)
     def add_network_dialog(self, parent=None, done=None, first=False):
