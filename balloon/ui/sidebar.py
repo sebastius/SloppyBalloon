@@ -1,5 +1,5 @@
 """The list of networks and their buffers, and the member list."""
-from gi.repository import Adw, Gdk, GLib, Graphene, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk, Pango
 
 from ..i18n import _
 from ..model import Buffer
@@ -28,6 +28,10 @@ class BufferRow(Gtk.ListBoxRow):
         box.append(self.icon)
         self.label = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
         box.append(self.label)
+        self.mute_icon = Gtk.Image.new_from_icon_name("notifications-disabled-symbolic")
+        self.mute_icon.add_css_class("dim-label")
+        self.mute_icon.set_tooltip_text(_("Muted"))
+        box.append(self.mute_icon)
         self.badge = Gtk.Label()
         self.badge.add_css_class("balloon-badge")
         box.append(self.badge)
@@ -53,7 +57,9 @@ class BufferRow(Gtk.ListBoxRow):
         self.label.set_text(name)
         dim = (b.kind == Buffer.CHANNEL and not b.joined) or (b.kind == Buffer.SERVER and not b.network.connected)
         self.label.set_opacity(0.55 if dim else 1.0)
-        unread, highlights = b.unread, b.highlights
+        muted = self.sidebar.app.is_muted(b)
+        self.mute_icon.set_visible(muted)
+        unread, highlights = (0 if muted else b.unread), b.highlights
         if b.kind == Buffer.SERVER:
             self.label.add_css_class("heading")
             self.set_tooltip_text(b.network.status or "")
@@ -63,7 +69,7 @@ class BufferRow(Gtk.ListBoxRow):
             if collapsed:   # the hidden channels' counts show on the network
                 for c in b.network.buffers.values():
                     if c is not b:
-                        unread += c.unread
+                        unread += 0 if self.sidebar.app.is_muted(c) else c.unread
                         highlights += c.highlights
         n = highlights or unread
         self.badge.set_visible(n > 0)
@@ -230,6 +236,22 @@ class MemberList(Gtk.Box):
         self.list.connect("row-activated", self._on_activate)
         sw.set_child(self.list)
         self.append(sw)
+        click = Gtk.GestureClick(button=3)
+        click.connect("pressed", self._on_menu)
+        self.list.add_controller(click)
+        self.actions = Gio.SimpleActionGroup()
+        for name, fn in (("query", lambda n: self.app.open_query(self.buf.network, n)),
+                         ("whois", lambda n: self._do(f"/whois {n}")),
+                         ("op", lambda n: self._do(f"/op {n}")), ("deop", lambda n: self._do(f"/deop {n}")),
+                         ("voice", lambda n: self._do(f"/voice {n}")),
+                         ("devoice", lambda n: self._do(f"/devoice {n}")),
+                         ("kick", lambda n: self._do(f"/kick {n}")),
+                         ("ban", lambda n: self._do(f"/ban {n}")),
+                         ("kickban", lambda n: (self._do(f"/ban {n}"), self._do(f"/kick {n}")))):
+            a = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
+            a.connect("activate", lambda a, p, fn=fn: self.buf and fn(p.get_string()))
+            self.actions.add_action(a)
+        self.insert_action_group("member", self.actions)
         self.buf = None
         self.hid = None
         self._id = 0
@@ -281,6 +303,59 @@ class MemberList(Gtk.Box):
     def _filter(self, row):
         q = self.search.get_text().lower()
         return not q or q in row.nick.lower()
+
+    def _do(self, command):
+        if self.buf:
+            self.app.send_input(self.buf, command)
+
+    def member_menu(self, nick):
+        """What you can do to someone: talk, whois; and as an operator op, voice, kick, ban."""
+        b = self.buf
+        net, isup = b.network, b.network.isupport
+        target = GLib.Variant("s", nick)
+        m = Gio.Menu()
+
+        def item(menu, label, action):
+            it = Gio.MenuItem.new(label, None)
+            it.set_action_and_target_value("member." + action, target)
+            menu.append_item(it)
+        talk = Gio.Menu()
+        if not net.is_self(nick):
+            item(talk, _("Private message"), "query")
+        item(talk, _("Who is this? (whois)"), "whois")
+        m.append_section(nick, talk)
+        me = b.members.get(net.lower(net.nick or ""))
+        chars = isup.prefix_chars if isup else "@+"
+        op_rank = chars.find("%") if "%" in chars else chars.find("@")
+        if me and isup and isup.rank(me.prefix) <= op_rank:   # half-op or better
+            them = b.members.get(net.lower(nick))
+            mode = Gio.Menu()
+            has = them.prefix if them else ""
+            item(mode, _("Take operator") if "@" in has else _("Make operator"), "deop" if "@" in has else "op")
+            item(mode, _("Take voice") if "+" in has else _("Give voice"), "devoice" if "+" in has else "voice")
+            m.append_section(None, mode)
+            if not net.is_self(nick):
+                out = Gio.Menu()
+                item(out, _("Kick"), "kick")
+                item(out, _("Ban"), "ban")
+                item(out, _("Kick and ban"), "kickban")
+                m.append_section(None, out)
+        return m
+
+    def _on_menu(self, gesture, n, x, y):
+        row = self.list.get_row_at_y(int(y))
+        if not row or not self.buf:
+            return
+        menu = Gtk.PopoverMenu.new_from_model(self.member_menu(row.nick))
+        menu.set_parent(self)   # on this box, not the list: a list box takes every child for a row
+        ok, pt = self.list.compute_point(self, Graphene.Point().init(x, y))
+        rect = Gdk.Rectangle()
+        rect.x, rect.y = (int(pt.x), int(pt.y)) if ok else (int(x), int(y))
+        rect.width = rect.height = 1
+        menu.set_pointing_to(rect)
+        menu.set_has_arrow(False)
+        menu.connect("closed", lambda m: GLib.idle_add(lambda: (m.unparent(), False)[1]))
+        menu.popup()
 
     def _on_activate(self, lb, row):
         if self.buf:

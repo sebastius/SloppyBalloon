@@ -43,6 +43,12 @@ class LoungeNet:
     def __init__(self, account, uuid):
         self.account, self.uuid = account, uuid
 
+    def set_muted(self, buf, on):
+        """The Lounge keeps muting itself (and shares it with its web page)."""
+        if buf.lounge_id is not None:
+            buf.muted = on
+            self.account.emit("mute", {"target": buf.lounge_id, "setMutedTo": on})
+
     def set_topic(self, buf, text):
         if text:   # The Lounge's /topic takes the rest of the line as the topic; empty only shows it
             self.input(buf, "/topic " + text)
@@ -379,6 +385,13 @@ class LoungeAccount:
                 if self.app and old:
                     self.app.cast.rename(old, net.nick)
                 net.emit("nick")
+        elif ev == "mute":
+            b = self.by_id.get(d.get("target"))
+            if b is not None:
+                b.muted = bool(d.get("status"))
+                if b.muted:
+                    b.unread = 0
+                b.emit("state")
         elif ev == "topic":
             b = self.by_id.get(d.get("chan"))
             if b:
@@ -496,6 +509,8 @@ class LoungeAccount:
             self.by_id[cid] = b
         b.joined = typ != "channel" or ch.get("state") == 1
         b.topic = ch.get("topic", "")
+        if "muted" in ch:
+            b.muted = bool(ch["muted"])
         b.emit("topic")
         b.emit("state")
         if new:

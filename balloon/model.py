@@ -71,6 +71,7 @@ class Buffer(Signals):
         self.highlights = 0
         self.joined = kind != Buffer.CHANNEL
         self.lounge_id = None       # The Lounge channel id
+        self.muted = None           # True/False as The Lounge says; None: the app's own setting
         self.comic = None           # made by the UI
         self.history_done = False
 

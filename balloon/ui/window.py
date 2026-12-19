@@ -215,16 +215,16 @@ class Window(Adw.ApplicationWindow):
         act("prev-buffer", lambda *a: self.cycle(-1), ["<Control>Page_Up", "<Alt>Up"])
         act("next-unread", lambda *a: self.next_unread(), ["<Alt>a", "<Control>j"])
         act("focus-entry", lambda *a: self.entry.grab_focus(), ["<Control>l"])
-        act("close-buffer", lambda *a: self._menu_target() and self.app.close_buffer(self._menu_target()),
-            ["<Control>w"])
-        act("edit-topic", lambda *a: self._menu_target() and self.edit_topic(self._menu_target()))
-        act("clear-buffer", lambda *a: self._menu_target() and self.app.clear_buffer(self._menu_target()))
-        act("connect", lambda *a: self._menu_target() and self.app.connect_network(self._menu_target().network))
-        act("disconnect", lambda *a: self._menu_target() and
-            self.app.disconnect_network(self._menu_target().network))
-        act("edit-network", lambda *a: self._menu_target() and self.app.edit_network(self._menu_target().network))
-        act("remove-network", lambda *a: self._menu_target() and
-            self.app.remove_network(self._menu_target().network))
+        def on_target(fn):   # the right-clicked buffer (asked once: asking clears it), else the current one
+            return lambda *a: (lambda b: b and fn(b))(self._menu_target())
+        act("close-buffer", on_target(self.app.close_buffer), ["<Control>w"])
+        act("toggle-mute", on_target(lambda b: self.app.set_muted(b, not self.app.is_muted(b))))
+        act("edit-topic", on_target(self.edit_topic))
+        act("clear-buffer", on_target(self.app.clear_buffer))
+        act("connect", on_target(lambda b: self.app.connect_network(b.network)))
+        act("disconnect", on_target(lambda b: self.app.disconnect_network(b.network)))
+        act("edit-network", on_target(lambda b: self.app.edit_network(b.network)))
+        act("remove-network", on_target(lambda b: self.app.remove_network(b.network)))
         act("join", lambda *a: self.prompt_join())
         bg = Gio.SimpleAction.new_stateful("background", GLib.VariantType.new("s"), GLib.Variant("s", ""))
         bg.connect("activate", self._on_background)
@@ -257,6 +257,7 @@ class Window(Adw.ApplicationWindow):
             sec.append_submenu(_("Background"), bgm)
             if b.kind == Buffer.CHANNEL:
                 sec.append(_("Change topic…"), "win.edit-topic")
+            sec.append(_("Unmute") if self.app.is_muted(b) else _("Mute"), "win.toggle-mute")
             sec.append(_("Clear"), "win.clear-buffer")
             sec.append(_("Leave and close") if b.kind == Buffer.CHANNEL else _("Close"), "win.close-buffer")
             m.append_section(None, sec)

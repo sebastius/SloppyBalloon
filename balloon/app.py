@@ -328,8 +328,9 @@ row .balloon-close:hover { opacity: 1; }
         if line.kind not in (model.PRIVMSG, model.ACTION, model.NOTICE) or line.self:
             return
         visible = self.win and self.win.buffer is b and self.win.is_active()
-        hl = line.highlight or (b.kind == Buffer.QUERY and line.kind != model.NOTICE)
-        if not (self.win and self.win.buffer is b):
+        muted = self.is_muted(b)
+        hl = line.highlight or (b.kind == Buffer.QUERY and line.kind != model.NOTICE and not muted)
+        if not (self.win and self.win.buffer is b) and (hl or not muted):
             b.unread += 1
             if hl:
                 b.highlights += 1
@@ -527,6 +528,25 @@ row .balloon-close:hover { opacity: 1; }
                 if not any(b.network.lower(c.split()[0]) == b.network.lower(b.name) for c in aj if c.split()):
                     aj.append(b.name)
                     self.settings.save_soon()
+
+    def is_muted(self, b):
+        if b.muted is not None:
+            return b.muted
+        return self.key_of(b) in self.settings.get("muted")
+
+    def set_muted(self, b, on):
+        """Muted: new messages give no count and no bold name; mentions still do."""
+        keys = [k for k in self.settings.get("muted") if k != self.key_of(b)]
+        if on:
+            keys.append(self.key_of(b))
+        self.settings.set("muted", keys)
+        b.muted = None if b.muted is None else on
+        setter = getattr(b.network.backend, "set_muted", None)
+        if setter:
+            setter(b, on)
+        if on:
+            b.unread = 0
+        b.emit("state")
 
     def key_of(self, b):
         return f"{b.network.name}/{b.name}".lower()

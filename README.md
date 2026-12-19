@@ -39,6 +39,13 @@ The screenshots are made by `tools/screenshots.py` from a made-up channel.
   highlight words, desktop notifications, plain-text logs, Tab completion and input history.
 - Drag the edge of the channel list and the member list to set their widths; bigger and smaller
   letters (text) or panels (comic) from the channel menu or with Ctrl+plus, Ctrl+minus, Ctrl+0.
+- Mute a channel (right-click it, or the channel menu): no count and no bold name for new
+  messages; mentions still count. On The Lounge the mute is The Lounge's own, shared with its
+  web page.
+- Right-click someone in the member list: private message, whois, and as an operator op,
+  voice, kick and ban. `/op *` (or `/voice guest*`, `/deop *`, ...) works on everyone matching.
+- The topic wraps over as many lines as it needs; double-click it to change it, or
+  `/topic` Tab to get it in the message line.
 - Mentions of you, from all channels, in one list (the @ button, Ctrl+Shift+M); a click goes
   to the line or the comic panel.
 - Joins, parts and nick changes folded into one line that opens with a click (or shown, or

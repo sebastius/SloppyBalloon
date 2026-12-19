@@ -54,6 +54,7 @@ DEFAULTS = {
     "logging": False,
     "show_members": True,
     "collapsed_networks": [],
+    "muted": [],              # "network/channel" (lowercase): no count, not bold
     "upload_host": "catbox",
     "litterbox_time": "24h",
     "image_previews": False,
