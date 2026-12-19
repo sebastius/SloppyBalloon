@@ -1,0 +1,1064 @@
+# Dutch translation of Sloppy Balloon.
+# The English text is the key; {name} and the like stay as they are.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: nl\n"
+
+#. app
+msgid "Remove {name}?"
+msgstr "{name} verwijderen?"
+
+msgid ""
+"The connection is closed and the network is removed from Sloppy Balloon."
+msgstr ""
+"De verbinding wordt gesloten en het netwerk wordt uit Sloppy Balloon "
+"verwijderd."
+
+msgid "Cancel"
+msgstr "Annuleren"
+
+msgid "Remove"
+msgstr "Verwijderen"
+
+msgid "{nick} appears as {name}"
+msgstr "{nick} verschijnt als {name}"
+
+msgid "Characters: {list}"
+msgstr "Personages: {list}"
+
+msgid "No character called {n}. Characters: {list}"
+msgstr "Er is geen personage {n}. Personages: {list}"
+
+msgid "Hyphenation patterns"
+msgstr "Afbreekpatronen"
+
+msgid ""
+"A modern IRC client for GNOME that can show every channel as a comic strip, "
+"in the manner of Microsoft Comic Chat (1996). Also connects to The Lounge."
+msgstr ""
+"Een moderne IRC-client voor GNOME die elk kanaal als stripverhaal kan "
+"tonen, zoals Microsoft Comic Chat (1996) dat deed. Verbindt ook met The "
+"Lounge."
+
+#. irc
+msgid "Connecting to {host}…"
+msgstr "Verbinden met {host}…"
+
+msgid "Connecting to {host}:{port}{tls}…"
+msgstr "Verbinden met {host}:{port}{tls}…"
+
+msgid "Cannot connect: {err}"
+msgstr "Kan niet verbinden: {err}"
+
+msgid "Logging in…"
+msgstr "Aanmelden…"
+
+msgid "Disconnected"
+msgstr "Verbinding verbroken"
+
+msgid "Reconnecting in {n} seconds…"
+msgstr "Opnieuw verbinden over {n} seconden…"
+
+msgid "Waiting to reconnect"
+msgstr "Wachten om opnieuw te verbinden"
+
+msgid "Connection lost: {why}"
+msgstr "Verbinding verloren: {why}"
+
+msgid "no answer from the server"
+msgstr "geen antwoord van de server"
+
+msgid "closed by the server"
+msgstr "gesloten door de server"
+
+msgid "The server offers no SASL PLAIN"
+msgstr "De server biedt geen SASL PLAIN"
+
+msgid "Connected"
+msgstr "Verbonden"
+
+msgid "Topic: {t}"
+msgstr "Onderwerp: {t}"
+
+msgid "{nick} is idle for {t}"
+msgstr "{nick} is {t} inactief"
+
+msgid "Channel modes: {m}"
+msgstr "Kanaalmodi: {m}"
+
+msgid "Nickname {n} is taken, trying {m}"
+msgstr "Bijnaam {n} is bezet, ik probeer {m}"
+
+msgid "Logged in with SASL"
+msgstr "Aangemeld met SASL"
+
+msgid "SASL login failed"
+msgstr "Aanmelden met SASL mislukt"
+
+msgid "CTCP reply from {n}: {t}"
+msgstr "CTCP-antwoord van {n}: {t}"
+
+msgid "CTCP {c} from {n}"
+msgstr "CTCP {c} van {n}"
+
+msgid "You joined {c}"
+msgstr "Je bent {c} binnengekomen"
+
+msgid "{n} joined"
+msgstr "{n} komt binnen"
+
+msgid "You left {c}"
+msgstr "Je hebt {c} verlaten"
+
+msgid "{n} left"
+msgstr "{n} vertrekt"
+
+msgid "{n} quit"
+msgstr "{n} stopt"
+
+msgid "{k} kicked you ({why})"
+msgstr "{k} heeft je eruit gezet ({why})"
+
+msgid "{k} kicked {n} ({why})"
+msgstr "{k} zet {n} eruit ({why})"
+
+msgid "You are now known as {n}"
+msgstr "Je heet nu {n}"
+
+msgid "{o} is now known as {n}"
+msgstr "{o} heet nu {n}"
+
+msgid "{n} changed the topic to: {t}"
+msgstr "{n} verandert het onderwerp in: {t}"
+
+msgid "Mode {m}"
+msgstr "Modus {m}"
+
+msgid "{n} sets mode {m}"
+msgstr "{n} zet modus {m}"
+
+msgid "{n} invites you to {c}"
+msgstr "{n} nodigt je uit voor {c}"
+
+msgid "You can't talk in the server window; use /msg or /quote"
+msgstr "In het servervenster kun je niet praten; gebruik /msg of /quote"
+
+msgid "Not connected"
+msgstr "Niet verbonden"
+
+msgid ""
+"Commands: /join /part /msg /query /me /nick /topic /whois /mode /op /voice "
+"/kick /ban /invite /away /back /notice /ctcp /ping /names /list /quote "
+"/close /clear /appear <character> /connect /quit"
+msgstr ""
+"Commando's: /join /part /msg /query /me /nick /topic /whois /mode /op "
+"/voice /kick /ban /invite /away /back /notice /ctcp /ping /names /list "
+"/quote /close /clear /appear <personage> /connect /quit"
+
+#. lounge
+msgid "Not logged in to The Lounge"
+msgstr "Niet aangemeld bij The Lounge"
+
+msgid "Connecting to The Lounge…"
+msgstr "Verbinden met The Lounge…"
+
+msgid "Invalid address: {u}"
+msgstr "Ongeldig adres: {u}"
+
+msgid "Cannot reach The Lounge: {e}"
+msgstr "The Lounge is niet bereikbaar: {e}"
+
+msgid "Connection to The Lounge lost"
+msgstr "Verbinding met The Lounge verloren"
+
+msgid "The Lounge refused the connection"
+msgstr "The Lounge weigert de verbinding"
+
+msgid "Logging in to The Lounge…"
+msgstr "Aanmelden bij The Lounge…"
+
+msgid "Login to The Lounge failed: check user name and password"
+msgstr ""
+"Aanmelden bij The Lounge mislukt: controleer gebruikersnaam en wachtwoord"
+
+msgid "Signed out of The Lounge"
+msgstr "Afgemeld bij The Lounge"
+
+msgid "Network offline"
+msgstr "Netwerk offline"
+
+#. comic view
+msgid "No comic yet"
+msgstr "Nog geen strip"
+
+msgid "When people talk here, it becomes a comic strip."
+msgstr "Als hier gepraat wordt, wordt het een stripverhaal."
+
+#. preferences
+msgid "Preferences"
+msgstr "Voorkeuren"
+
+msgid "Appearance"
+msgstr "Weergave"
+
+msgid "Style"
+msgstr "Stijl"
+
+msgid "Colour scheme"
+msgstr "Kleurenschema"
+
+msgid "Follow the system"
+msgstr "Systeem volgen"
+
+msgid "Dark comic"
+msgstr "Donkere strip"
+
+msgid "Always"
+msgstr "Altijd"
+
+msgid "Never"
+msgstr "Nooit"
+
+msgid "Light"
+msgstr "Licht"
+
+msgid "Dark"
+msgstr "Donker"
+
+msgid "Language"
+msgstr "Taal"
+
+msgid "Automatic"
+msgstr "Automatisch"
+
+msgid "Takes effect after a restart"
+msgstr "Werkt na herstarten"
+
+msgid "Text view"
+msgstr "Tekstweergave"
+
+msgid "Theme"
+msgstr "Thema"
+
+msgid "Font"
+msgstr "Lettertype"
+
+msgid "Text view font"
+msgstr "Lettertype tekstweergave"
+
+msgid "Show timestamps"
+msgstr "Tijden tonen"
+
+msgid "Timestamp format (strftime)"
+msgstr "Tijdnotatie (strftime)"
+
+msgid "Coloured nicknames"
+msgstr "Gekleurde bijnamen"
+
+msgid "mIRC colours"
+msgstr "mIRC-kleuren"
+
+msgid "Show the colours people use in their messages"
+msgstr "Kleuren tonen die mensen in hun berichten gebruiken"
+
+msgid "Show joins, parts and nick changes"
+msgstr "Binnenkomen, vertrekken en naamwijzigingen tonen"
+
+msgid "Show the message of the day"
+msgstr "Bericht van de dag tonen"
+
+msgid "Comic"
+msgstr "Strip"
+
+msgid ""
+"Every channel can be shown as a comic strip, in the manner of Microsoft "
+"Comic Chat (1996): faces and gestures follow from what people write."
+msgstr ""
+"Elk kanaal kan als stripverhaal getoond worden, zoals in Microsoft Comic "
+"Chat (1996): gezichten en gebaren volgen uit wat mensen schrijven."
+
+msgid "New channels open as"
+msgstr "Nieuwe kanalen openen als"
+
+msgid "Text"
+msgstr "Tekst"
+
+msgid "Panels per row"
+msgstr "Plaatjes per rij"
+
+msgid "as in Comic Chat: square panels, sized so whole rows fit the window"
+msgstr ""
+"zoals in Comic Chat: vierkante plaatjes, zo groot dat hele rijen in het "
+"venster passen"
+
+msgid "Balloon lettering"
+msgstr "Letters in de ballonnen"
+
+msgid "Lettering size"
+msgstr "Lettergrootte"
+
+msgid "Smaller letters fit more in a panel"
+msgstr "Met kleinere letters past er meer in een plaatje"
+
+msgid "Paper"
+msgstr "Papier"
+
+msgid "Default background"
+msgstr "Standaardachtergrond"
+
+msgid "Each channel can have its own, in the channel menu"
+msgstr "Elk kanaal kan een eigen hebben, via het kanaalmenu"
+
+msgid "Name tags"
+msgstr "Naamkaartjes"
+
+msgid "Nicknames under the characters"
+msgstr "Bijnamen onder de personages"
+
+msgid "Extra emotion rules"
+msgstr "Extra emotieregels"
+
+msgid "Also :D, :p, wow, meh, \\o/, idk… (Comic Chat itself only knew a few)"
+msgstr ""
+"Ook :D, :p, wow, meh, \\o/, idk… (Comic Chat zelf kende er maar een paar)"
+
+msgid "You"
+msgstr "Jij"
+
+msgid "Your character"
+msgstr "Jouw personage"
+
+msgid "Announce your character"
+msgstr "Je personage aankondigen"
+
+msgid ""
+"Say “# Appears as …” when you pick one, so other Comic Chat clients draw "
+"you the same"
+msgstr ""
+"Zeg “# Appears as …” als je er een kiest, zodat andere Comic Chat-clients "
+"je net zo tekenen"
+
+msgid "Notifications"
+msgstr "Meldingen"
+
+msgid "Notify when someone mentions you"
+msgstr "Melden als iemand je noemt"
+
+msgid "Notify on private messages"
+msgstr "Melden bij privéberichten"
+
+msgid "Extra highlight words (comma separated)"
+msgstr "Extra woorden om op te letten (met komma's)"
+
+msgid "Logs"
+msgstr "Logboeken"
+
+msgid "Keep logs"
+msgstr "Logboeken bijhouden"
+
+msgid "Plain text files in ~/.local/share/sloppy-balloon/logs"
+msgstr "Tekstbestanden in ~/.local/share/sloppy-balloon/logs"
+
+msgid "Networks"
+msgstr "Netwerken"
+
+msgid "Add network"
+msgstr "Netwerk toevoegen"
+
+msgid "Edit network"
+msgstr "Netwerk bewerken"
+
+msgid "Add"
+msgstr "Toevoegen"
+
+msgid "Save"
+msgstr "Opslaan"
+
+msgid "Kind"
+msgstr "Soort"
+
+msgid "IRC server"
+msgstr "IRC-server"
+
+msgid "The Lounge account"
+msgstr "The Lounge-account"
+
+msgid "Name"
+msgstr "Naam"
+
+msgid "Server"
+msgstr "Server"
+
+msgid "Address"
+msgstr "Adres"
+
+msgid "Port"
+msgstr "Poort"
+
+msgid "Use TLS"
+msgstr "TLS gebruiken"
+
+msgid "Check the certificate"
+msgstr "Certificaat controleren"
+
+msgid "Turn off only for self-signed certificates"
+msgstr "Alleen uitzetten voor zelfondertekende certificaten"
+
+msgid "Server password (optional)"
+msgstr "Serverwachtwoord (optioneel)"
+
+msgid "Nickname"
+msgstr "Bijnaam"
+
+msgid "Alternative nickname"
+msgstr "Andere bijnaam"
+
+msgid "User name"
+msgstr "Gebruikersnaam"
+
+msgid "Real name"
+msgstr "Echte naam"
+
+msgid "Log in with SASL"
+msgstr "Aanmelden met SASL"
+
+msgid "For a registered nickname (NickServ account)"
+msgstr "Voor een geregistreerde bijnaam (NickServ-account)"
+
+msgid "Account"
+msgstr "Account"
+
+msgid "Password"
+msgstr "Wachtwoord"
+
+msgid "On connect"
+msgstr "Bij verbinden"
+
+msgid "Join channels (space separated, “#chan key” with a key)"
+msgstr "Kanalen binnengaan (met spaties, “#kanaal sleutel” met een sleutel)"
+
+msgid "Commands (separated by ;)"
+msgstr "Commando's (gescheiden door ;)"
+
+msgid ""
+"Log in to your The Lounge (v4) account: all its networks, channels and "
+"history, and you stay connected when this computer is off. After the first "
+"login only a session token is kept."
+msgstr ""
+"Meld je aan bij je The Lounge-account (v4): al je netwerken, kanalen en "
+"geschiedenis, en je blijft verbonden als deze computer uit staat. Na de "
+"eerste keer wordt alleen een sessietoken bewaard."
+
+msgid "Address (e.g. https://lounge.example.org)"
+msgstr "Adres (bijv. https://lounge.example.org)"
+
+msgid "Password (only to log in again)"
+msgstr "Wachtwoord (alleen om opnieuw aan te melden)"
+
+msgid "Connect at start"
+msgstr "Verbinden bij het opstarten"
+
+#. sidebar / members
+msgid "Filter"
+msgstr "Filteren"
+
+msgid "{n} people"
+msgstr "{n} mensen"
+
+msgid "1 person"
+msgstr "1 persoon"
+
+msgid "account"
+msgstr "account"
+
+msgid "away"
+msgstr "afwezig"
+
+msgid "founder"
+msgstr "oprichter"
+
+msgid "admin"
+msgstr "beheerder"
+
+msgid "operator"
+msgstr "operator"
+
+msgid "half-operator"
+msgstr "half-operator"
+
+msgid "voice"
+msgstr "voice"
+
+msgid "drawn as"
+msgstr "getekend als"
+
+#. themes
+msgid "Green terminal"
+msgstr "Groene terminal"
+
+msgid "Comic paper"
+msgstr "Strippapier"
+
+msgid "Classic (white paper)"
+msgstr "Klassiek (wit papier)"
+
+msgid "Newsprint"
+msgstr "Krantenpapier"
+
+msgid "Sepia"
+msgstr "Sepia"
+
+msgid "Cool blue"
+msgstr "Koel blauw"
+
+#. widgets / window
+msgid "Message"
+msgstr "Bericht"
+
+msgid "Message {name}"
+msgstr "Bericht aan {name}"
+
+msgid "Command for {name} (e.g. /join #channel)"
+msgstr "Commando voor {name} (bijv. /join #kanaal)"
+
+msgid "Add a network"
+msgstr "Een netwerk toevoegen"
+
+msgid "Add network…"
+msgstr "Netwerk toevoegen…"
+
+msgid "Keyboard shortcuts"
+msgstr "Sneltoetsen"
+
+msgid "About Sloppy Balloon"
+msgstr "Over Sloppy Balloon"
+
+msgid "Main menu"
+msgstr "Hoofdmenu"
+
+msgid "Comic view (Ctrl+E)"
+msgstr "Stripweergave (Ctrl+E)"
+
+msgid "Text view (Ctrl+E)"
+msgstr "Tekstweergave (Ctrl+E)"
+
+msgid "People (Ctrl+P)"
+msgstr "Mensen (Ctrl+P)"
+
+msgid "Channel menu"
+msgstr "Kanaalmenu"
+
+msgid "Connect"
+msgstr "Verbinden"
+
+msgid "Welcome to Sloppy Balloon"
+msgstr "Welkom bij Sloppy Balloon"
+
+msgid ""
+"IRC as a comic strip — or as plain text, whichever you like. Add an IRC "
+"network or your The Lounge account to start."
+msgstr ""
+"IRC als stripverhaal — of als gewone tekst, net wat je wilt. Voeg een "
+"IRC-netwerk of je The Lounge-account toe om te beginnen."
+
+msgid "Change nickname"
+msgstr "Bijnaam wijzigen"
+
+msgid "Send"
+msgstr "Versturen"
+
+msgid "Background"
+msgstr "Achtergrond"
+
+msgid "Clear"
+msgstr "Leegmaken"
+
+msgid "Leave and close"
+msgstr "Verlaten en sluiten"
+
+msgid "Close"
+msgstr "Sluiten"
+
+msgid "Join a channel…"
+msgstr "Kanaal binnengaan…"
+
+msgid "Disconnect"
+msgstr "Verbinding verbreken"
+
+msgid "Edit network…"
+msgstr "Netwerk bewerken…"
+
+msgid "Remove network"
+msgstr "Netwerk verwijderen"
+
+msgid "not in the channel"
+msgstr "niet in het kanaal"
+
+msgid "private conversation"
+msgstr "privégesprek"
+
+msgid "{net}: {status}"
+msgstr "{net}: {status}"
+
+msgid "Your new nickname on {net}"
+msgstr "Je nieuwe bijnaam op {net}"
+
+msgid "Change"
+msgstr "Wijzigen"
+
+msgid "Join a channel"
+msgstr "Kanaal binnengaan"
+
+msgid "Channel on {net}"
+msgstr "Kanaal op {net}"
+
+msgid "Join"
+msgstr "Binnengaan"
+
+msgid "Starring"
+msgstr "Met in de hoofdrol"
+
+#. keyboard shortcuts window
+msgid "General"
+msgstr "Algemeen"
+
+msgid "Comic / text view"
+msgstr "Strip- / tekstweergave"
+
+msgid "Show or hide people"
+msgstr "Mensen tonen of verbergen"
+
+msgid "Quit"
+msgstr "Afsluiten"
+
+msgid "Channels"
+msgstr "Kanalen"
+
+msgid "Next channel"
+msgstr "Volgend kanaal"
+
+msgid "Previous channel"
+msgstr "Vorig kanaal"
+
+msgid "Go to channel 1 to 9"
+msgstr "Naar kanaal 1 t/m 9"
+
+msgid "Next unread channel"
+msgstr "Volgend ongelezen kanaal"
+
+msgid "Leave / close channel"
+msgstr "Kanaal verlaten / sluiten"
+
+msgid "Typing"
+msgstr "Typen"
+
+msgid "Complete nickname, channel or command"
+msgstr "Bijnaam, kanaal of commando aanvullen"
+
+msgid "Earlier lines"
+msgstr "Eerdere regels"
+
+msgid "Scroll"
+msgstr "Scrollen"
+
+msgid "Go to the input line"
+msgstr "Naar de invoerregel"
+
+#. dates
+msgid "Monday"
+msgstr "maandag"
+
+msgid "Tuesday"
+msgstr "dinsdag"
+
+msgid "Wednesday"
+msgstr "woensdag"
+
+msgid "Thursday"
+msgstr "donderdag"
+
+msgid "Friday"
+msgstr "vrijdag"
+
+msgid "Saturday"
+msgstr "zaterdag"
+
+msgid "Sunday"
+msgstr "zondag"
+
+msgid "January"
+msgstr "januari"
+
+msgid "February"
+msgstr "februari"
+
+msgid "March"
+msgstr "maart"
+
+msgid "April"
+msgstr "april"
+
+msgid "May"
+msgstr "mei"
+
+msgid "June"
+msgstr "juni"
+
+msgid "July"
+msgstr "juli"
+
+msgid "August"
+msgstr "augustus"
+
+msgid "September"
+msgstr "september"
+
+msgid "October"
+msgstr "oktober"
+
+msgid "November"
+msgstr "november"
+
+msgid "December"
+msgstr "december"
+
+msgid "{weekday} {day} {month} {year}"
+msgstr "{weekday} {day} {month} {year}"
+
+msgid "Send a file"
+msgstr "Bestand versturen"
+
+msgid "Cannot read {name}: {e}"
+msgstr "Kan {name} niet lezen: {e}"
+
+msgid "{name} is too large to send (more than {mb} MB)"
+msgstr "{name} is te groot om te versturen (meer dan {mb} MB)"
+
+msgid "Send {name}?"
+msgstr "{name} versturen?"
+
+msgid ""
+"{size}. It is uploaded to {dest}; anyone with the link can open it. The "
+"link is put in your message line, so you can add text before you send it."
+msgstr ""
+"{size}. Het wordt geüpload naar {dest}; iedereen met de link kan het "
+"openen. De link komt in je berichtregel, zodat je er nog tekst bij kunt "
+"zetten voor je hem verstuurt."
+
+msgid "Upload"
+msgstr "Uploaden"
+
+msgid "Uploading {name}…"
+msgstr "{name} uploaden…"
+
+msgid "Uploading {name} failed: {e}"
+msgstr "Uploaden van {name} mislukt: {e}"
+
+msgid "The link is in the message line of {name}"
+msgstr "De link staat in de berichtregel van {name}"
+
+msgid "{nick} shares:"
+msgstr "{nick} deelt:"
+
+msgid "Loading picture…"
+msgstr "Plaatje laden…"
+
+msgid "No picture"
+msgstr "Geen plaatje"
+
+msgid "The Lounge does not take uploads right now"
+msgstr "The Lounge neemt nu geen uploads aan"
+
+msgid "The file is larger than The Lounge allows ({mb:.1f} MB)"
+msgstr "Het bestand is groter dan The Lounge toestaat ({mb:.1f} MB)"
+
+msgid "The Lounge did not answer"
+msgstr "The Lounge gaf geen antwoord"
+
+msgid "the server answered {code}"
+msgstr "de server antwoordde {code}"
+
+msgid "the server could not be reached"
+msgstr "de server was niet te bereiken"
+
+msgid "your The Lounge server"
+msgstr "je The Lounge-server"
+
+msgid "Litterbox (litterbox.catbox.moe): removed after {t}"
+msgstr "Litterbox (litterbox.catbox.moe): weg na {t}"
+
+msgid "catbox.moe: kept until nobody opened it for two years"
+msgstr "catbox.moe: blijft staan tot niemand het twee jaar heeft geopend"
+
+msgid "Files"
+msgstr "Bestanden"
+
+msgid "Sending files"
+msgstr "Bestanden versturen"
+
+msgid ""
+"Paste a picture, drop a file on the window or use the paperclip: the file "
+"is uploaded and its link is put in your message line. Networks of The "
+"Lounge use its own uploader when the server allows it; other networks use "
+"the file host below. Anyone with the link can open the file."
+msgstr ""
+"Plak een plaatje, sleep een bestand op het venster of gebruik de paperclip: "
+"het bestand wordt geüpload en de link komt in je berichtregel. Netwerken "
+"van The Lounge gebruiken de eigen uploader als de server dat toestaat; "
+"andere netwerken de bestandsdienst hieronder. Iedereen met de link kan het "
+"bestand openen."
+
+msgid "File host"
+msgstr "Bestandsdienst"
+
+msgid "Litterbox (temporary)"
+msgstr "Litterbox (tijdelijk)"
+
+msgid "Litterbox keeps files for"
+msgstr "Litterbox bewaart bestanden"
+
+msgid "hours"
+msgstr "uur"
+
+msgid "Previews"
+msgstr "Voorbeelden"
+
+msgid ""
+"To show a preview, Sloppy Balloon fetches the link. That tells the site "
+"that you saw it, so previews are off unless you turn them on."
+msgstr ""
+"Voor een voorbeeld haalt Sloppy Balloon de link op. Daarmee weet die site "
+"dat jij hem gezien hebt, dus voorbeelden staan uit tot je ze aanzet."
+
+msgid "Show pictures"
+msgstr "Plaatjes tonen"
+
+msgid ""
+"Linked pictures under the message, and as a panel of their own in the comic"
+msgstr "Gelinkte plaatjes onder het bericht, en als eigen plaatje in de strip"
+
+msgid "Show link previews"
+msgstr "Linkvoorbeelden tonen"
+
+msgid "Title, summary and picture of a linked page"
+msgstr "Titel, samenvatting en plaatje van een gelinkte pagina"
+
+msgid "Networks and channels (F9)"
+msgstr "Netwerken en kanalen (F9)"
+
+msgid "Show or hide networks and channels"
+msgstr "Netwerken en kanalen tonen of verbergen"
+
+msgid "Joins, parts and nick changes"
+msgstr "Binnenkomen, vertrekken en naamwijzigingen"
+
+msgid "Folded into one line"
+msgstr "Samengevouwen tot één regel"
+
+msgid "Show"
+msgstr "Tonen"
+
+msgid "Hide"
+msgstr "Verbergen"
+
+msgid "{names} and {n} more"
+msgstr "{names} en nog {n}"
+
+msgid "{n} more nick changes"
+msgstr "nog {n} naamwijzigingen"
+
+msgid "{names} joined"
+msgstr "{names} komen binnen"
+
+msgid "{names} left"
+msgstr "{names} vertrekken"
+
+msgid "{names} quit"
+msgstr "{names} stoppen"
+
+msgid "Nobody has mentioned you yet"
+msgstr "Nog niemand heeft je genoemd"
+
+msgid "Mentions"
+msgstr "Vermeldingen"
+
+msgid "Empty this list"
+msgstr "Deze lijst leegmaken"
+
+msgid "Mentions (Ctrl+Shift+M)"
+msgstr "Vermeldingen (Ctrl+Shift+M)"
+
+msgid "Drag to change the width"
+msgstr "Sleep om de breedte te veranderen"
+
+msgid "{n} per row"
+msgstr "{n} per rij"
+
+msgid "Smaller (Ctrl+−)"
+msgstr "Kleiner (Ctrl+−)"
+
+msgid "Bigger (Ctrl++)"
+msgstr "Groter (Ctrl++)"
+
+msgid "Normal size (Ctrl+0)"
+msgstr "Normale grootte (Ctrl+0)"
+
+msgid "Bigger / smaller (letters or comic panels)"
+msgstr "Groter / kleiner (letters of stripplaatjes)"
+
+msgid "Normal size"
+msgstr "Normale grootte"
+
+msgid "Change topic…"
+msgstr "Onderwerp wijzigen…"
+
+msgid "Double-click to change the topic"
+msgstr "Dubbelklik om het onderwerp te wijzigen"
+
+msgid "Cancel (Escape)"
+msgstr "Annuleren (Escape)"
+
+msgid "Nobody to give or take that mode"
+msgstr "Niemand om die modus te geven of af te nemen"
+
+msgid "Muted"
+msgstr "Gedempt"
+
+msgid "Mute"
+msgstr "Dempen"
+
+msgid "Unmute"
+msgstr "Niet meer dempen"
+
+msgid "Private message"
+msgstr "Privébericht"
+
+msgid "Who is this? (whois)"
+msgstr "Wie is dit? (whois)"
+
+msgid "Make operator"
+msgstr "Operator maken"
+
+msgid "Take operator"
+msgstr "Operator afnemen"
+
+msgid "Give voice"
+msgstr "Voice geven"
+
+msgid "Take voice"
+msgstr "Voice afnemen"
+
+msgid "Kick"
+msgstr "Kicken"
+
+msgid "Ban"
+msgstr "Bannen"
+
+msgid "Kick and ban"
+msgstr "Kicken en bannen"
+
+msgid "Bans…"
+msgstr "Bans…"
+
+msgid "Bans in {channel}"
+msgstr "Bans in {channel}"
+
+msgid "Ask the server again"
+msgstr "Opnieuw aan de server vragen"
+
+msgid "Ban a mask (nick!user@host, * for any part)"
+msgstr "Masker bannen (nick!user@host, * voor elk deel)"
+
+msgid "Asking the server…"
+msgstr "Bezig met vragen aan de server…"
+
+msgid "Nobody is banned"
+msgstr "Niemand is gebannen"
+
+msgid "by {nick}"
+msgstr "door {nick}"
+
+msgid "Lift this ban"
+msgstr "Deze ban opheffen"
+
+msgid "Ban on {mask} lifted"
+msgstr "Ban op {mask} opgeheven"
+
+msgid "{mask} banned"
+msgstr "{mask} gebannen"
+
+msgid "Kick…"
+msgstr "Kicken…"
+
+msgid "Ban…"
+msgstr "Bannen…"
+
+msgid "Kick and ban…"
+msgstr "Kicken en bannen…"
+
+msgid "Kick and ban {nick}?"
+msgstr "{nick} kicken en bannen?"
+
+msgid "Kick {nick}?"
+msgstr "{nick} kicken?"
+
+msgid "Ban {nick}?"
+msgstr "{nick} bannen?"
+
+msgid "Ban mask"
+msgstr "Banmasker"
+
+msgid "Other masks"
+msgstr "Andere maskers"
+
+msgid "Reason (optional)"
+msgstr "Reden (mag leeg)"
+
+msgid "Ban mask (looking up the host…)"
+msgstr "Banmasker (host wordt opgezocht…)"
+
+msgid "There is nobody called {nick} on {net}"
+msgstr "Er is niemand die {nick} heet op {net}"
+
+msgid "Not online now; this is who last had the name"
+msgstr "Nu niet online; dit is wie de naam het laatst had"
+
+msgid "Real address"
+msgstr "Echt adres"
+
+msgid "Logged in as"
+msgstr "Ingelogd als"
+
+msgid "Away"
+msgstr "Afwezig"
+
+msgid "Connection"
+msgstr "Verbinding"
+
+msgid "Secure (TLS)"
+msgstr "Beveiligd (TLS)"
+
+msgid "Operator"
+msgstr "Operator"
+
+msgid "IRC operator"
+msgstr "IRC-operator"
+
+msgid "Idle"
+msgstr "Inactief"
+
+msgid "Online since"
+msgstr "Online sinds"
+
+msgid "{d} d {h} h"
+msgstr "{d} d {h} u"
+
+msgid "{h} h {m} min"
+msgstr "{h} u {m} min"
+
+msgid "{m} min"
+msgstr "{m} min"
+
+msgid "{s} s"
+msgstr "{s} s"

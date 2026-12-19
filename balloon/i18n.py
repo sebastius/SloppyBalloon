@@ -1,4 +1,5 @@
-"""Tiny translation layer: English source strings, Dutch from nl.py.
+"""Translation: English source strings; the other languages' text comes from the core's
+catalogues (core/i18n/*.po).
 
 The language follows $LANGUAGE / $LC_ALL / $LC_MESSAGES / $LANG, or the
 "language" setting (auto, en, nl)."""
@@ -11,17 +12,15 @@ def _detect():
     for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
         v = os.environ.get(var)
         if v:
-            return v.split(":")[0][:2].lower()
+            return v.split(":")[0]
     return "en"
 
 
 def set_language(lang="auto"):
     global _table
-    lang = _detect() if lang in (None, "", "auto") else lang
-    _table = {}
-    if lang == "nl":
-        from .nl import NL
-        _table = NL
+    from .irc.protocol import _core
+    lang = _core.language_of(_detect() if lang in (None, "", "auto") else lang)
+    _table = _core.translations(lang)
 
 
 def _(s):

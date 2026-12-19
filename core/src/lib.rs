@@ -8,11 +8,13 @@ pub mod commands;
 pub mod conn;
 pub mod format;
 pub mod http;
+pub mod i18n;
 pub mod irc;
 pub mod lounge;
 pub mod lounge_model;
 pub mod model;
 pub mod proto;
+pub mod settings;
 
 uniffi::setup_scaffolding!();
 

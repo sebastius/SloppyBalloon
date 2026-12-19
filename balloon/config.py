@@ -1,11 +1,13 @@
-"""Settings and networks (~/.config/sloppy-balloon/settings.json). Passwords and tokens go
-to the GNOME keyring (libsecret) when it is there, else into the file (mode 600)."""
+"""Settings and networks (~/.config/sloppy-balloon/settings.json), kept by the core. Passwords
+and tokens go to the GNOME keyring (libsecret) when it is there, else into the file (mode 600)."""
 import json
 import os
 import shutil
-import uuid
+import sys
 
 from gi.repository import GLib
+
+from .irc.protocol import _core
 
 try:
     import gi
@@ -18,51 +20,37 @@ try:
 except (ImportError, ValueError):
     Secret = None
 
-SECRET_FIELDS = ("password", "sasl_password", "token")
 
-DEFAULTS = {
-    "language": "auto",
-    "color_scheme": "system",
-    "default_view": "comic",
-    "text_theme": "adwaita",
-    "text_font": "Monospace 11",
-    "ui_font_scale": 1.0,
-    "show_timestamps": True,
-    "timestamp_format": "%H:%M",
-    "nick_colors": True,
-    "mirc_colors": True,
-    "joins": "compact",  # show, compact (folded into one line) or hide
-    "show_channels": True,
-    "show_motd": True,
-    "comic_panels_per_row": 2,
-    "channels_width": None,   # dragged by the user; None: libadwaita's default
-    "members_width": None,
-    "comic_font": "Comic Relief",
-    "comic_font_size": 11.0,
-    "comic_theme": "classic",
-    "comic_dark": "system",
-    "name_tags": True,
-    "extra_rules": True,
-    "my_character": "tux",
-    "announce_character": False,
-    "default_background": "",
-    "backgrounds": {},
-    "views": {},
-    "notifications": True,
-    "notify_queries": True,
-    "highlight_words": [],
-    "logging": False,
-    "show_members": True,
-    "collapsed_networks": [],
-    "muted": [],              # "network/channel" (lowercase): no count, not bold
-    "upload_host": "catbox",
-    "litterbox_time": "24h",
-    "image_previews": False,
-    "link_previews": False,
-    "networks": [],
-    "window": {"width": 1200, "height": 800, "maximized": False},
-    "last_buffer": None,
-}
+
+class _Keyring(_core.SecretStore):
+    """The GNOME keyring, for the core's settings."""
+
+    def store(self, network, field, value):
+        try:
+            return bool(Secret.password_store_sync(SCHEMA, {"network": network, "field": field},
+                                                   Secret.COLLECTION_DEFAULT, f"Sloppy Balloon {field}", value, None))
+        except GLib.Error:
+            return False
+
+    def lookup(self, network, field):
+        attrs = {"network": network, "field": field}
+        try:
+            v = Secret.password_lookup_sync(SCHEMA, attrs, None)
+            if not v:
+                # kept before the app was renamed: move it
+                v = Secret.password_lookup_sync(OLD_SCHEMA, attrs, None)
+                if v and self.store(network, field, v):
+                    Secret.password_clear_sync(OLD_SCHEMA, attrs, None)
+            return v or None
+        except GLib.Error:
+            return None
+
+    def clear(self, network, field):
+        for schema in (SCHEMA, OLD_SCHEMA):
+            try:
+                Secret.password_clear_sync(schema, {"network": network, "field": field}, None)
+            except GLib.Error:
+                pass
 
 
 DIR, OLD_DIR = "sloppy-balloon", "balloon"   # the app was called Balloon before
@@ -94,27 +82,23 @@ def data_dir():
 
 
 class Settings:
+    """The core's settings (core/src/settings.rs: the defaults, reading, writing, secrets), as a
+    dict to read and change, saved shortly after a change."""
+
     def __init__(self, path=None):
         self.path = path or os.path.join(config_dir(), "settings.json")
-        self.data = json.loads(json.dumps(DEFAULTS))
+        self.core = _core.Settings.open(self.path, _Keyring() if Secret is not None else None)
+        self.defaults = json.loads(self.core.defaults())
+        self.data = json.loads(self.core.all())
         self.listeners = []
         self._save_id = 0
-        try:
-            with open(self.path) as f:
-                self.data.update(json.load(f))
-        except (OSError, ValueError):
-            pass
-        if "show_joins" in self.data:  # older setting: a switch
-            show = self.data.pop("show_joins")
-            if not show:
-                self.data["joins"] = "hide"
-        self.keyring = Secret is not None
-        for n in self.data["networks"]:
-            n.setdefault("id", uuid.uuid4().hex[:12])
-            self._load_secrets(n)
+
+    @property
+    def keyring(self):
+        return self.core.keyring()
 
     def get(self, k, default=None):
-        return self.data.get(k, DEFAULTS.get(k, default))
+        return self.data.get(k, self.defaults.get(k, default))
 
     def set(self, k, v):
         if self.data.get(k) == v and not isinstance(v, (dict, list)):
@@ -134,54 +118,14 @@ class Settings:
         return False
 
     def save(self):
-        data = json.loads(json.dumps(self.data))
-        for n in data["networks"]:
-            for f in SECRET_FIELDS:
-                v = n.get(f)
-                if v and self._store_secret(n["id"], f, v):
-                    n.pop(f, None)
-                    n[f + "_in_keyring"] = True
-        tmp = self.path + ".tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=1)
-        os.replace(tmp, self.path)
-
-    # ------------------------------------------------------------ secrets
-    def _store_secret(self, nid, field, value):
-        if not self.keyring:
-            return False
         try:
-            return Secret.password_store_sync(SCHEMA, {"network": nid, "field": field}, Secret.COLLECTION_DEFAULT,
-                                              f"Sloppy Balloon {field}", value, None)
-        except GLib.Error:
-            self.keyring = False
-            return False
-
-    def _load_secrets(self, n):
-        for f in SECRET_FIELDS:
-            if n.pop(f + "_in_keyring", False) and not n.get(f) and self.keyring:
-                attrs = {"network": n["id"], "field": f}
-                try:
-                    v = Secret.password_lookup_sync(SCHEMA, attrs, None)
-                    if not v:
-                        v = Secret.password_lookup_sync(OLD_SCHEMA, attrs, None)
-                        if v and self._store_secret(n["id"], f, v):
-                            Secret.password_clear_sync(OLD_SCHEMA, attrs, None)
-                except GLib.Error:
-                    v = None
-                    self.keyring = False
-                if v:
-                    n[f] = v
+            self.core.replace(json.dumps(self.data))
+            self.core.save()
+        except _core.SettingsError as e:
+            print("settings not saved:", e, file=sys.stderr)
 
     def forget_secrets(self, nid):
-        if self.keyring:
-            for f in SECRET_FIELDS:
-                for schema in (SCHEMA, OLD_SCHEMA):
-                    try:
-                        Secret.password_clear_sync(schema, {"network": nid, "field": f}, None)
-                    except GLib.Error:
-                        pass
+        self.core.forget_secrets(nid)
 
     # ------------------------------------------------------------ networks
     @property
@@ -192,7 +136,7 @@ class Settings:
         return next((n for n in self.networks if n.get("id") == nid), None)
 
     def add_network(self, cfg):
-        cfg.setdefault("id", uuid.uuid4().hex[:12])
+        cfg.setdefault("id", self.core.new_network_id())
         self.networks.append(cfg)
         self.save_soon()
         return cfg

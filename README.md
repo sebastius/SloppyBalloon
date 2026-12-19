@@ -80,7 +80,9 @@ The screenshots are made by `tools/screenshots.py` from a made-up channel.
   windows, keyboard shortcuts (press Ctrl+? to see them all).
 - Text themes: Adwaita, Solarized, Gruvbox, Nord, Dracula, mIRC, green terminal, comic paper;
   any font.
-- English and Dutch (follows your system language, or choose it in Preferences).
+- English and Dutch (follows your system language, or choose it in Preferences). The
+  translations are gettext catalogues in `core/i18n/`: a new language is a new `.po` file there,
+  named in `core/src/i18n.rs`.
 
 ## Installing
 
@@ -178,8 +180,8 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 
 ```
 core/               the shared core in Rust: IRC protocol and connections, The Lounge,
-                    the model of networks and channels, the comic engine, previews and
-                    uploads (see ARCHITECTURE.md)
+                    the model of networks and channels, the comic engine, previews,
+                    uploads, settings and translations (see ARCHITECTURE.md)
 testenv/            a test setup: two IRC networks with services, The Lounge and bots
 balloon/
   app.py            application: settings, networks, notifications, logs
