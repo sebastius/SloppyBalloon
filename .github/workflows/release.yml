@@ -48,13 +48,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Flatpak and the GNOME SDK
+      - name: Install Flatpak, the GNOME SDK and Rust
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           runtime=$(sed -n "s/^runtime-version: *'\{0,1\}\([0-9.]*\)'\{0,1\}/\1/p" io.github.sebastius.SloppyBalloon.yml)
           flatpak install --user -y --noninteractive flathub org.gnome.Platform//$runtime org.gnome.Sdk//$runtime
+          # Rust for the core: the extension of the freedesktop SDK that the GNOME SDK is built on
+          fd=$(flatpak info --show-metadata org.gnome.Sdk//$runtime | sed -n '/Extension org.freedesktop.Sdk.Extension\]/,/^\[/s/^version *= *//p')
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Sdk.Extension.rust-stable//$fd
 
       - name: Build
         env:

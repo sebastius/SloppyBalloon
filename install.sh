@@ -28,6 +28,11 @@ fi
 python3 -c "import sys; sys.path.insert(0, '$src'); from balloon.__main__ import check; e = check(); e and sys.exit(e)" \
     || { echo "Install the missing packages first (see README.md)."; exit 1; }
 
+# the shared core (Rust): built here, needs cargo (https://rustup.rs)
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+command -v cargo >/dev/null || { echo "Install Rust first (https://rustup.rs): the core is written in it."; exit 1; }
+"$src/tools/build-core.sh"
+
 remove_old
 mkdir -p "$prefix/share/sloppy-balloon" "$prefix/bin" "$prefix/share/applications" \
     "$prefix/share/metainfo" "$prefix/share/icons/hicolor/scalable/apps"

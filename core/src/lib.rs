@@ -1,0 +1,15 @@
+//! The shared core of Sloppy Balloon: everything that is the same on every platform.
+//!
+//! The apps use it through UniFFI bindings (Python for the GTK app now; Swift and Kotlin
+//! later). See ARCHITECTURE.md in the repository.
+
+pub mod format;
+pub mod proto;
+
+uniffi::setup_scaffolding!();
+
+/// The version of the core, to check that an app was built against the right one.
+#[uniffi::export]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}

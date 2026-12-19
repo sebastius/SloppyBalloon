@@ -1,11 +1,14 @@
 # Build and install with:
-#   flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51
+#   flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51 \
+#       org.freedesktop.Sdk.Extension.rust-stable//26.08
 #   flatpak-builder --user --install --force-clean build io.github.sebastius.SloppyBalloon.yml
 #   flatpak run io.github.sebastius.SloppyBalloon
 id: io.github.sebastius.SloppyBalloon
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
 command: sloppy-balloon
 finish-args:
   - --share=network
@@ -18,7 +21,14 @@ finish-args:
 modules:
   - name: sloppy-balloon
     buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        # the crates come from flatpak/cargo-sources.json (tools/flatpak-cargo-sources.py)
+        CARGO_HOME: /run/build/sloppy-balloon/cargo
+        CARGO_FLAGS: --offline
     build-commands:
+      - tools/build-core.sh
       - mkdir -p /app/share/sloppy-balloon
       - cp -r balloon /app/share/sloppy-balloon/
       - find /app/share/sloppy-balloon -name __pycache__ -prune -exec rm -rf {} +
@@ -35,3 +45,6 @@ modules:
           - repo
           - .git
           - docs
+          - core/target
+          - balloon/_core
+      - flatpak/cargo-sources.json

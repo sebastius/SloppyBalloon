@@ -98,7 +98,9 @@ GNOME Software; the GNOME runtime comes from Flathub. There are builds for x86_6
 
 ### From source
 
-Sloppy Balloon is written in Python with PyGObject. It needs **GNOME 46 or newer** (libadwaita 1.5).
+The GNOME app is written in Python with PyGObject, on a shared core in Rust (see
+[ARCHITECTURE.md](ARCHITECTURE.md)). It needs **GNOME 46 or newer** (libadwaita 1.5) and
+**Rust** ([rustup.rs](https://rustup.rs)) to build the core.
 
 #### 1. Install the dependencies
 
@@ -121,7 +123,13 @@ Arch:
 sudo pacman -S python-gobject python-cairo gtk4 libadwaita librsvg libsoup3 libsecret
 ```
 
-#### 2. Run it
+#### 2. Build the core
+
+```sh
+tools/build-core.sh      # or --debug, quicker, when working on the core
+```
+
+#### 3. Run it
 
 Straight from this folder:
 
@@ -129,7 +137,8 @@ Straight from this folder:
 ./bin/sloppy-balloon
 ```
 
-Or install it for your user (into `~/.local`, no root needed), so it shows up in Activities:
+Or install it for your user (into `~/.local`, no root needed; this builds the core too), so it
+shows up in Activities:
 
 ```sh
 ./install.sh            # and ./install.sh --uninstall to remove it again
@@ -137,10 +146,13 @@ Or install it for your user (into `~/.local`, no root needed), so it shows up in
 
 #### Building the Flatpak yourself
 
-A Flatpak manifest is included. It uses the GNOME 51 runtime, which already has everything Sloppy Balloon needs:
+A Flatpak manifest is included. It uses the GNOME 51 runtime and Rust from the freedesktop SDK
+extension; the core's crates are listed in `flatpak/cargo-sources.json` (made from
+`core/Cargo.lock` by `tools/flatpak-cargo-sources.py`, so the build works offline):
 
 ```sh
-flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51
+flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51 \
+    org.freedesktop.Sdk.Extension.rust-stable//26.08
 flatpak-builder --user --install --force-clean build io.github.sebastius.SloppyBalloon.yml
 flatpak run io.github.sebastius.SloppyBalloon
 ```
@@ -165,10 +177,11 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 ## Project layout
 
 ```
+core/               the shared core in Rust (IRC protocol so far; see ARCHITECTURE.md)
 balloon/
   app.py            application: settings, networks, notifications, logs
   model.py          networks, buffers, lines, members
-  irc/              IRC protocol and connection
+  irc/              IRC connection; protocol.py wraps the core
   lounge.py         The Lounge (socket.io) client
   comic/            comic engine: rules, layout, hyphenation, rendering, art
   ui/               GTK windows: main window, text and comic views, preferences

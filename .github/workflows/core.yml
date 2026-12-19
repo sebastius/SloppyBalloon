@@ -1,0 +1,35 @@
+# The shared core (core/, Rust): tests, lints, formatting, and the Flatpak's list of crates.
+name: Core
+
+on:
+  push:
+    branches: [main]
+    paths: ["core/**", "balloon/irc/protocol.py", "tools/build-core.sh", "tools/flatpak-cargo-sources.py",
+            "flatpak/cargo-sources.json", ".github/workflows/core.yml"]
+  pull_request:
+    paths: ["core/**"]
+  workflow_dispatch:
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: The Flatpak's crate list matches Cargo.lock
+        working-directory: .
+        run: |
+          python3 tools/flatpak-cargo-sources.py
+          git diff --exit-code flatpak/cargo-sources.json
+      - name: The Python bindings load
+        working-directory: .
+        run: |
+          tools/build-core.sh --debug
+          python3 -c "import sys; sys.path.insert(0, '.'); from balloon._core import balloon_core as c; \
+                      print('core', c.core_version(), c.parse(':n!u@h PRIVMSG #c :hi'))"

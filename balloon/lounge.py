@@ -510,7 +510,7 @@ class LoungeAccount:
             syms = "".join(p.get("symbol", "") for p in pre)
             modes = "".join(p.get("mode", "") for p in pre)
             if syms and len(syms) == len(modes):
-                net.isupport.prefix_chars, net.isupport.prefix_modes = syms, modes
+                net.isupport.set_prefix(modes, syms)
         if so.get("CHANTYPES"):
             net.isupport.chantypes = "".join(so["CHANTYPES"])
 
