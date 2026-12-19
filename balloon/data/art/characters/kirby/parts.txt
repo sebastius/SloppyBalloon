@@ -1,13 +1,13 @@
 simple 0
 torsofirst 1
-face neutral f_neutral -30 -149 14 21
-face happy f_happy -26 -144 16 26
-face laugh f_laugh -28 -145 15 25
-face sad f_sad -25 -145 15 25
-face angry f_angry -26 -145 17 25
-face surprised f_surprised -29 -143 15 27
-face wink f_wink -44 -132 0 38
-face bored f_bored -27 -145 17 25
+face neutral f_neutral -27 -59 14 21
+face happy f_happy -23 -54 16 26
+face laugh f_laugh -25 -55 15 25
+face sad f_sad -22 -55 15 25
+face angry f_angry -23 -55 17 25
+face surprised f_surprised -26 -53 15 27
+face wink f_wink -41 -42 0 38
+face bored f_bored -24 -55 17 25
 torso neutral t_neutral -56 -19
 torso happy t_happy -56 -18
 torso laugh t_laugh -49 -17
