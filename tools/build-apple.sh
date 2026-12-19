@@ -1,0 +1,69 @@
+#!/bin/sh
+# Builds the core for the Apple apps, on a Mac with Xcode and rustup:
+#   - a static library for the iPhone, the iPhone simulator and the Mac (Apple silicon),
+#     together as apple/BalloonCore/balloon_coreFFI.xcframework;
+#   - the Swift bindings, as apple/BalloonCore/Sources/BalloonCore/balloon_core.swift.
+# After that, apple/BalloonCore is a Swift package that an app adds as a local package.
+#
+#   tools/build-apple.sh           optimised, as for a release (slow: link-time optimisation)
+#   tools/build-apple.sh --debug   quicker, for working on the app
+set -eu
+
+cd "$(dirname "$0")/.."
+root=$PWD
+pkg=$root/apple/BalloonCore
+work=$root/apple/build
+
+profile=release
+cargo_flags=--release
+if [ "${1:-}" = "--debug" ]; then
+    profile=debug
+    cargo_flags=
+fi
+
+for tool in cargo rustup xcodebuild; do
+    if ! command -v "$tool" >/dev/null; then
+        echo "$tool is missing: install Xcode (App Store) and Rust (https://rustup.rs)" >&2
+        exit 1
+    fi
+done
+
+targets="aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin"
+rustup target add $targets
+
+# the oldest systems the app supports
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
+export MACOSX_DEPLOYMENT_TARGET=14.0
+
+cd core
+for target in $targets; do
+    echo "== core for $target ($profile)"
+    # shellcheck disable=SC2086
+    cargo rustc --lib $cargo_flags --target "$target" --crate-type staticlib
+done
+lib() { echo "$root/core/target/$1/$profile/libballoon_core.a"; }
+
+echo "== Swift bindings"
+rm -rf "$work"
+mkdir -p "$work/headers" "$pkg/Sources/BalloonCore"
+# the bindings come from the metadata in the library itself
+if ! cargo run --quiet --bin uniffi-bindgen -- generate --library "$(lib aarch64-apple-darwin)" \
+        --language swift --out-dir "$work/swift"; then
+    # older tools cannot read a static library: use a dynamic one for this
+    cargo build --lib
+    cargo run --quiet --bin uniffi-bindgen -- generate --library target/debug/libballoon_core.dylib \
+        --language swift --out-dir "$work/swift"
+fi
+cp "$work/swift/balloon_coreFFI.h" "$work/headers/"
+cp "$work/swift/balloon_coreFFI.modulemap" "$work/headers/module.modulemap"
+cp "$work/swift/balloon_core.swift" "$pkg/Sources/BalloonCore/"
+
+echo "== XCFramework"
+rm -rf "$pkg/balloon_coreFFI.xcframework"
+xcodebuild -create-xcframework \
+    -library "$(lib aarch64-apple-ios)" -headers "$work/headers" \
+    -library "$(lib aarch64-apple-ios-sim)" -headers "$work/headers" \
+    -library "$(lib aarch64-apple-darwin)" -headers "$work/headers" \
+    -output "$pkg/balloon_coreFFI.xcframework"
+
+echo "== done: $pkg"

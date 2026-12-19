@@ -1,0 +1,27 @@
+# The core for the Apple apps: built for the iPhone, its simulator and the Mac
+# (tools/build-apple.sh), its Swift bindings tested on the Mac, and the Swift package
+# built for the iPhone and the simulator.
+name: Apple
+
+on:
+  push:
+    branches: [main]
+    paths: ["core/**", "apple/**", "data/**", "tools/build-apple.sh", ".github/workflows/apple.yml"]
+  pull_request:
+    paths: ["core/**", "apple/**", "tools/build-apple.sh"]
+  workflow_dispatch:
+
+jobs:
+  core:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/build-apple.sh --debug
+      - name: The Swift bindings work
+        working-directory: apple/BalloonCore
+        run: swift test
+      - name: The package builds for the iPhone and the simulator
+        working-directory: apple/BalloonCore
+        run: |
+          xcodebuild -scheme BalloonCore -destination 'generic/platform=iOS' build -quiet
+          xcodebuild -scheme BalloonCore -destination 'generic/platform=iOS Simulator' build -quiet

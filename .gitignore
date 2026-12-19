@@ -4,3 +4,9 @@ __pycache__/
 /repo/
 /core/target/
 /app/target/
+# made by tools/build-apple.sh
+/apple/build/
+/apple/BalloonCore/balloon_coreFFI.xcframework/
+/apple/BalloonCore/Sources/BalloonCore/balloon_core.swift
+/apple/BalloonCore/.build/
+/apple/BalloonCore/.swiftpm/
