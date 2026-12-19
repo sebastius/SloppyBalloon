@@ -1,7 +1,7 @@
 //! The shared core of Sloppy Balloon: everything that is the same on every platform.
 //!
-//! The apps use it through UniFFI bindings (Python for the GTK app now; Swift and Kotlin
-//! later). See ARCHITECTURE.md in the repository.
+//! The GTK app (app/) uses it as a Rust library; the apps for other systems will use it
+//! through UniFFI bindings (Swift and Kotlin). See ARCHITECTURE.md in the repository.
 
 pub mod comic;
 pub mod commands;

@@ -1,14 +1,15 @@
 # The shared core (core/, Rust): tests, lints, formatting, and the Flatpak's list of crates;
-# and the GTK app in Rust (app/), on the core.
+# and the GTK app (app/), on the core: lints, formatting, and that its version has a release
+# in the metainfo.
 name: Core
 
 on:
   push:
     branches: [main]
-    paths: ["core/**", "app/**", "balloon/irc/protocol.py", "tools/build-core.sh", "tools/flatpak-cargo-sources.py",
+    paths: ["core/**", "app/**", "data/**", "tools/flatpak-cargo-sources.py",
             "flatpak/cargo-sources.json", ".github/workflows/core.yml"]
   pull_request:
-    paths: ["core/**", "app/**"]
+    paths: ["core/**", "app/**", "data/**"]
   workflow_dispatch:
 
 jobs:
@@ -28,12 +29,10 @@ jobs:
         run: |
           python3 tools/flatpak-cargo-sources.py
           git diff --exit-code flatpak/cargo-sources.json
-      - name: The Python bindings load
-        working-directory: .
+      - name: The bindings for other languages can be made
         run: |
-          tools/build-core.sh --debug
-          python3 -c "import sys; sys.path.insert(0, '.'); from balloon._core import balloon_core as c; \
-                      print('core', c.core_version(), c.parse(':n!u@h PRIVMSG #c :hi'))"
+          cargo build
+          cargo run --bin uniffi-bindgen -- generate --library target/debug/libballoon_core.so --language swift --out-dir "$RUNNER_TEMP/swift"
 
   app:
     runs-on: ubuntu-24.04
@@ -46,3 +45,7 @@ jobs:
       - run: rustup component add clippy rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - name: The version has a release in the metainfo
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          grep -q "<release version=\"$v\"" ../data/io.github.sebastius.SloppyBalloon.metainfo.xml

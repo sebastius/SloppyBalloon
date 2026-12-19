@@ -11,7 +11,7 @@ name = "balloon_core"
 crate-type = ["cdylib", "lib"]
 
 [[bin]]
-# makes the bindings for the apps (Python now; Swift and Kotlin later)
+# makes the bindings for the apps (Swift and Kotlin, for the apps to come)
 name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
 

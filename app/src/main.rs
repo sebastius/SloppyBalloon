@@ -21,19 +21,15 @@ use gtk::{gio, glib};
 
 use crate::i18n::tr;
 
-/// While it is not done, the app has a name of its own: it can run next to the Python app.
-pub const APP_ID: &str = "io.github.sebastius.SloppyBalloon.Rust";
-/// The icon is the Python app's for now.
-const ICON: &str = "io.github.sebastius.SloppyBalloon";
+pub const APP_ID: &str = "io.github.sebastius.SloppyBalloon";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// While it runs next to the Python app, it says it is the Rust one.
-pub const NAME: &str = "Sloppy Balloon (Rust)";
+pub const NAME: &str = "Sloppy Balloon";
 
 fn about(app: &app::App) {
     let d = adw::AboutDialog::builder()
         .application_name("Sloppy Balloon")
-        .application_icon(ICON)
-        .version(format!("{VERSION} (Rust)"))
+        .application_icon(APP_ID)
+        .version(VERSION)
         .developer_name("Sloppy Balloon contributors")
         .comments(tr("A modern IRC client for GNOME that can show every channel as a comic strip, in the manner of Microsoft Comic Chat (1996). Also connects to The Lounge."))
         .license_type(gtk::License::MitX11)
@@ -69,7 +65,7 @@ fn main() -> glib::ExitCode {
     let state: Rc<RefCell<Option<Rc<app::App>>>> = Rc::new(RefCell::new(None));
     let s = state.clone();
     gtk.connect_startup(move |g| {
-        gtk::Window::set_default_icon_name(ICON);
+        gtk::Window::set_default_icon_name(APP_ID);
         let app = app::App::new(g);
         *s.borrow_mut() = Some(app.clone());
         let add = |name: &str, f: Box<dyn Fn(&Rc<app::App>)>| {

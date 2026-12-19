@@ -87,7 +87,7 @@ RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
 IsRuntime=false
 GPGKey=$key
 EOF
-    cp "$TOP/balloon/data/icons/hicolor/scalable/apps/$APP.svg" "$OUT/site/icon.svg"
+    cp "$TOP/data/icons/hicolor/scalable/apps/$APP.svg" "$OUT/site/icon.svg"
     cp "$HERE/sloppy-balloon.gpg" "$OUT/site/"
     sed -e "s|@VERSION@|$VERSION|g" -e "s|@APP@|$APP|g" "$HERE/index.html" > "$OUT/site/index.html"
     touch "$OUT/site/.nojekyll"

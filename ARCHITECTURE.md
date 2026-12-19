@@ -33,12 +33,13 @@ platform's own toolkit; notifications; the password store (GNOME keyring, Window
 Manager, Keychain, Android Keystore); choosing files; settings storage.
 
 The core talks to the apps through [UniFFI](https://mozilla.github.io/uniffi-rs/), which makes
-bindings for Swift, Kotlin and Python from one Rust interface.
+bindings for Swift and Kotlin from one Rust interface. The GTK app, in Rust itself, uses the
+core as an ordinary Rust library.
 
 ## Getting there
 
-The Python/GTK app keeps working the whole way: it uses the core through UniFFI's Python
-bindings, one piece at a time.
+The app kept working the whole way: the Python/GTK app used the core through UniFFI's Python
+bindings, one piece at a time, until the GTK app itself moved to Rust (1.4.0).
 
 1. **Core** (`core/`), piece by piece, each piece used by the current app as soon as it is done:
    1. IRC protocol: parsing and building messages, ISUPPORT, case mapping, formatting codes. (done)
@@ -60,12 +61,9 @@ bindings, one piece at a time.
       the translations, as gettext catalogues (core/i18n/*.po). (done)
 2. **Linux, Windows and Mac apps**: the GTK app moves from Python to Rust (gtk-rs), one program
    without Python; it also serves Windows at first. The Mac app in SwiftUI.
-   Under way in app/: it uses the core as a Rust library (no bindings). It does what the
-   Python app does: the comic and the text view, the networks and channels, the people and
-   their menu, mentions and notifications, previews and uploads, the preferences and the
-   network editor, whois, bans, kicks and the character picker, from the same settings.
-   While it is not done it is called io.github.sebastius.SloppyBalloon.Rust, so it runs next
-   to the Python app; next it replaces the Python app in the Flatpak and install.sh.
+   The Linux app is done (app/, since 1.4.0): it uses the core as a Rust library and does
+   everything the Python app did, from the same settings; the Python app is gone. Windows
+   and the Mac come next.
 3. **iPhone, iPad and Android**, later. Phones close connections of apps in the background, so
    these lean on The Lounge or another bouncer.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Write flatpak/cargo-sources.json from core/Cargo.lock: every crate the core needs, so the
-Flatpak can build it offline. Run it again whenever Cargo.lock changes:
+"""Write flatpak/cargo-sources.json from core/Cargo.lock and app/Cargo.lock: every crate the
+core and the app need, so the Flatpak can build them offline. Run it again whenever a
+Cargo.lock changes:
 
     python3 tools/flatpak-cargo-sources.py
 
@@ -12,17 +13,20 @@ import sys
 import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOCK = os.path.join(ROOT, "core", "Cargo.lock")
+LOCKS = [os.path.join(ROOT, d, "Cargo.lock") for d in ("core", "app")]
 OUT = os.path.join(ROOT, "flatpak", "cargo-sources.json")
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 
-with open(LOCK, "rb") as f:
-    lock = tomllib.load(f)
+packages = {}
+for path in LOCKS:
+    with open(path, "rb") as f:
+        for pkg in tomllib.load(f)["package"]:
+            packages[(pkg["name"], pkg["version"])] = pkg
 
 sources = []
-for pkg in sorted(lock["package"], key=lambda p: (p["name"], p["version"])):
+for _, pkg in sorted(packages.items()):
     src = pkg.get("source")
-    if src is None:   # the core itself
+    if src is None:   # the core and the app themselves
         continue
     if src != REGISTRY or "checksum" not in pkg:
         sys.exit(f"{pkg['name']} {pkg['version']}: only crates.io crates are handled ({src})")

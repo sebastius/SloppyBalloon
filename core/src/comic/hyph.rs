@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-static NL_PAT: &str = include_str!("../../../balloon/data/hyph/hyph-nl.pat.txt");
-static NL_HYP: &str = include_str!("../../../balloon/data/hyph/hyph-nl.hyp.txt");
-static EN_PAT: &str = include_str!("../../../balloon/data/hyph/hyph-en-us.pat.txt");
-static EN_HYP: &str = include_str!("../../../balloon/data/hyph/hyph-en-us.hyp.txt");
+static NL_PAT: &str = include_str!("../../../data/hyph/hyph-nl.pat.txt");
+static NL_HYP: &str = include_str!("../../../data/hyph/hyph-nl.hyp.txt");
+static EN_PAT: &str = include_str!("../../../data/hyph/hyph-en-us.pat.txt");
+static EN_HYP: &str = include_str!("../../../data/hyph/hyph-en-us.hyp.txt");
 
 const NL_WORDS: &str = "de het een en van ik je jij niet dat die op te wat met voor maar ook nog er zijn ben heb wel naar \
     als dan kan moet om bij uit hoe waar zo al nu even gewoon geen wie mijn we wij hebben deze dit toch";

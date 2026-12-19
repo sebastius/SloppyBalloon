@@ -2870,7 +2870,10 @@ pub fn test_hook(app: &Rc<App>) {
                     eprintln!("snapshot: {e}");
                 }
             } else {
-                eprintln!("snapshot: nothing to save");
+                eprintln!(
+                    "snapshot: nothing to save ({width}x{height}, mapped: {})",
+                    w.win.is_mapped()
+                );
             }
             for (id, b) in app.bufs.borrow().iter() {
                 let panels = app

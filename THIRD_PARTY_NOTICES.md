@@ -8,7 +8,7 @@ from the following works, each under its own licence.
 - Source: <https://github.com/microsoft/comic-chat>
 - Licence: MIT, Copyright (c) Microsoft Corporation (full text below).
 - Used here:
-  - **Character and background art** (`balloon/data/art/`). The `.avb`/`.bgb` files
+  - **Character and background art** (`data/art/`). The `.avb`/`.bgb` files
     from `v2.5-beta-1/comicart` and `v2.5-beta-1/artpack1` were converted to images
     (via the cyd-comicchat project) and then traced to vector outlines with potrace
     (`tools/vectorize_art.py`) so they stay sharp at any size; the backgrounds were
@@ -50,23 +50,23 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OU
 
 - Source: <https://github.com/loudifier/Comic-Relief> (also on Google Fonts)
 - Licence: SIL Open Font License 1.1, Copyright 2013 The Comic Relief Project Authors.
-- Used here: `balloon/data/fonts/ComicRelief-*.ttf`, unmodified; full licence in
-  `balloon/data/fonts/OFL.txt`. Comic Relief is a metric-compatible replacement for
+- Used here: `data/fonts/ComicRelief-*.ttf`, unmodified; full licence in
+  `data/fonts/OFL.txt`. Comic Relief is a metric-compatible replacement for
   Comic Sans MS, the font Comic Chat used.
 
 ## Hyphenation patterns
 
 - Source: <https://github.com/hyphenation/tex-hyphen> (`hyph-utf8`)
-- **Dutch** (`balloon/data/hyph/hyph-nl.*`): Copyright (C) 1996 Piet Tutelaers, MIT licence.
-- **US English** (`balloon/data/hyph/hyph-en-us.*`): Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken,
+- **Dutch** (`data/hyph/hyph-nl.*`): Copyright (C) 1996 Piet Tutelaers, MIT licence.
+- **US English** (`data/hyph/hyph-en-us.*`): Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken,
   based on Frank Liang's patterns. "Copying and distribution of this file, with or
   without modification, are permitted in any medium without royalty provided the
   copyright notice and this notice are preserved."
 - The original file headers with the full notices are kept as
-  `balloon/data/hyph/hyph-*.header.txt`; the patterns themselves are in `balloon/data/hyph/hyph-*.pat.txt`.
+  `data/hyph/hyph-*.header.txt`; the patterns themselves are in `data/hyph/hyph-*.pat.txt`.
 
 ## Comic engine
 
-The comic layout (`balloon/comic/`) is a Python port of the comic engine of the
+The comic layout (`core/src/comic/`) is a port of the comic engine of the
 WHY2025 badge Comic Chat app (`why2025-tanmatsu`, `apps/why-comicchat`) and the
 cyd-comicchat project, by the same author, MIT licensed.

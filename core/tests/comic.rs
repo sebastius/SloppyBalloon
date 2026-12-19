@@ -17,7 +17,7 @@ impl ComicListener for Heard {
 }
 
 fn comic() -> (Arc<Comic>, Arc<Heard>) {
-    let art = ArtLibrary::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../balloon/data/art").into());
+    let art = ArtLibrary::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art").into());
     assert!(art.names().len() > 10);
     let cast = Cast::new(art.names(), None);
     cast.add_self_nick("me".into());
@@ -126,7 +126,7 @@ fn long_lines_and_many_panels() {
 #[test]
 fn drawing() {
     use balloon_core::comic::draw::{ComicRenderer, ComicTheme, ComicWords};
-    let art = ArtLibrary::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../balloon/data/art").into());
+    let art = ArtLibrary::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art").into());
     let (c, _) = comic();
     c.title("#test".into(), vec!["alice".into(), "bob".into()], 0.0);
     c.say(

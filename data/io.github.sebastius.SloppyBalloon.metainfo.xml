@@ -61,6 +61,17 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.4.0" date="2026-12-19">
+      <description>
+        <p>The whole app is now written in Rust: one program on the shared core, without Python.</p>
+        <ul>
+          <li>The same comic and text view, menus, dialogs and shortcuts as before</li>
+          <li>Your settings, networks and passwords carry over: there is nothing to set up again</li>
+          <li>Installing from the source needs Rust and the GTK and libadwaita development files, no longer Python and PyGObject</li>
+          <li>Collapse and Expand in the channel list are translated into Dutch</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.3.0" date="2026-12-19">
       <description>
         <p>A new foundation: the heart of the app is now a shared core, the start of versions for other systems.</p>

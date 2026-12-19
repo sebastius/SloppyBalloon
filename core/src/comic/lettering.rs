@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 type Faces<K> = OnceLock<Mutex<HashMap<K, Option<&'static Face>>>>;
 type Families = OnceLock<Mutex<HashMap<String, (&'static Face, &'static Face, &'static Face)>>>;
 
-static REGULAR: &[u8] = include_bytes!("../../../balloon/data/fonts/ComicRelief-Regular.ttf");
-static BOLD: &[u8] = include_bytes!("../../../balloon/data/fonts/ComicRelief-Bold.ttf");
+static REGULAR: &[u8] = include_bytes!("../../../data/fonts/ComicRelief-Regular.ttf");
+static BOLD: &[u8] = include_bytes!("../../../data/fonts/ComicRelief-Bold.ttf");
 
 /// A font, ready to shape with.
 pub struct Face {

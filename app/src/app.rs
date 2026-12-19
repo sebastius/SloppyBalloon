@@ -187,7 +187,7 @@ pub fn data_dir() -> std::path::PathBuf {
             return d;
         }
     }
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../balloon/data").into()
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../data").into()
 }
 
 impl App {

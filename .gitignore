@@ -1,8 +1,6 @@
 __pycache__/
-*.pyc
 /build/
 /.flatpak-builder/
 /repo/
-/balloon/_core/
 /core/target/
 /app/target/

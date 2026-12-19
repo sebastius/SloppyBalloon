@@ -22,8 +22,6 @@ outlines, so it stays sharp at any size and on HiDPI screens.
 | ![Comic view](docs/screenshot-comic-light.png) | ![Text view](docs/screenshot-text-light.png) |
 | ![Comic view, dark](docs/screenshot-comic-dark.png) | ![Text view, dark](docs/screenshot-text-dark.png) |
 
-The screenshots are made by `tools/screenshots.py` from a made-up channel.
-
 ## Features
 
 **IRC**
@@ -100,57 +98,49 @@ GNOME Software; the GNOME runtime comes from Flathub. There are builds for x86_6
 
 ### From source
 
-The GNOME app is written in Python with PyGObject, on a shared core in Rust (see
-[ARCHITECTURE.md](ARCHITECTURE.md)). It needs **GNOME 46 or newer** (libadwaita 1.5) and
-**Rust** ([rustup.rs](https://rustup.rs)) to build the core.
+Sloppy Balloon is written in Rust: a shared core (`core/`) and the GTK app on it (`app/`), see
+[ARCHITECTURE.md](ARCHITECTURE.md). It needs **GNOME 46 or newer** (GTK 4.14, libadwaita 1.5)
+and **Rust 1.88 or newer**, most easily from [rustup.rs](https://rustup.rs).
 
-#### 1. Install the dependencies
+#### 1. Install the development files
 
 Ubuntu 24.04+ / Debian 13+:
 
 ```sh
-sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 \
-    gir1.2-secret-1
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libsecret-1-dev
 ```
 
 Fedora 40+:
 
 ```sh
-sudo dnf install python3-gobject python3-cairo gtk4 libadwaita libsecret
+sudo dnf install gcc pkgconf-pkg-config gtk4-devel libadwaita-devel libsecret-devel
 ```
 
 Arch:
 
 ```sh
-sudo pacman -S python-gobject python-cairo gtk4 libadwaita libsecret
+sudo pacman -S base-devel gtk4 libadwaita libsecret
 ```
 
-#### 2. Build the core
+#### 2. Build and run it
 
-```sh
-tools/build-core.sh      # or --debug, quicker, when working on the core
-```
-
-#### 3. Run it
-
-Straight from this folder:
-
-```sh
-./bin/sloppy-balloon
-```
-
-Or install it for your user (into `~/.local`, no root needed; this builds the core too), so it
-shows up in Activities:
+Install it for your user (into `~/.local`, no root needed), so it shows up in Activities:
 
 ```sh
 ./install.sh            # and ./install.sh --uninstall to remove it again
 ```
 
+Or, when working on it, straight from this folder:
+
+```sh
+cd app && cargo run
+```
+
 #### Building the Flatpak yourself
 
 A Flatpak manifest is included. It uses the GNOME 51 runtime and Rust from the freedesktop SDK
-extension; the core's crates are listed in `flatpak/cargo-sources.json` (made from
-`core/Cargo.lock` by `tools/flatpak-cargo-sources.py`, so the build works offline):
+extension; the crates are listed in `flatpak/cargo-sources.json` (made from `core/Cargo.lock`
+and `app/Cargo.lock` by `tools/flatpak-cargo-sources.py`, so the build works offline):
 
 ```sh
 flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51 \
@@ -159,7 +149,7 @@ flatpak-builder --user --install --force-clean build io.github.sebastius.SloppyB
 flatpak run io.github.sebastius.SloppyBalloon
 ```
 
-A version tag (`v1.2.3`, matching `VERSION` in `balloon/app.py` and a release in the metainfo)
+A version tag (`v1.2.3`, matching the version in `app/Cargo.toml` and a release in the metainfo)
 makes GitHub Actions build the Flatpak with `flatpak/build-release.sh`, publish the signed
 repository and install page on GitHub Pages and attach the bundle to a release.
 
@@ -173,8 +163,7 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 - The channel menu (⋮) has the background, clear, leave and network options.
 - Settings are in `~/.config/sloppy-balloon/settings.json`; logs (if turned on) in
   `~/.local/share/sloppy-balloon/logs`.
-  Settings, logs and saved passwords of the app's earlier name (Balloon) are moved over on
-  the first start.
+  Saved passwords of the app's earlier name (Balloon) are moved over on the first start.
 
 ## Project layout
 
@@ -182,26 +171,22 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 core/               the shared core in Rust: IRC protocol and connections, The Lounge,
                     the model of networks and channels, the comic engine, previews,
                     uploads, settings and translations (see ARCHITECTURE.md)
+app/                the GTK app, on the core:
+  src/app.rs        networks, buffers, notifications, mentions, logs
+  src/window.rs     the main window: channel list, members, input line, menus, shortcuts
+  src/textview.rs   the text view;  src/comic.rs  the comic view and the character picker
+  src/dialogs.rs    preferences, network editor, whois, bans, kick/ban, uploads
+data/               art, fonts, hyphenation patterns, icons, desktop files
 testenv/            a test setup: two IRC networks with services, The Lounge and bots
-balloon/
-  app.py            application: settings, networks, notifications, logs
-  model.py          networks, buffers, lines, members (a mirror of the core's model)
-  core_session.py   keeps that mirror, and words the core's lines
-  irc/              IRC connection; protocol.py wraps the core
-  lounge.py         The Lounge account: status, token, uploads, commands
-  comic/            the comic: thin layers over the core's engine and drawing; the art
-  ui/               GTK windows: main window, text and comic views, preferences
-  data/             art, fonts, hyphenation patterns, icons, desktop files
 tools/
   vectorize_art.py  converts the Comic Chat bitmaps to vector art (potrace)
-  screenshots.py    makes the screenshots in docs/ from a made-up channel
 ```
 
 To try the app against real servers without bothering anyone, `testenv/up.sh` starts two IRC
 networks (Ergo, and InspIRCd with Anope), a The Lounge and a crowd of bots in containers; see
 [testenv/README.md](testenv/README.md).
 
-The art in `balloon/data/art` was made with `tools/vectorize_art.py` from the PNG files of
+The art in `data/art` was made with `tools/vectorize_art.py` from the PNG files of
 cyd-comicchat (which come from Microsoft's original `.avb`/`.bgb` files); it needs `potrace`
 and Pillow.
 

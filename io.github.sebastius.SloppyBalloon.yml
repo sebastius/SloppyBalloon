@@ -28,14 +28,13 @@ modules:
         CARGO_HOME: /run/build/sloppy-balloon/cargo
         CARGO_FLAGS: --offline
     build-commands:
-      - tools/build-core.sh
+      - cargo build --release $CARGO_FLAGS --manifest-path app/Cargo.toml
+      - install -Dm755 app/target/release/sloppy-balloon /app/bin/sloppy-balloon
       - mkdir -p /app/share/sloppy-balloon
-      - cp -r balloon /app/share/sloppy-balloon/
-      - find /app/share/sloppy-balloon -name __pycache__ -prune -exec rm -rf {} +
-      - install -Dm755 bin/sloppy-balloon /app/bin/sloppy-balloon
-      - install -Dm644 balloon/data/io.github.sebastius.SloppyBalloon.desktop -t /app/share/applications
-      - install -Dm644 balloon/data/io.github.sebastius.SloppyBalloon.metainfo.xml -t /app/share/metainfo
-      - install -Dm644 balloon/data/icons/hicolor/scalable/apps/io.github.sebastius.SloppyBalloon.svg -t /app/share/icons/hicolor/scalable/apps
+      - cp -r data/art data/icons /app/share/sloppy-balloon/
+      - install -Dm644 data/io.github.sebastius.SloppyBalloon.desktop -t /app/share/applications
+      - install -Dm644 data/io.github.sebastius.SloppyBalloon.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 data/icons/hicolor/scalable/apps/io.github.sebastius.SloppyBalloon.svg -t /app/share/icons/hicolor/scalable/apps
     sources:
       - type: dir
         path: .
@@ -46,5 +45,5 @@ modules:
           - .git
           - docs
           - core/target
-          - balloon/_core
+          - app/target
       - flatpak/cargo-sources.json
