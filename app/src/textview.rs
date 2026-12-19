@@ -1,11 +1,13 @@
 //! A buffer as text: time, nick and message, with the colours and formatting of IRC, links,
-//! a line per day, and wrapped lines that start where the message starts.
+//! a line per day, wrapped lines that start where the message starts, joins and the like
+//! folded into one line, and previews of links.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
 
+use balloon_core::comic::text::{find_urls, is_image_url};
 use balloon_core::format::{Style, format_spans, strip};
 use balloon_core::model::{Line, LineKind};
 use balloon_core::words::line_words;
@@ -14,7 +16,7 @@ use gtk::{glib, pango};
 use regex::Regex;
 
 use crate::app::App;
-use crate::i18n::{day_label, language};
+use crate::i18n::{day_label, language, trf};
 use crate::theme::{TextTheme, text_theme};
 
 static URL: LazyLock<Regex> = LazyLock::new(|| {
@@ -26,6 +28,8 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
 const MARGIN: i32 = 12;
 /// lines kept in the view
 const KEEP: i32 = 6000;
+/// previews only for the last few lines: not a request for every link in the backlog
+const PREVIEW_BACKLOG: usize = 30;
 
 fn event_symbol(k: &LineKind) -> Option<&'static str> {
     Some(match k {
@@ -49,6 +53,78 @@ fn folded(k: &LineKind) -> bool {
     )
 }
 
+/// A run of joins, parts and nick changes shown as one line that opens with a click.
+struct Fold {
+    start: gtk::TextMark,
+    end: gtk::TextMark,
+    lines: Vec<(Line, String)>,
+    open: bool,
+    tag: gtk::TextTag,
+}
+
+fn names(nicks: &[&str]) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for n in nicks {
+        if !seen.contains(n) {
+            seen.push(n);
+        }
+    }
+    if seen.len() <= 4 {
+        return seen.join(", ");
+    }
+    trf(
+        "{names} and {n} more",
+        &[
+            ("names", &seen[..3].join(", ")),
+            ("n", &(seen.len() - 3).to_string()),
+        ],
+    )
+}
+
+fn fold_summary(lines: &[(Line, String)]) -> String {
+    let who = |k: LineKind| -> Vec<&str> {
+        lines
+            .iter()
+            .filter(|(l, _)| l.kind == k)
+            .map(|(l, _)| l.nick.as_str())
+            .collect()
+    };
+    let mut parts = Vec::new();
+    for (k, one, many) in [
+        (LineKind::Join, "{n} joined", "{names} joined"),
+        (LineKind::Part, "{n} left", "{names} left"),
+        (LineKind::Quit, "{n} quit", "{names} quit"),
+    ] {
+        let w = who(k);
+        let mut uniq = w.clone();
+        uniq.dedup();
+        uniq.sort();
+        uniq.dedup();
+        if uniq.len() == 1 {
+            parts.push(trf(one, &[("n", w[0])]));
+        } else if !w.is_empty() {
+            parts.push(trf(many, &[("names", &names(&w))]));
+        }
+    }
+    let nicks: Vec<&(Line, String)> = lines
+        .iter()
+        .filter(|(l, _)| l.kind == LineKind::Nick)
+        .collect();
+    for (l, text) in nicks.iter().take(3) {
+        parts.push(match l.args.first() {
+            Some(new) => trf("{o} is now known as {n}", &[("o", &l.nick), ("n", new)]),
+            None => strip(text.clone()),
+        });
+    }
+    if nicks.len() > 3 {
+        parts.push(trf(
+            "{n} more nick changes",
+            &[("n", &(nicks.len() - 3).to_string())],
+        ));
+    }
+    parts.join(" · ")
+}
+
 pub struct TextPage {
     app: Weak<App>,
     buffer: u64,
@@ -58,12 +134,19 @@ pub struct TextPage {
     /// keep the view at the bottom as lines come in
     stick: Cell<bool>,
     last: Cell<(f64, f64)>,
+    pending: Cell<bool>,
     last_day: RefCell<Option<String>>,
     nick_tags: RefCell<HashMap<String, gtk::TextTag>>,
     fmt_tags: RefCell<HashMap<String, gtk::TextTag>>,
-    indent_tags: RefCell<HashMap<i32, gtk::TextTag>>,
+    indent_tags: RefCell<HashMap<(i32, bool), gtk::TextTag>>,
     /// tag -> the url it links to
     links: RefCell<HashMap<gtk::TextTag, String>>,
+    folds: RefCell<HashMap<gtk::TextTag, Rc<RefCell<Fold>>>>,
+    fold: RefCell<Option<Rc<RefCell<Fold>>>>,
+    /// where text goes in (None: at the end)
+    ins: RefCell<Option<gtk::TextMark>>,
+    /// a mention's line id -> where it is
+    hl_marks: RefCell<HashMap<u64, gtk::TextMark>>,
 }
 
 impl TextPage {
@@ -78,7 +161,7 @@ impl TextPage {
             .right_margin(MARGIN)
             .top_margin(8)
             .bottom_margin(8)
-            .pixels_below_lines(3)
+            .pixels_below_lines(2)
             .build();
         view.add_css_class("balloon-chat");
         let widget = gtk::ScrolledWindow::builder()
@@ -95,11 +178,16 @@ impl TextPage {
             tb,
             stick: Cell::new(true),
             last: Cell::new((0.0, 0.0)),
+            pending: Cell::new(false),
             last_day: RefCell::new(None),
             nick_tags: RefCell::new(HashMap::new()),
             fmt_tags: RefCell::new(HashMap::new()),
             indent_tags: RefCell::new(HashMap::new()),
             links: RefCell::new(HashMap::new()),
+            folds: RefCell::new(HashMap::new()),
+            fold: RefCell::new(None),
+            ins: RefCell::new(None),
+            hl_marks: RefCell::new(HashMap::new()),
         });
         page.wire();
         page.reload();
@@ -107,7 +195,7 @@ impl TextPage {
     }
 
     fn wire(self: &Rc<Self>) {
-        // scrolling up with the wheel lets go of the bottom at once
+        // scrolling up lets go of the end at once (wheel, touchpad), however little
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
         let me = Rc::downgrade(self);
@@ -126,40 +214,45 @@ impl TextPage {
             let Some(me) = me.upgrade() else { return };
             let (value, upper) = (a.value(), a.upper());
             let (lv, lu) = me.last.get();
-            let bottom = value + a.page_size() >= upper - 2.0;
-            if bottom {
-                me.stick.set(true);
-            } else if value < lv && upper == lu {
-                me.stick.set(false);
-            }
             me.last.set((value, upper));
+            if value < lv - 0.5 && upper == lu {
+                // moved up while the text stayed as long: the user did (scrollbar, keys)
+                me.stick.set(false);
+            } else if value >= upper - a.page_size() - 24.0 && !me.pending.get() {
+                me.stick.set(true);
+            }
         });
         let me = Rc::downgrade(self);
         adj.connect_changed(move |_| {
-            if let Some(me) = me.upgrade()
-                && me.stick.get()
-            {
-                me.scroll_to_end();
+            let Some(me) = me.upgrade() else { return };
+            if me.stick.get() && !me.pending.replace(true) {
+                let w = Rc::downgrade(&me);
+                glib::idle_add_local_once(move || {
+                    if let Some(me) = w.upgrade() {
+                        me.pending.set(false);
+                        if me.stick.get() {
+                            me.scroll_to_end();
+                        }
+                    }
+                });
             }
         });
-        // links open with a click
         let click = gtk::GestureClick::new();
         let me = Rc::downgrade(self);
-        click.connect_released(move |g, _n, x, y| {
+        click.connect_released(move |_, _n, x, y| {
             let Some(me) = me.upgrade() else { return };
             if me.tb.has_selection() {
                 return;
             }
             if let Some(url) = me.link_at(x, y) {
-                let parent = g
-                    .widget()
-                    .and_then(|w| w.root())
-                    .and_downcast::<gtk::Window>();
+                let parent = me.widget.root().and_downcast::<gtk::Window>();
                 gtk::UriLauncher::new(&url).launch(
                     parent.as_ref(),
                     gtk::gio::Cancellable::NONE,
                     |_| {},
                 );
+            } else if let Some(f) = me.fold_at(x, y) {
+                me.toggle_fold(&f);
             }
         });
         self.view.add_controller(click);
@@ -167,29 +260,47 @@ impl TextPage {
         let me = Rc::downgrade(self);
         motion.connect_motion(move |_, x, y| {
             if let Some(me) = me.upgrade() {
-                let cursor = if me.link_at(x, y).is_some() {
-                    "pointer"
-                } else {
-                    "text"
-                };
-                me.view.set_cursor_from_name(Some(cursor));
+                let hit = me.link_at(x, y).is_some() || me.fold_at(x, y).is_some();
+                me.view
+                    .set_cursor_from_name(Some(if hit { "pointer" } else { "text" }));
             }
         });
         self.view.add_controller(motion);
     }
 
-    fn link_at(&self, x: f64, y: f64) -> Option<String> {
+    fn tags_at(&self, x: f64, y: f64) -> Vec<gtk::TextTag> {
         let (bx, by) =
             self.view
                 .window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
-        let it = self.view.iter_at_location(bx, by)?;
+        self.view
+            .iter_at_location(bx, by)
+            .map(|it| it.tags())
+            .unwrap_or_default()
+    }
+
+    fn link_at(&self, x: f64, y: f64) -> Option<String> {
         let links = self.links.borrow();
-        it.tags().iter().find_map(|t| links.get(t).cloned())
+        self.tags_at(x, y)
+            .iter()
+            .find_map(|t| links.get(t).cloned())
+    }
+
+    fn fold_at(&self, x: f64, y: f64) -> Option<Rc<RefCell<Fold>>> {
+        let folds = self.folds.borrow();
+        self.tags_at(x, y)
+            .iter()
+            .find_map(|t| folds.get(t).cloned())
     }
 
     fn scroll_to_end(&self) {
         let adj = self.widget.vadjustment();
         adj.set_value(adj.upper() - adj.page_size());
+        self.stick.set(true);
+    }
+
+    pub fn page(&self, direction: f64) {
+        let adj = self.widget.vadjustment();
+        adj.set_value(adj.value() + direction * adj.page_size() * 0.9);
     }
 
     fn theme(&self) -> &'static TextTheme {
@@ -208,24 +319,19 @@ impl TextPage {
 
     fn make_tags(&self) {
         let table = self.tb.tag_table();
-        for t in self.nick_tags.borrow_mut().drain().map(|(_, t)| t) {
-            table.remove(&t);
-        }
-        for t in self.fmt_tags.borrow_mut().drain().map(|(_, t)| t) {
-            table.remove(&t);
-        }
-        for t in self.indent_tags.borrow_mut().drain().map(|(_, t)| t) {
-            table.remove(&t);
-        }
-        for t in self.links.borrow_mut().drain().map(|(t, _)| t) {
-            table.remove(&t);
-        }
+        let mut old: Vec<gtk::TextTag> = Vec::new();
+        old.extend(self.nick_tags.borrow_mut().drain().map(|(_, t)| t));
+        old.extend(self.fmt_tags.borrow_mut().drain().map(|(_, t)| t));
+        old.extend(self.indent_tags.borrow_mut().drain().map(|(_, t)| t));
+        old.extend(self.links.borrow_mut().drain().map(|(t, _)| t));
+        old.extend(self.folds.borrow_mut().drain().map(|(t, _)| t));
         for name in [
             "time", "event", "hl", "link", "notice", "error", "day", "action", "motd",
         ] {
-            if let Some(t) = table.lookup(name) {
-                table.remove(&t);
-            }
+            old.extend(table.lookup(name));
+        }
+        for t in old {
+            table.remove(&t);
         }
         let th = self.theme();
         let dark = self.dark();
@@ -349,14 +455,20 @@ impl TextPage {
         Some(t)
     }
 
+    fn here(&self) -> gtk::TextIter {
+        match &*self.ins.borrow() {
+            Some(m) => self.tb.iter_at_mark(m),
+            None => self.tb.end_iter(),
+        }
+    }
+
     fn insert(&self, text: &str, tags: &[&gtk::TextTag]) {
-        let mut end = self.tb.end_iter();
-        let start = end.offset();
-        self.tb.insert(&mut end, text);
+        let mut it = self.here();
+        let start = it.offset();
+        self.tb.insert(&mut it, text);
         let a = self.tb.iter_at_offset(start);
-        let b = self.tb.end_iter();
         for t in tags {
-            self.tb.apply_tag(*t, &a, &b);
+            self.tb.apply_tag(*t, &a, &it);
         }
     }
 
@@ -433,17 +545,20 @@ impl TextPage {
         lay.pixel_size().0
     }
 
-    /// Wrapped lines start where the message text starts.
-    fn indent_tag(&self, w: i32) -> gtk::TextTag {
-        if let Some(t) = self.indent_tags.borrow().get(&w) {
+    /// Wrapped lines (and previews: first false) start where the message text starts.
+    fn indent_tag(&self, w: i32, first: bool) -> gtk::TextTag {
+        if let Some(t) = self.indent_tags.borrow().get(&(w, first)) {
             return t.clone();
         }
         // GTK 4: a negative indent moves the wrapped lines, not the first one
-        let t = self
-            .tb
-            .create_tag(None, &[("left-margin", &MARGIN), ("indent", &-w)])
-            .expect("anonymous tag");
-        self.indent_tags.borrow_mut().insert(w, t.clone());
+        let t = if first {
+            self.tb
+                .create_tag(None, &[("left-margin", &MARGIN), ("indent", &-w)])
+        } else {
+            self.tb.create_tag(None, &[("left-margin", &(MARGIN + w))])
+        }
+        .expect("anonymous tag");
+        self.indent_tags.borrow_mut().insert((w, first), t.clone());
         t
     }
 
@@ -451,11 +566,15 @@ impl TextPage {
         self.tb.set_text("");
         self.make_tags();
         *self.last_day.borrow_mut() = None;
+        *self.fold.borrow_mut() = None;
+        self.hl_marks.borrow_mut().clear();
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        for line in app.session.lines(self.buffer, 5000) {
-            self.add_line(&line);
+        let lines = app.lines(self.buffer, 5000);
+        let n = lines.len();
+        for (i, line) in lines.iter().enumerate() {
+            self.add(line, i + PREVIEW_BACKLOG >= n);
         }
         self.stick.set(true);
         let me = self.widget.clone();
@@ -463,6 +582,10 @@ impl TextPage {
             let adj = me.vadjustment();
             adj.set_value(adj.upper() - adj.page_size());
         });
+    }
+
+    pub fn restyle(&self) {
+        self.reload();
     }
 
     fn stamp(&self, t: f64) -> String {
@@ -484,35 +607,68 @@ impl TextPage {
     }
 
     pub fn add_line(&self, line: &Line) {
+        self.add(line, true);
+    }
+
+    fn add(&self, line: &Line, preview: bool) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let name = app
-            .bufs
-            .borrow()
-            .get(&self.buffer)
-            .map(|b| b.info.name.clone())
-            .unwrap_or_default();
+        let name = app.name_of(self.buffer);
         let Some(mut text) = line_words(line.clone(), name, language()) else {
             return;
         };
         if line.kind == LineKind::Notice && line.own {
             text = format!("→ {}", line.text);
         }
-        // joins and the like: hidden, or (for now) shown like any other
-        if folded(&line.kind) && !line.own && app.settings.str("joins") == "hide" {
+        let mode = app.settings.str("joins");
+        let folds = folded(&line.kind) && !line.own;
+        if folds && mode == "hide" {
             return;
         }
         let day = day_label(line.time);
         if self.last_day.borrow().as_deref() != Some(&day) {
+            *self.fold.borrow_mut() = None;
             if self.tb.char_count() > 0 {
                 self.insert("\n", &[]);
             }
             self.insert(&format!("— {day} —"), &[&self.named("day")]);
             *self.last_day.borrow_mut() = Some(day);
         }
-        self.insert("\n", &[]);
-        self.write(line, &text);
+        let compact = folds && mode == "compact";
+        let open = self.fold.borrow().clone();
+        if let (true, Some(f)) = (compact, open) {
+            f.borrow_mut().lines.push((line.clone(), text));
+            self.draw_fold(&f);
+        } else {
+            self.insert("\n", &[]);
+            if compact {
+                let end = self.tb.end_iter();
+                let f = Rc::new(RefCell::new(Fold {
+                    start: self.tb.create_mark(None, &end, true),
+                    end: self.tb.create_mark(None, &end, true),
+                    lines: vec![(line.clone(), text)],
+                    open: false,
+                    tag: self.tb.create_tag(None, &[]).expect("anonymous tag"),
+                }));
+                self.folds
+                    .borrow_mut()
+                    .insert(f.borrow().tag.clone(), f.clone());
+                *self.fold.borrow_mut() = Some(f.clone());
+                self.draw_fold(&f);
+            } else {
+                *self.fold.borrow_mut() = None;
+                let w = self.write(line, &text);
+                if preview
+                    && matches!(
+                        line.kind,
+                        LineKind::Privmsg | LineKind::Action | LineKind::Notice
+                    )
+                {
+                    self.previews(line, w);
+                }
+            }
+        }
         if self.tb.line_count() > KEEP {
             let (mut a, mut b) = (
                 self.tb.start_iter(),
@@ -522,8 +678,62 @@ impl TextPage {
         }
     }
 
-    fn write(&self, line: &Line, text: &str) {
-        let start = self.tb.end_iter().offset();
+    /// (Re)write a fold in place: one line if it holds one event, else a summary that opens.
+    fn draw_fold(&self, f: &Rc<RefCell<Fold>>) {
+        let fold = f.borrow();
+        let (mut a, mut b) = (
+            self.tb.iter_at_mark(&fold.start),
+            self.tb.iter_at_mark(&fold.end),
+        );
+        self.tb.delete(&mut a, &mut b);
+        let at = self.tb.iter_at_mark(&fold.start);
+        *self.ins.borrow_mut() = Some(self.tb.create_mark(None, &at, false));
+        if fold.lines.len() == 1 {
+            let (l, t) = &fold.lines[0];
+            self.write(l, t);
+        } else {
+            let start = self.here().offset();
+            let stamp = self.stamp(fold.lines[0].0.time);
+            if !stamp.is_empty() {
+                self.insert(&stamp, &[&self.named("time")]);
+            }
+            let sign = if fold.open { "⊖" } else { "⊕" };
+            self.insert(sign, &[&self.named("link")]);
+            self.insert("  ", &[]);
+            self.insert(&fold_summary(&fold.lines), &[&self.named("event")]);
+            let w = self.width(&[
+                (stamp, 0.9, false, false),
+                (format!("{sign}  "), 1.0, false, false),
+            ]);
+            let a = self.tb.iter_at_offset(start);
+            let here = self.here();
+            self.tb.apply_tag(&fold.tag, &a, &here);
+            self.tb.apply_tag(&self.indent_tag(w, true), &a, &here);
+            if fold.open {
+                for (l, t) in &fold.lines {
+                    self.insert("\n", &[]);
+                    self.write(l, t);
+                }
+            }
+        }
+        self.tb.move_mark(&fold.end, &self.here());
+        if let Some(m) = self.ins.borrow_mut().take() {
+            self.tb.delete_mark(&m);
+        }
+    }
+
+    fn toggle_fold(&self, f: &Rc<RefCell<Fold>>) {
+        if f.borrow().start.is_deleted() || f.borrow().lines.is_empty() {
+            return;
+        }
+        let open = !f.borrow().open;
+        f.borrow_mut().open = open;
+        self.draw_fold(f);
+    }
+
+    /// Write one line where text goes in; returns the indent of its text.
+    fn write(&self, line: &Line, text: &str) -> i32 {
+        let start = self.here().offset();
         let mut parts: Vec<(String, f64, bool, bool)> = Vec::new();
         let mut pre = |text: &str, tags: &[&gtk::TextTag], scale: f64, bold: bool, italic: bool| {
             self.insert(text, tags);
@@ -571,11 +781,87 @@ impl TextPage {
             }
         }
         let w = self.width(&parts);
-        let (a, b) = (self.tb.iter_at_offset(start), self.tb.end_iter());
-        self.tb.apply_tag(&self.indent_tag(w), &a, &b);
+        let (a, b) = (self.tb.iter_at_offset(start), self.here());
+        self.tb.apply_tag(&self.indent_tag(w, true), &a, &b);
         if line.highlight {
             self.tb.apply_tag(&self.named("hl"), &a, &b);
+            self.hl_marks
+                .borrow_mut()
+                .insert(line.id, self.tb.create_mark(None, &a, true));
         }
+        w
+    }
+
+    // ------------------------------------------------------------ previews
+
+    fn previews(&self, line: &Line, indent: i32) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let (pics, links) = (
+            app.settings.bool("image_previews"),
+            app.settings.bool("link_previews"),
+        );
+        if !(pics || links) {
+            return;
+        }
+        let urls: Vec<String> = find_urls(&strip(line.text.clone()))
+            .into_iter()
+            .take(3)
+            .map(|u| u.2)
+            .collect();
+        if urls.is_empty() {
+            return;
+        }
+        let mark = self.tb.create_mark(None, &self.tb.end_iter(), true);
+        for url in urls {
+            let link = if links {
+                true
+            } else if pics && is_image_url(&url) {
+                false
+            } else {
+                continue;
+            };
+            let (tb, view, mark, u) = (
+                self.tb.clone(),
+                self.view.clone(),
+                mark.clone(),
+                url.clone(),
+            );
+            let a = Rc::downgrade(&app);
+            let me = self.indent_tag(indent, false);
+            app.previews.get(&url, link, move |res| {
+                let (Some(res), Some(app)) = (res, a.upgrade()) else {
+                    return;
+                };
+                if mark.is_deleted() || (res.image_only && !app.settings.bool("image_previews")) {
+                    return;
+                }
+                let Some(w) = crate::preview::widget(&u, &res) else {
+                    return;
+                };
+                let mut it = tb.iter_at_mark(&mark);
+                tb.insert(&mut it, "\n");
+                let start = it.offset();
+                let anchor = tb.create_child_anchor(&mut it);
+                view.add_child_at_anchor(&w, &anchor);
+                tb.apply_tag(&me, &tb.iter_at_offset(start), &it);
+                tb.move_mark(&mark, &it);
+            });
+        }
+    }
+
+    /// Scroll a mention into view.
+    pub fn show_line(&self, line: u64) -> bool {
+        let Some(mark) = self.hl_marks.borrow().get(&line).cloned() else {
+            return false;
+        };
+        if mark.is_deleted() {
+            return false;
+        }
+        self.stick.set(false);
+        self.view.scroll_to_mark(&mark, 0.0, true, 0.0, 0.3);
+        true
     }
 
     pub fn clear(&self) {

@@ -1062,3 +1062,9 @@ msgstr "{m} min"
 
 msgid "{s} s"
 msgstr "{s} s"
+
+msgid "Expand"
+msgstr "Uitklappen"
+
+msgid "Collapse"
+msgstr "Inklappen"

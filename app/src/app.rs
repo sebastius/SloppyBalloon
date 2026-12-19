@@ -1,56 +1,67 @@
 //! The app: the networks from the settings, connected through the core; what the core tells
-//! about them, kept for the window.
+//! about them, kept for the window; comics, mentions, notifications and logs.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
+use adw::prelude::*;
+use balloon_core::comic::draw::{ComicRenderer, Picture};
+use balloon_core::comic::engine::{ArtLibrary, Cast, Comic, ComicListener, Panel};
+use balloon_core::comic::text::{appears_as, find_urls, is_image_url};
 use balloon_core::commands::Input;
 use balloon_core::conn::ConnConfig;
+use balloon_core::format::strip;
 use balloon_core::irc::{IrcConfig, IrcNetwork};
 use balloon_core::lounge::{LoungeConfig, LoungeEvent, LoungeListener};
 use balloon_core::lounge_model::LoungeAccount;
 use balloon_core::model::{
-    BufferInfo, BufferKind, Line, LineKind, ModelEvent, ModelListener, NetworkInfo, Session,
+    Ban, BufferInfo, BufferKind, Line, LineKind, ModelEvent, ModelListener, NetStatus, NetworkInfo,
+    Session, WhoisInfo,
 };
-use balloon_core::words::status_words;
-use gtk::glib;
+use balloon_core::proto::ISupport;
+use balloon_core::words::{line_words, status_words};
+use gtk::{gio, glib};
 use serde_json::{Map, Value};
 
-use crate::i18n::{language, tr};
+use crate::comic::{Renderers, capitalize};
+use crate::i18n::{language, tr, trf};
+use crate::preview::Previews;
 use crate::settings::Settings;
 use crate::window::Window;
+
+/// Our answer to CTCP VERSION.
+const VERSION: &str = "Sloppy Balloon IRC";
+const MAX_MENTIONS: usize = 200;
+/// ids of the app's own status networks (a The Lounge account without networks yet)
+const STATUS_IDS: u64 = 1 << 60;
 
 const CSS: &str = "
 .balloon-badge { background-color: alpha(currentColor, 0.15); border-radius: 99px; padding: 0 7px;
                  font-size: smaller; font-weight: bold; min-width: 12px; }
 .balloon-badge.highlight { background-color: @accent_bg_color; color: @accent_fg_color; }
+.balloon-badge.balloon-corner { font-size: 8pt; padding: 0 4px; min-width: 8px; margin: -4px -8px 0 0; }
 .balloon-prefix { font-weight: bold; }
+.balloon-preview.flat { padding: 0; }
+.balloon-preview-picture { border-radius: 8px; }
+.balloon-preview.card { padding: 0; }
+.balloon-chat .balloon-preview { font-family: initial; font-size: initial; }
 .balloon-row-button { min-width: 24px; min-height: 24px; padding: 0; margin: -4px 0; }
 .balloon-close { opacity: 0; }
 row:hover .balloon-close, row:selected .balloon-close, .balloon-close:focus-visible { opacity: 0.7; }
 row .balloon-close:hover { opacity: 1; }
 .balloon-unread { font-weight: bold; }
-.balloon-network-row { margin-top: 6px; }
 .balloon-topic { font-size: smaller; opacity: 0.8; }
+.balloon-topic-edit { font-size: smaller; border-radius: 6px; }
+.balloon-network-row { margin-top: 6px; }
 ";
-
-/// Our answer to CTCP VERSION.
-const VERSION: &str = "Sloppy Balloon IRC";
 
 pub enum Backend {
     Irc(Arc<IrcNetwork>),
     Lounge(Arc<LoungeAccount>),
-}
-
-impl Backend {
-    pub fn input(&self, buffer: u64, text: &str) -> Input {
-        match self {
-            Backend::Irc(n) => n.input(buffer, text.to_string()),
-            Backend::Lounge(a) => a.input(buffer, text.to_string()),
-        }
-    }
 }
 
 /// A network as the window shows it.
@@ -69,24 +80,25 @@ pub struct Buf {
     pub highlights: u32,
 }
 
-impl Buf {
-    /// What the sidebar calls it: a network's name for its server window.
-    pub fn label(&self, app: &App) -> String {
-        if self.info.kind == BufferKind::Server {
-            app.nets
-                .borrow()
-                .get(&self.info.network)
-                .map_or_else(|| self.info.name.clone(), |n| n.info.name.clone())
-        } else {
-            self.info.name.clone()
-        }
-    }
+/// A buffer's comic: the core makes the panels, kept here for the comic view.
+pub struct ComicBuf {
+    comic: Arc<Comic>,
+    pub panels: Rc<RefCell<Vec<Panel>>>,
+    made: Arc<Mutex<Vec<(Panel, bool)>>>,
+    want_title: Cell<bool>,
+}
+
+/// Someone mentioned you.
+pub struct Mention {
+    pub buffer: u64,
+    pub line: Line,
 }
 
 /// What reaches the main loop from the core's threads.
 enum Event {
     Model(Box<ModelEvent>),
     Lounge(String, LoungeEvent),
+    Upload(Box<dyn FnOnce() + Send>),
 }
 
 struct ToMain(async_channel::Sender<Event>);
@@ -105,6 +117,31 @@ impl LoungeListener for LoungeToMain {
     }
 }
 
+/// The core's comic tells about its panels while it is called (on the main loop): kept until
+/// the call returns.
+struct ComicSink {
+    made: Arc<Mutex<Vec<(Panel, bool)>>>,
+    session: Arc<Session>,
+    buffer: u64,
+}
+
+impl ComicListener for ComicSink {
+    fn on_panel(&self, panel: Panel, new: bool) {
+        self.made
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((panel, new));
+    }
+
+    fn is_member(&self, nick: String) -> bool {
+        let n = nick.to_lowercase();
+        self.session
+            .members(self.buffer)
+            .iter()
+            .any(|m| m.nick.to_lowercase() == n)
+    }
+}
+
 pub struct App {
     pub gtk: adw::Application,
     pub settings: Rc<Settings>,
@@ -115,10 +152,42 @@ pub struct App {
     pub nets: RefCell<HashMap<u64, Net>>,
     pub bufs: RefCell<HashMap<u64, Buf>>,
     pub win: RefCell<Option<Rc<Window>>>,
-    /// buffers to show once they are there (asked for before they came)
+    /// buffers to show once they are there (asked for before they came): by id, or by
+    /// network and buffer name
     pending_open: RefCell<Vec<u64>>,
+    pending_names: RefCell<Vec<(String, String)>>,
     started: Cell<bool>,
     css: gtk::CssProvider,
+    pub art: Arc<ArtLibrary>,
+    pub cast: Arc<Cast>,
+    pub renderers: Renderers,
+    pub comics: RefCell<HashMap<u64, Rc<ComicBuf>>>,
+    replaying: Cell<bool>,
+    pub previews: Rc<Previews>,
+    pub mentions: RefCell<Vec<Mention>>,
+    pub mentions_unseen: Cell<u32>,
+    /// a mention's line id -> its panel
+    pub mention_panels: RefCell<HashMap<u64, u64>>,
+    whois_pending: RefCell<HashMap<(u64, String), Instant>>,
+    pub bans: RefCell<HashMap<u64, Vec<Ban>>>,
+    /// lines of the status networks
+    status_lines: RefCell<HashMap<u64, Vec<Line>>>,
+    next_status: Cell<u64>,
+}
+
+pub fn data_dir() -> std::path::PathBuf {
+    if let Ok(d) = std::env::var("SLOPPY_BALLOON_DATA") {
+        return d.into();
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(prefix) = exe.parent().and_then(|p| p.parent())
+    {
+        let d = prefix.join("share/sloppy-balloon");
+        if d.join("art").is_dir() {
+            return d;
+        }
+    }
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../balloon/data").into()
 }
 
 impl App {
@@ -127,6 +196,10 @@ impl App {
         crate::i18n::set_language(&settings.str("language"));
         let (tx, rx) = async_channel::unbounded();
         let session = Session::new(Arc::new(ToMain(tx.clone())));
+        let art = ArtLibrary::new(data_dir().join("art").to_string_lossy().into_owned());
+        let names = art.names();
+        let me = settings.str("my_character");
+        let cast = Cast::new(names.clone(), names.contains(&me).then_some(me));
         let app = Rc::new(App {
             gtk: gtk.clone(),
             settings,
@@ -137,8 +210,22 @@ impl App {
             bufs: RefCell::new(HashMap::new()),
             win: RefCell::new(None),
             pending_open: RefCell::new(Vec::new()),
+            pending_names: RefCell::new(Vec::new()),
             started: Cell::new(false),
             css: gtk::CssProvider::new(),
+            art,
+            cast,
+            renderers: Renderers::default(),
+            comics: RefCell::new(HashMap::new()),
+            replaying: Cell::new(false),
+            previews: Previews::new(),
+            mentions: RefCell::new(Vec::new()),
+            mentions_unseen: Cell::new(0),
+            mention_panels: RefCell::new(HashMap::new()),
+            whois_pending: RefCell::new(HashMap::new()),
+            bans: RefCell::new(HashMap::new()),
+            status_lines: RefCell::new(HashMap::new()),
+            next_status: Cell::new(STATUS_IDS),
         });
         if let Some(d) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(
@@ -146,7 +233,9 @@ impl App {
                 &app.css,
                 gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
             );
+            gtk::IconTheme::for_display(&d).add_search_path(data_dir().join("icons"));
         }
+        app.apply_color_scheme();
         app.update_css();
         let weak = Rc::downgrade(&app);
         glib::spawn_future_local(async move {
@@ -155,7 +244,14 @@ impl App {
                 match e {
                     Event::Model(e) => app.on_model(*e),
                     Event::Lounge(id, e) => app.on_lounge(&id, e),
+                    Event::Upload(f) => f(),
                 }
+            }
+        });
+        let weak = Rc::downgrade(&app);
+        adw::StyleManager::default().connect_dark_notify(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.restyle();
             }
         });
         app
@@ -165,13 +261,33 @@ impl App {
         self.win.borrow().clone()
     }
 
+    /// Run f on the main loop (from any thread).
+    pub fn sender(&self) -> impl Fn(Box<dyn FnOnce() + Send>) + Send + Sync + 'static {
+        let tx = self.tx.clone();
+        move |f| {
+            let _ = tx.send_blocking(Event::Upload(f));
+        }
+    }
+
     /// Connect the networks in the settings (once).
     pub fn start(self: &Rc<Self>) {
         if self.started.replace(true) {
             return;
         }
-        for cfg in self.settings.networks() {
-            self.start_backend(&cfg);
+        if let Some(lb) = self.settings.get("last_buffer").as_array()
+            && let [Value::String(net), Value::String(name)] = lb.as_slice()
+        {
+            self.pending_names
+                .borrow_mut()
+                .push((net.clone(), name.clone()));
+        }
+        let nets = self.settings.networks();
+        for cfg in &nets {
+            self.start_backend(cfg);
+        }
+        if nets.is_empty() {
+            let me = self.clone();
+            glib::idle_add_local_once(move || crate::dialogs::network_dialog(&me, None, None));
         }
     }
 
@@ -180,7 +296,8 @@ impl App {
         let opt = |k: &str| Some(s(k)).filter(|v| !v.is_empty());
         let flag = |k: &str, d: bool| cfg.get(k).and_then(Value::as_bool).unwrap_or(d);
         let id = s("id");
-        let backend = if s("type") == "lounge" {
+        let autoconnect = flag("autoconnect", true);
+        if s("type") == "lounge" {
             let config = LoungeConfig {
                 url: s("url"),
                 user: s("user"),
@@ -194,22 +311,75 @@ impl App {
                 config,
                 Arc::new(LoungeToMain(id.clone(), self.tx.clone())),
             );
-            Backend::Lounge(a)
+            self.backends
+                .borrow_mut()
+                .insert(id.clone(), Backend::Lounge(a.clone()));
+            if autoconnect {
+                a.connect();
+            } else {
+                self.lounge_status(&id, &tr("Not connected"), false);
+            }
         } else {
             let n = IrcNetwork::new(self.session.clone(), self.irc_config(cfg));
-            // the network is in the session at once: known before its events come
+            self.backends
+                .borrow_mut()
+                .insert(id.clone(), Backend::Irc(n.clone()));
             if let Some(info) = self.session.networks().into_iter().find(|i| i.id == n.id()) {
                 self.add_net(info, &id);
             }
-            Backend::Irc(n)
-        };
-        let autoconnect = flag("autoconnect", true);
-        match &backend {
-            Backend::Irc(n) if autoconnect => n.connect(),
-            Backend::Lounge(a) if autoconnect => a.connect(),
-            _ => {}
+            if autoconnect {
+                n.connect();
+            }
         }
-        self.backends.borrow_mut().insert(id, backend);
+    }
+
+    /// A network's connection ends, and it leaves the window.
+    fn stop_backend(&self, id: &str) {
+        let Some(b) = self.backends.borrow_mut().remove(id) else {
+            return;
+        };
+        match b {
+            Backend::Irc(n) => {
+                n.disconnect(Some("Sloppy Balloon".into()), false);
+                n.remove();
+            }
+            Backend::Lounge(a) => {
+                a.disconnect(false);
+                a.remove();
+            }
+        }
+        let gone: Vec<u64> = self
+            .nets
+            .borrow()
+            .iter()
+            .filter(|(_, n)| n.config_id == id)
+            .map(|(k, _)| *k)
+            .collect();
+        for n in gone {
+            self.drop_net(n);
+        }
+    }
+
+    fn drop_net(&self, network: u64) {
+        self.nets.borrow_mut().remove(&network);
+        let bufs: Vec<u64> = self
+            .bufs
+            .borrow()
+            .values()
+            .filter(|b| b.info.network == network)
+            .map(|b| b.info.id)
+            .collect();
+        for b in &bufs {
+            self.bufs.borrow_mut().remove(b);
+            self.comics.borrow_mut().remove(b);
+            self.status_lines.borrow_mut().remove(b);
+        }
+        if let Some(w) = self.window() {
+            for b in bufs {
+                w.drop_page(b);
+            }
+            w.buffers_changed();
+        }
     }
 
     fn irc_config(&self, cfg: &Map<String, Value>) -> IrcConfig {
@@ -220,20 +390,11 @@ impl App {
             .get("port")
             .and_then(|p| {
                 p.as_u64()
+                    .or_else(|| p.as_f64().map(|f| f as u64))
                     .or_else(|| p.as_str().and_then(|s| s.parse().ok()))
             })
-            .filter(|p| *p > 0)
+            .filter(|p| *p > 0 && *p < 65536)
             .unwrap_or(if tls { 6697 } else { 6667 }) as u16;
-        let list = |v: &Value| -> Vec<String> {
-            v.as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|w| !w.is_empty())
-                .map(String::from)
-                .collect()
-        };
         IrcConfig {
             conn: ConnConfig {
                 host: s("host"),
@@ -262,6 +423,15 @@ impl App {
         }
     }
 
+    /// show_motd or the highlight words changed: the IRC networks hear of it.
+    pub fn irc_settings_changed(&self) {
+        for (id, b) in self.backends.borrow().iter() {
+            if let (Backend::Irc(n), Some(cfg)) = (b, self.settings.network(id)) {
+                n.set_config(self.irc_config(&cfg));
+            }
+        }
+    }
+
     /// The settings id of the backend a core network belongs to.
     fn config_of(&self, network: u64) -> Option<String> {
         self.backends.borrow().iter().find_map(|(id, b)| match b {
@@ -271,7 +441,7 @@ impl App {
         })
     }
 
-    pub fn backend_of<R>(&self, network: u64, f: impl FnOnce(&Backend) -> R) -> Option<R> {
+    fn backend_of<R>(&self, network: u64, f: impl FnOnce(&Backend) -> R) -> Option<R> {
         let id = self
             .nets
             .borrow()
@@ -280,9 +450,80 @@ impl App {
         self.backends.borrow().get(&id).map(f)
     }
 
+    pub fn is_lounge(&self, network: u64) -> bool {
+        self.backend_of(network, |b| matches!(b, Backend::Lounge(_)))
+            .unwrap_or(false)
+    }
+
+    pub fn network_of(&self, buffer: u64) -> Option<u64> {
+        self.bufs.borrow().get(&buffer).map(|b| b.info.network)
+    }
+
+    pub fn server_of(&self, network: u64) -> Option<u64> {
+        self.nets.borrow().get(&network).map(|n| n.info.server)
+    }
+
+    pub fn kind_of(&self, buffer: u64) -> Option<BufferKind> {
+        self.bufs.borrow().get(&buffer).map(|b| b.info.kind)
+    }
+
+    pub fn name_of(&self, buffer: u64) -> String {
+        self.bufs
+            .borrow()
+            .get(&buffer)
+            .map(|b| b.info.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn net_name(&self, network: u64) -> String {
+        self.nets
+            .borrow()
+            .get(&network)
+            .map(|n| n.info.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn my_nick(&self, network: u64) -> String {
+        self.nets
+            .borrow()
+            .get(&network)
+            .map(|n| n.info.nick.clone())
+            .unwrap_or_default()
+    }
+
+    /// What the sidebar calls a buffer: a network's name for its server window.
+    pub fn label(&self, buffer: u64) -> String {
+        let bufs = self.bufs.borrow();
+        let Some(b) = bufs.get(&buffer) else {
+            return String::new();
+        };
+        if b.info.kind == BufferKind::Server {
+            self.net_name(b.info.network)
+        } else {
+            b.info.name.clone()
+        }
+    }
+
+    pub fn isupport(&self, network: u64) -> Option<Arc<ISupport>> {
+        self.session.isupport(network)
+    }
+
+    /// nick as the network compares it.
+    pub fn lower(&self, network: u64, nick: &str) -> String {
+        self.isupport(network)
+            .map_or_else(|| nick.to_lowercase(), |i| i.lower(nick.to_string()))
+    }
+
+    pub fn is_self(&self, network: u64, nick: &str) -> bool {
+        self.lower(network, nick) == self.lower(network, &self.my_nick(network))
+    }
+
     fn add_net(&self, info: NetworkInfo, config_id: &str) {
         let w = status_words(info.status.clone(), language());
         let id = info.id;
+        if !info.nick.is_empty() {
+            self.cast.add_self_nick(info.nick.to_lowercase());
+        }
         self.nets.borrow_mut().insert(
             id,
             Net {
@@ -295,6 +536,17 @@ impl App {
         for b in self.session.buffers(id) {
             self.add_buf(b);
         }
+        // a The Lounge account's status network goes when its first real one comes
+        let status: Vec<u64> = self
+            .nets
+            .borrow()
+            .iter()
+            .filter(|(k, n)| **k >= STATUS_IDS && n.config_id == config_id)
+            .map(|(k, _)| *k)
+            .collect();
+        for s in status {
+            self.drop_net(s);
+        }
         if let Some(w) = self.window() {
             w.buffers_changed();
         }
@@ -302,12 +554,83 @@ impl App {
 
     fn add_buf(&self, info: BufferInfo) {
         let id = info.id;
+        if self.bufs.borrow().contains_key(&id) {
+            return;
+        }
+        if info.kind != BufferKind::Server && id < STATUS_IDS {
+            let made = Arc::new(Mutex::new(Vec::new()));
+            let sink = ComicSink {
+                made: made.clone(),
+                session: self.session.clone(),
+                buffer: id,
+            };
+            let (font, size) = self.comic_font();
+            let comic = Comic::new(
+                self.cast.clone(),
+                self.art.clone(),
+                font,
+                size,
+                self.settings.bool("extra_rules"),
+                Arc::new(sink),
+            );
+            self.comics.borrow_mut().insert(
+                id,
+                Rc::new(ComicBuf {
+                    comic,
+                    panels: Rc::default(),
+                    made,
+                    want_title: Cell::new(false),
+                }),
+            );
+        }
         let (unread, highlights) = (info.unread, info.highlights);
-        self.bufs.borrow_mut().entry(id).or_insert(Buf {
-            info,
-            unread,
-            highlights,
-        });
+        let key = (self.net_name(info.network), info.name.to_lowercase());
+        self.bufs.borrow_mut().insert(
+            id,
+            Buf {
+                info,
+                unread,
+                highlights,
+            },
+        );
+        let wanted = self
+            .pending_names
+            .borrow()
+            .iter()
+            .any(|(n, b)| *n == key.0 && b.to_lowercase() == key.1);
+        if wanted {
+            self.pending_names
+                .borrow_mut()
+                .retain(|(n, b)| !(*n == key.0 && b.to_lowercase() == key.1));
+            if let Some(w) = self.window() {
+                glib::idle_add_local_once(move || w.show_buffer(Some(id)));
+            }
+        }
+    }
+
+    fn comic_font(&self) -> (String, f64) {
+        let mut font = self.settings.str("comic_font");
+        if font.is_empty() {
+            font = "Comic Relief".into();
+        }
+        (
+            font,
+            self.settings
+                .get("comic_font_size")
+                .as_f64()
+                .unwrap_or(11.0),
+        )
+    }
+
+    /// The lines of a buffer, oldest first.
+    pub fn lines(&self, buffer: u64, count: u32) -> Vec<Line> {
+        if buffer >= STATUS_IDS {
+            let s = self.status_lines.borrow();
+            let l = s.get(&buffer).cloned().unwrap_or_default();
+            let skip = l.len().saturating_sub(count as usize);
+            return l.into_iter().skip(skip).collect();
+        }
+        self.session.lines(buffer, count)
     }
 
     // ------------------------------------------------------------ what the core tells
@@ -324,6 +647,9 @@ impl App {
                     }
                     return;
                 }
+                if !network.nick.is_empty() {
+                    self.cast.add_self_nick(network.nick.to_lowercase());
+                }
                 let w = status_words(network.status.clone(), language());
                 if let Some(n) = self.nets.borrow_mut().get_mut(&id) {
                     n.info = network;
@@ -334,15 +660,7 @@ impl App {
                     win.network_changed(id);
                 }
             }
-            ModelEvent::NetworkRemoved { network } => {
-                self.nets.borrow_mut().remove(&network);
-                self.bufs
-                    .borrow_mut()
-                    .retain(|_, b| b.info.network != network);
-                if let Some(win) = win {
-                    win.buffers_changed();
-                }
-            }
+            ModelEvent::NetworkRemoved { network } => self.drop_net(network),
             ModelEvent::BufferAdded { buffer } => {
                 let id = buffer.id;
                 if !self.nets.borrow().contains_key(&buffer.network) {
@@ -364,12 +682,15 @@ impl App {
                 let id = buffer.id;
                 let renamed;
                 if let Some(b) = self.bufs.borrow_mut().get_mut(&id) {
-                    renamed = b.info.name != buffer.name;
+                    renamed = b.info.name != buffer.name || b.info.joined != buffer.joined;
                     if buffer.muted == Some(true) {
                         b.unread = 0;
                     }
                     b.info = buffer;
                 } else {
+                    if !self.nets.borrow().contains_key(&buffer.network) {
+                        return;
+                    }
                     self.add_buf(buffer);
                     renamed = true;
                 }
@@ -382,12 +703,19 @@ impl App {
             }
             ModelEvent::BufferRemoved { buffer } => {
                 self.bufs.borrow_mut().remove(&buffer);
+                self.comics.borrow_mut().remove(&buffer);
                 if let Some(win) = win {
-                    win.buffer_removed(buffer);
+                    win.drop_page(buffer);
+                    win.buffers_changed();
                 }
             }
             ModelEvent::LineAdded { buffer, line } => self.on_line(buffer, line),
             ModelEvent::Cleared { buffer } => {
+                if let Some(c) = self.comics.borrow().get(&buffer) {
+                    c.comic.clear();
+                    c.panels.borrow_mut().clear();
+                    c.made.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                }
                 if let Some(win) = win {
                     win.buffer_cleared(buffer);
                 }
@@ -396,13 +724,48 @@ impl App {
             | ModelEvent::MemberChanged { buffer, .. }
             | ModelEvent::MemberRemoved { buffer, .. }
             | ModelEvent::MemberRenamed { buffer, .. } => {
+                let want = self
+                    .comics
+                    .borrow()
+                    .get(&buffer)
+                    .is_some_and(|c| c.want_title.replace(false));
+                if want {
+                    self.title_panel(buffer);
+                }
                 if let Some(win) = win {
                     win.members_changed(buffer);
                 }
             }
+            ModelEvent::NickChanged { old, new, .. } => self.cast.rename(old, new),
+            ModelEvent::UserHost {
+                network,
+                nick,
+                host,
+            } => {
+                if let Some(win) = win {
+                    win.user_host(network, &nick, &host);
+                }
+            }
+            ModelEvent::Whois { network, info } => self.on_whois(network, info),
+            ModelEvent::Bans { buffer, bans } => {
+                self.bans.borrow_mut().insert(buffer, bans);
+                if let Some(win) = win {
+                    win.bans_came(buffer);
+                }
+            }
             ModelEvent::WantOpen { buffer } => self.want_open(buffer),
             ModelEvent::Welcome { network } => self.on_welcome(network),
-            _ => {}
+            ModelEvent::Joined { buffer } => {
+                if let Some(c) = self.comics.borrow().get(&buffer) {
+                    c.want_title.set(true);
+                }
+            }
+            ModelEvent::HistoryBegin { buffer } => {
+                if self.kind_of(buffer) == Some(BufferKind::Channel) {
+                    self.title_panel(buffer);
+                }
+            }
+            ModelEvent::HistoryEnd { .. } => {}
         }
     }
 
@@ -411,20 +774,30 @@ impl App {
         if let Some(w) = &win {
             w.line_added(buffer, &line);
         }
+        let name = self.name_of(buffer);
+        let Some(text) = line_words(line.clone(), name, language()) else {
+            return;
+        };
+        if !self.replaying.get() {
+            self.comic_line(buffer, &line, &text);
+        }
+        if self.settings.bool("logging") && !line.history {
+            self.log(buffer, &line, &text);
+        }
         let talk = matches!(
             line.kind,
             LineKind::Privmsg | LineKind::Action | LineKind::Notice
         );
+        let shown = win.as_ref().is_some_and(|w| w.current() == Some(buffer));
+        let visible = shown && win.as_ref().is_some_and(|w| w.win.is_active());
+        if line.highlight && !line.own && talk {
+            self.mention(buffer, &line, visible);
+        }
         if line.history || !talk || line.own {
             return;
         }
-        let shown = win.as_ref().is_some_and(|w| w.current() == Some(buffer));
         let muted = self.is_muted(buffer);
-        let query = self
-            .bufs
-            .borrow()
-            .get(&buffer)
-            .is_some_and(|b| b.info.kind == BufferKind::Query);
+        let query = self.kind_of(buffer) == Some(BufferKind::Query);
         let hl = line.highlight || (query && line.kind != LineKind::Notice && !muted);
         if !shown && (hl || !muted) {
             if let Some(b) = self.bufs.borrow_mut().get_mut(&buffer) {
@@ -433,43 +806,238 @@ impl App {
                     b.highlights += 1;
                 }
             }
-            if let Some(w) = win {
+            if let Some(w) = &win {
                 w.buffer_changed(buffer);
+            }
+        }
+        if !visible
+            && hl
+            && ((line.highlight && self.settings.bool("notifications"))
+                || (query && self.settings.bool("notify_queries")))
+        {
+            self.notify(buffer, &line);
+        }
+    }
+
+    // ------------------------------------------------------------ comics
+
+    fn comic_line(&self, buffer: u64, line: &Line, text: &str) {
+        let Some(c) = self.comics.borrow().get(&buffer).cloned() else {
+            return;
+        };
+        let comic = &c.comic;
+        let when = line.time;
+        match line.kind {
+            LineKind::Privmsg | LineKind::Action => {
+                if line.kind == LineKind::Privmsg
+                    && let Some(name) = appears_as(&line.text)
+                {
+                    if let Some(got) = self.cast.set_look(line.nick.clone(), name) {
+                        self.relook(&line.nick, &got);
+                        if !line.own {
+                            comic.event(
+                                trf(
+                                    "{nick} appears as {name}",
+                                    &[("nick", &line.nick), ("name", &capitalize(&got))],
+                                ),
+                                when,
+                            );
+                        }
+                    }
+                } else {
+                    comic.say(
+                        line.nick.clone(),
+                        line.text.clone(),
+                        line.kind == LineKind::Action,
+                        when,
+                        line.highlight,
+                    );
+                    self.drain_comic(buffer);
+                    if line.highlight
+                        && let Some(p) = c.panels.borrow().last()
+                    {
+                        self.mention_panels.borrow_mut().insert(line.id, p.seq);
+                    }
+                    if self.settings.bool("image_previews") {
+                        for (_a, _b, url) in
+                            find_urls(&strip(line.text.clone())).into_iter().take(3)
+                        {
+                            if is_image_url(&url) {
+                                comic.image(line.nick.clone(), url, when);
+                            }
+                        }
+                    }
+                }
+            }
+            LineKind::Notice if !line.nick.is_empty() => {
+                let t = if line.text.starts_with('(') {
+                    line.text.clone()
+                } else {
+                    format!("({})", line.text)
+                };
+                comic.say(line.nick.clone(), t, false, when, false);
+            }
+            LineKind::Join | LineKind::Part | LineKind::Quit | LineKind::Nick => {
+                if self.settings.str("joins") != "hide"
+                    && !(line.own && line.kind == LineKind::Join)
+                {
+                    comic.event(text.to_string(), when);
+                }
+            }
+            LineKind::Kick | LineKind::Topic => comic.event(text.to_string(), when),
+            _ => {}
+        }
+        self.drain_comic(buffer);
+    }
+
+    /// The panels the core made or changed in the last call: into the list, and shown.
+    fn drain_comic(&self, buffer: u64) {
+        let Some(c) = self.comics.borrow().get(&buffer).cloned() else {
+            return;
+        };
+        let made: Vec<(Panel, bool)> =
+            std::mem::take(&mut *c.made.lock().unwrap_or_else(|e| e.into_inner()));
+        if made.is_empty() {
+            return;
+        }
+        let mut any_new = false;
+        {
+            let mut panels = c.panels.borrow_mut();
+            for (p, new) in made {
+                if new || panels.is_empty() {
+                    panels.push(p);
+                    any_new = true;
+                    if panels.len() > balloon_core::comic::engine::MAX_PANELS {
+                        panels.remove(0);
+                    }
+                } else if let Some(old) = panels.iter_mut().rev().find(|o| o.seq == p.seq) {
+                    *old = p;
+                } else {
+                    panels.push(p);
+                    any_new = true;
+                }
+            }
+        }
+        if !self.replaying.get()
+            && let Some(w) = self.window()
+        {
+            w.panel_changed(buffer, any_new);
+        }
+    }
+
+    fn title_panel(&self, buffer: u64) {
+        let Some(c) = self.comics.borrow().get(&buffer).cloned() else {
+            return;
+        };
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        let me = self.my_nick(network);
+        let isup = self.isupport(network);
+        let mut members = self.session.members(buffer);
+        members.sort_by_cached_key(|m| {
+            (
+                isup.as_ref().map_or(99, |i| i.rank(m.prefix.clone())),
+                m.nick.to_lowercase(),
+            )
+        });
+        let mut nicks = vec![me.clone()];
+        nicks.extend(
+            members
+                .into_iter()
+                .map(|m| m.nick)
+                .filter(|n| !self.is_self(network, n)),
+        );
+        c.comic.title(self.name_of(buffer), nicks, 0.0);
+        self.drain_comic(buffer);
+    }
+
+    /// A buffer's comic made again from its lines (the settings for it changed).
+    fn replay(&self, buffer: u64) {
+        let Some(c) = self.comics.borrow().get(&buffer).cloned() else {
+            return;
+        };
+        let (font, size) = self.comic_font();
+        c.comic.set_font(font, size);
+        c.comic.set_extra_rules(self.settings.bool("extra_rules"));
+        c.comic.clear();
+        c.made.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        c.panels.borrow_mut().clear();
+        self.replaying.set(true);
+        if self.kind_of(buffer) == Some(BufferKind::Channel) {
+            self.title_panel(buffer);
+        }
+        let name = self.name_of(buffer);
+        for line in self.session.lines(buffer, 3000) {
+            if let Some(text) = line_words(line.clone(), name.clone(), language()) {
+                self.comic_line(buffer, &line, &text);
+            }
+        }
+        self.replaying.set(false);
+    }
+
+    /// All comics again (the lettering, the rules or the pictures changed).
+    pub fn rebuild_comics(&self) {
+        self.renderers.clear();
+        let ids: Vec<u64> = self.comics.borrow().keys().copied().collect();
+        for b in ids {
+            self.replay(b);
+        }
+        if let Some(w) = self.window() {
+            w.restyle();
+        }
+    }
+
+    fn relook(&self, nick: &str, look: &str) {
+        for c in self.comics.borrow().values() {
+            c.comic.relook(nick.to_string(), look.to_string());
+        }
+        let ids: Vec<u64> = self.comics.borrow().keys().copied().collect();
+        for b in ids {
+            self.drain_comic(b);
+        }
+        if let Some(w) = self.window() {
+            w.members_refresh();
+        }
+    }
+
+    pub fn renderer_for(&self, buffer: u64) -> Arc<ComicRenderer> {
+        self.renderers.get(self, Some(self.background_of(buffer)))
+    }
+
+    /// For an image panel: the picture (None, and true while it loads).
+    pub fn picture(&self, buffer: u64, url: &str) -> (Option<Arc<Picture>>, bool) {
+        match self.previews.cached(url, false) {
+            Some(Some(s)) => (s.picture.clone(), false),
+            Some(None) => (None, false),
+            None => {
+                let app = self.window().and_then(|w| w.app());
+                let u = url.to_string();
+                self.previews.get(url, false, move |_| {
+                    let Some(app) = app else { return };
+                    if let Some(c) = app.comics.borrow().get(&buffer) {
+                        for p in c.panels.borrow_mut().iter_mut().filter(|p| p.url == u) {
+                            p.rev += 1;
+                        }
+                    }
+                    if let Some(w) = app.window() {
+                        w.panel_changed(buffer, false);
+                    }
+                });
+                (None, true)
             }
         }
     }
 
-    /// Logged in to an IRC network: the user's own commands ("perform").
-    fn on_welcome(self: &Rc<Self>, network: u64) {
-        let Some(id) = self
-            .nets
-            .borrow()
-            .get(&network)
-            .map(|n| n.config_id.clone())
-        else {
-            return;
-        };
-        let Some(cfg) = self
-            .settings
-            .networks()
-            .into_iter()
-            .find(|n| n.get("id").and_then(Value::as_str) == Some(&id))
-        else {
-            return;
-        };
-        let server = self.nets.borrow().get(&network).map(|n| n.info.server);
-        for cmd in cfg
-            .get("perform")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            if let (Some(server), false) = (server, cmd.trim().is_empty()) {
-                self.send_input(server, cmd.trim());
-            }
+    pub fn comic_dark(&self) -> bool {
+        match self.settings.str("comic_dark").as_str() {
+            "dark" => true,
+            "light" => false,
+            _ => adw::StyleManager::default().is_dark(),
         }
     }
+
+    // ------------------------------------------------------------ The Lounge
 
     fn on_lounge(self: &Rc<Self>, id: &str, e: LoungeEvent) {
         let (text, error) = match e {
@@ -482,14 +1050,15 @@ impl App {
                 });
                 return;
             }
-            LoungeEvent::Connecting { .. } | LoungeEvent::Connected | LoungeEvent::LoggingIn => {
+            LoungeEvent::Trace { text } => {
+                eprintln!("[{id}] {text}");
                 return;
             }
-            LoungeEvent::BadAddress { url } => {
-                (format!("{}: {url}", tr("Not a The Lounge address")), true)
-            }
+            LoungeEvent::Connecting { .. } => (tr("Connecting to The Lounge…"), false),
+            LoungeEvent::LoggingIn => (tr("Logging in to The Lounge…"), false),
+            LoungeEvent::BadAddress { url } => (trf("Invalid address: {u}", &[("u", &url)]), true),
             LoungeEvent::ConnectFailed { message } => (
-                format!("{}: {message}", tr("Cannot reach The Lounge")),
+                trf("Cannot reach The Lounge: {e}", &[("e", &message)]),
                 true,
             ),
             LoungeEvent::LoginFailed => (
@@ -501,69 +1070,526 @@ impl App {
             LoungeEvent::Lost { .. } => (tr("Connection to The Lounge lost"), true),
             _ => return,
         };
-        if let Some(w) = self.window() {
-            w.toast(&text);
+        self.lounge_status(id, &text, error);
+    }
+
+    /// How a The Lounge account is doing: on its networks, or on a status network of its own
+    /// while it has none.
+    fn lounge_status(&self, id: &str, text: &str, error: bool) {
+        let Some(Backend::Lounge(a)) = self.backends.borrow().get(id).map(|b| match b {
+            Backend::Lounge(a) => Backend::Lounge(a.clone()),
+            Backend::Irc(n) => Backend::Irc(n.clone()),
+        }) else {
+            return;
+        };
+        let real = a.networks();
+        if !real.is_empty() {
+            let on = a.is_logged_in();
+            for n in &real {
+                if let Some(net) = self.nets.borrow_mut().get_mut(n) {
+                    net.connected = on && a.is_online(*n);
+                    net.status = text.to_string();
+                }
+            }
+            if let Some(w) = self.window() {
+                for n in real {
+                    w.network_changed(n);
+                }
+            }
+            return;
         }
-        if error {
-            eprintln!("The Lounge ({id}): {text}");
+        let existing = self
+            .nets
+            .borrow()
+            .iter()
+            .find(|(k, n)| **k >= STATUS_IDS && n.config_id == id)
+            .map(|(k, _)| *k);
+        let net = existing.unwrap_or_else(|| {
+            let net = self.next_status.get();
+            self.next_status.set(net + 2);
+            let server = net + 1;
+            let name = self
+                .settings
+                .network(id)
+                .and_then(|c| c.get("name").and_then(Value::as_str).map(String::from))
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "The Lounge".into());
+            let info = NetworkInfo {
+                id: net,
+                name: name.clone(),
+                nick: String::new(),
+                status: NetStatus::Disconnected,
+                server,
+            };
+            self.nets.borrow_mut().insert(
+                net,
+                Net {
+                    info,
+                    config_id: id.into(),
+                    connected: false,
+                    status: String::new(),
+                },
+            );
+            let b = BufferInfo {
+                id: server,
+                network: net,
+                name,
+                kind: BufferKind::Server,
+                joined: false,
+                topic: String::new(),
+                topic_by: String::new(),
+                muted: None,
+                unread: 0,
+                highlights: 0,
+            };
+            self.bufs.borrow_mut().insert(
+                server,
+                Buf {
+                    info: b,
+                    unread: 0,
+                    highlights: 0,
+                },
+            );
+            if let Some(w) = self.window() {
+                w.buffers_changed();
+            }
+            net
+        });
+        if let Some(n) = self.nets.borrow_mut().get_mut(&net) {
+            n.status = text.to_string();
+        }
+        let server = net + 1;
+        let kind = if error {
+            LineKind::Error
+        } else {
+            LineKind::Info
+        };
+        let mut line = Line::new(kind, "", text);
+        line.time = glib::real_time() as f64 / 1e6;
+        line.id = self.next_status.get() << 20
+            | self.status_lines.borrow().get(&server).map_or(0, Vec::len) as u64;
+        self.status_lines
+            .borrow_mut()
+            .entry(server)
+            .or_default()
+            .push(line.clone());
+        if let Some(w) = self.window() {
+            w.network_changed(net);
+            w.line_added(server, &line);
         }
     }
 
-    // ------------------------------------------------------------ doing
+    // ------------------------------------------------------------ mentions, notifications, logs
+
+    fn mention(&self, buffer: u64, line: &Line, visible: bool) {
+        let mut m = self.mentions.borrow_mut();
+        if m.iter().any(|x| {
+            x.buffer == buffer
+                && x.line.time == line.time
+                && x.line.nick == line.nick
+                && x.line.text == line.text
+        }) {
+            return;
+        }
+        m.push(Mention {
+            buffer,
+            line: line.clone(),
+        });
+        let n = m.len();
+        if n > MAX_MENTIONS {
+            m.drain(..n - MAX_MENTIONS);
+        }
+        drop(m);
+        if !visible && !line.history {
+            self.mentions_unseen.set(self.mentions_unseen.get() + 1);
+        }
+        if let Some(w) = self.window() {
+            w.mentions_changed();
+        }
+    }
+
+    pub fn clear_mentions(&self) {
+        self.mentions.borrow_mut().clear();
+        self.mentions_unseen.set(0);
+        if let Some(w) = self.window() {
+            w.mentions_changed();
+        }
+    }
+
+    fn notification_id(&self, buffer: u64) -> String {
+        let net = self
+            .network_of(buffer)
+            .map(|n| self.net_name(n))
+            .unwrap_or_default();
+        let esc = |s: &str| glib::Uri::escape_string(s, None, false).to_string();
+        format!(
+            "msg-{}-{}",
+            esc(&net),
+            esc(&self.name_of(buffer).to_lowercase())
+        )
+    }
+
+    fn notify(&self, buffer: u64, line: &Line) {
+        let query = self.kind_of(buffer) == Some(BufferKind::Query);
+        let title = if query {
+            line.nick.clone()
+        } else {
+            format!("{} — {}", line.nick, self.name_of(buffer))
+        };
+        let n = gio::Notification::new(&title);
+        n.set_body(Some(
+            &strip(line.text.clone())
+                .chars()
+                .take(300)
+                .collect::<String>(),
+        ));
+        // names, not ids: a click must still work after a restart
+        let net = self
+            .network_of(buffer)
+            .map(|n| self.net_name(n))
+            .unwrap_or_default();
+        n.set_default_action_and_target_value(
+            "app.show-buffer",
+            Some(&format!("{net}\n{}", self.name_of(buffer)).to_variant()),
+        );
+        n.set_priority(gio::NotificationPriority::High);
+        self.gtk
+            .send_notification(Some(&self.notification_id(buffer)), &n);
+    }
+
+    /// The user looks at buffer: its notification can go.
+    pub fn seen(&self, buffer: u64) {
+        self.gtk
+            .withdraw_notification(&self.notification_id(buffer));
+    }
+
+    /// The notification's show-buffer action: "network\nbuffer".
+    pub fn show_by_name(&self, target: &str) {
+        let (net, name) = target.split_once('\n').unwrap_or((target, ""));
+        let found = self
+            .bufs
+            .borrow()
+            .values()
+            .find(|b| {
+                self.net_name(b.info.network) == net
+                    && b.info.name.to_lowercase() == name.to_lowercase()
+            })
+            .map(|b| b.info.id);
+        if let (Some(b), Some(w)) = (found, self.window()) {
+            w.show_buffer(Some(b));
+            w.win.present();
+        }
+    }
+
+    fn log(&self, buffer: u64, line: &Line, text: &str) {
+        let safe = |s: &str| -> String {
+            let s: String = s
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || "#-_.+".contains(c) {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .take(80)
+                .collect();
+            if s.is_empty() { "_".into() } else { s }
+        };
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        let dir = glib::user_data_dir()
+            .join("sloppy-balloon/logs")
+            .join(safe(&self.net_name(network)));
+        let ts = glib::DateTime::from_unix_local(line.time as i64)
+            .ok()
+            .and_then(|d| d.format("%Y-%m-%d %H:%M:%S").ok())
+            .unwrap_or_default();
+        let t = strip(text.to_string());
+        let out = match line.kind {
+            LineKind::Privmsg => format!("{ts} <{}> {t}\n", line.nick),
+            LineKind::Action => format!("{ts} * {} {t}\n", line.nick),
+            LineKind::Notice => format!("{ts} -{}- {t}\n", line.nick),
+            _ => format!("{ts} -- {t}\n"),
+        };
+        let _ = std::fs::create_dir_all(&dir).and_then(|_| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join(format!("{}.log", safe(&self.name_of(buffer)))))
+                .and_then(|mut f| f.write_all(out.as_bytes()))
+        });
+    }
+
+    // ------------------------------------------------------------ whois
+
+    fn on_whois(&self, network: u64, info: WhoisInfo) {
+        let key = (network, self.lower(network, &info.nick));
+        let asked = self
+            .whois_pending
+            .borrow_mut()
+            .remove(&key)
+            .is_some_and(|t| t.elapsed().as_secs() < 30);
+        let Some(w) = self.window() else { return };
+        if !asked {
+            return;
+        }
+        if info.error {
+            w.toast(&trf(
+                "There is nobody called {nick} on {net}",
+                &[("nick", &info.nick), ("net", &self.net_name(network))],
+            ));
+            return;
+        }
+        crate::dialogs::whois(&w, network, &info);
+    }
+
+    // ------------------------------------------------------------ settings of buffers
+
+    pub fn key_of(&self, buffer: u64) -> String {
+        let net = self
+            .network_of(buffer)
+            .map(|n| self.net_name(n))
+            .unwrap_or_default();
+        format!("{net}/{}", self.name_of(buffer)).to_lowercase()
+    }
 
     pub fn is_muted(&self, buffer: u64) -> bool {
-        let bufs = self.bufs.borrow();
-        let Some(b) = bufs.get(&buffer) else {
-            return false;
-        };
-        if let Some(m) = b.info.muted {
+        if let Some(m) = self.bufs.borrow().get(&buffer).and_then(|b| b.info.muted) {
             return m;
         }
-        let net = self
-            .nets
-            .borrow()
-            .get(&b.info.network)
-            .map(|n| n.info.name.to_lowercase())
-            .unwrap_or_default();
-        let key = format!("{net}/{}", b.info.name.to_lowercase());
+        let key = self.key_of(buffer);
         self.settings
             .get("muted")
             .as_array()
             .is_some_and(|a| a.iter().any(|k| k.as_str() == Some(&key)))
     }
 
+    /// Muted: new messages give no count and no bold name; mentions still do.
+    pub fn set_muted(&self, buffer: u64, on: bool) {
+        let key = self.key_of(buffer);
+        let mut keys: Vec<Value> = self
+            .settings
+            .get("muted")
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|k| k.as_str() != Some(&key))
+            .collect();
+        if on {
+            keys.push(key.into());
+        }
+        self.settings.set("muted", Value::Array(keys));
+        if let Some(b) = self.bufs.borrow_mut().get_mut(&buffer) {
+            if b.info.muted.is_some() {
+                b.info.muted = Some(on);
+            }
+            if on {
+                b.unread = 0;
+            }
+        }
+        if let Some(network) = self.network_of(buffer) {
+            self.backend_of(network, |b| {
+                if let Backend::Lounge(a) = b {
+                    a.set_muted(buffer, on);
+                }
+            });
+        }
+        if let Some(w) = self.window() {
+            w.buffer_changed(buffer);
+        }
+    }
+
+    fn per_buffer(&self, setting: &str, buffer: u64) -> Option<String> {
+        self.settings
+            .get(setting)
+            .get(self.key_of(buffer))
+            .and_then(Value::as_str)
+            .map(String::from)
+    }
+
+    fn set_per_buffer(&self, setting: &str, buffer: u64, value: &str) {
+        let mut m = self
+            .settings
+            .get(setting)
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        m.insert(self.key_of(buffer), value.into());
+        self.settings.set(setting, Value::Object(m));
+    }
+
+    /// "comic" or "text".
+    pub fn view_of(&self, buffer: u64) -> String {
+        if self.kind_of(buffer) == Some(BufferKind::Server)
+            || !self.comics.borrow().contains_key(&buffer)
+        {
+            return "text".into();
+        }
+        self.per_buffer("views", buffer)
+            .unwrap_or_else(|| self.settings.str("default_view"))
+    }
+
+    pub fn set_view(&self, buffer: u64, view: &str) {
+        self.set_per_buffer("views", buffer, view);
+    }
+
+    pub fn background_of(&self, buffer: u64) -> String {
+        let bgs = self.art.backgrounds();
+        let name = self
+            .per_buffer("backgrounds", buffer)
+            .or_else(|| Some(self.settings.str("default_background")).filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| self.art.default_background());
+        if bgs.contains(&name) {
+            name
+        } else {
+            self.art.default_background()
+        }
+    }
+
+    pub fn set_background(&self, buffer: u64, name: &str) {
+        self.set_per_buffer("backgrounds", buffer, name);
+        if let Some(w) = self.window() {
+            w.restyle_buffer(buffer);
+        }
+    }
+
+    pub fn set_my_character(&self, name: &str, announce: Option<bool>) -> bool {
+        if !self.art.names().iter().any(|n| n == name) {
+            return false;
+        }
+        self.cast.set_self_look(name.to_string());
+        self.settings.set("my_character", name.into());
+        let nicks: Vec<String> = self
+            .nets
+            .borrow()
+            .values()
+            .map(|n| n.info.nick.clone())
+            .filter(|n| !n.is_empty())
+            .collect();
+        for nick in nicks {
+            if let Some(got) = self.cast.set_look(nick.clone(), name.to_string()) {
+                self.relook(&nick, &got);
+            }
+        }
+        let announce = announce.unwrap_or_else(|| self.settings.bool("announce_character"));
+        let w = self.window();
+        if let Some(b) = w.as_ref().and_then(|w| w.current())
+            && announce
+            && self.kind_of(b) != Some(BufferKind::Server)
+            && self
+                .network_of(b)
+                .is_some_and(|n| self.nets.borrow().get(&n).is_some_and(|n| n.connected))
+        {
+            self.say(b, &format!("# Appears as {}.", name.to_uppercase()));
+        }
+        if let Some(w) = w {
+            w.my_look_changed();
+        }
+        true
+    }
+
+    /// /appear: list the characters, or become one (and say so where you are).
+    fn appear(&self, buffer: u64, rest: &str) {
+        let name = rest.trim().to_lowercase();
+        let name = name.trim_end_matches('.');
+        let list = self.art.names().join(", ");
+        if name.is_empty() {
+            self.session.add_line(
+                buffer,
+                LineKind::Info,
+                trf("Characters: {list}", &[("list", &list)]),
+                String::new(),
+                Vec::new(),
+            );
+            return;
+        }
+        if !self.set_my_character(name, Some(false)) {
+            self.session.add_line(
+                buffer,
+                LineKind::Error,
+                trf(
+                    "No character called {n}. Characters: {list}",
+                    &[("n", name), ("list", &list)],
+                ),
+                String::new(),
+                Vec::new(),
+            );
+            return;
+        }
+        if self.kind_of(buffer) != Some(BufferKind::Server) {
+            self.say(buffer, &format!("# Appears as {}.", name.to_uppercase()));
+        }
+    }
+
+    // ------------------------------------------------------------ doing
+
     /// A line the user typed in buffer: the core carries it out; what is left is the app's.
     pub fn send_input(self: &Rc<Self>, buffer: u64, text: &str) {
-        let Some(network) = self.bufs.borrow().get(&buffer).map(|b| b.info.network) else {
+        let Some(network) = self.network_of(buffer) else {
             return;
         };
-        let Some(r) = self.backend_of(network, |b| b.input(buffer, text)) else {
+        if buffer >= STATUS_IDS {
+            let id = self
+                .nets
+                .borrow()
+                .get(&network)
+                .map(|n| n.config_id.clone())
+                .unwrap_or_default();
+            self.lounge_status(&id, &tr("Not logged in to The Lounge"), true);
             return;
-        };
+        }
+        let r = self.backend_of(network, |b| match b {
+            Backend::Irc(n) => n.input(buffer, text.to_string()),
+            Backend::Lounge(a) => a.input(buffer, text.to_string()),
+        });
+        let Some(r) = r else { return };
         match r {
             Input::Done => {}
             Input::Open { buffer } => self.want_open(buffer),
             Input::Close { buffer } => self.close_buffer(buffer),
-            Input::Clear { buffer } => self.session.clear(buffer),
+            Input::Clear { buffer } => self.clear_buffer(buffer),
+            Input::Appear { buffer, character } => self.appear(buffer, &character),
+            Input::Bans { buffer } => {
+                if let Some(w) = self.window() {
+                    crate::dialogs::bans(&w, buffer);
+                }
+            }
+            Input::Whois { nick } => {
+                let key = (network, self.lower(network, &nick));
+                self.whois_pending.borrow_mut().insert(key, Instant::now());
+            }
             Input::Nick { nick } => {
                 if let Some(id) = self
                     .nets
                     .borrow()
                     .get(&network)
                     .map(|n| n.config_id.clone())
+                    && !self.is_lounge(network)
                 {
                     self.settings.edit_network(&id, |n| {
                         n.insert("nick".into(), nick.into());
                     });
                 }
             }
-            // the comic, the ban list and WHOIS come with their parts of the window
-            Input::Appear { .. } | Input::Bans { .. } | Input::Whois { .. } => {}
         }
     }
 
+    /// Say text in buffer (no /command).
+    pub fn say(&self, buffer: u64, text: &str) {
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        self.backend_of(network, |b| match b {
+            Backend::Irc(n) => n.say(buffer, text.to_string(), false),
+            Backend::Lounge(a) => a.say(buffer, text.to_string(), false),
+        });
+    }
+
     /// Show a buffer, now or as soon as it is there.
-    pub fn want_open(self: &Rc<Self>, buffer: u64) {
+    pub fn want_open(&self, buffer: u64) {
         if self.bufs.borrow().contains_key(&buffer) {
             if let Some(w) = self.window() {
                 w.show_buffer(Some(buffer));
@@ -573,28 +1599,92 @@ impl App {
         }
     }
 
-    /// Leave and close a channel, close a query.
+    /// A private conversation with nick.
+    pub fn open_query(self: &Rc<Self>, network: u64, nick: &str) {
+        if self.is_self(network, nick) {
+            return;
+        }
+        let l = self.lower(network, nick);
+        let found = self
+            .bufs
+            .borrow()
+            .values()
+            .find(|b| {
+                b.info.network == network
+                    && b.info.kind == BufferKind::Query
+                    && self.lower(network, &b.info.name) == l
+            })
+            .map(|b| b.info.id);
+        match found {
+            Some(b) => self.want_open(b),
+            None => {
+                if let Some(s) = self.server_of(network) {
+                    self.send_input(s, &format!("/query {nick}"));
+                }
+            }
+        }
+    }
+
+    /// Leave and close a channel, close a query; for a network's window: remove the network.
     pub fn close_buffer(self: &Rc<Self>, buffer: u64) {
-        let Some((network, kind)) = self
+        let Some((network, kind, name)) = self
             .bufs
             .borrow()
             .get(&buffer)
-            .map(|b| (b.info.network, b.info.kind))
+            .map(|b| (b.info.network, b.info.kind, b.info.name.clone()))
         else {
             return;
         };
         if kind == BufferKind::Server {
-            return; // removing a network comes with the network settings
+            crate::dialogs::remove_network(self, network);
+            return;
+        }
+        if let Some(w) = self.window()
+            && w.current() == Some(buffer)
+        {
+            let order = self.ordered();
+            let i = order.iter().position(|b| *b == buffer).unwrap_or(0);
+            let next = if i > 0 {
+                order.get(i - 1)
+            } else {
+                order.get(i + 1)
+            }
+            .copied();
+            w.show_buffer(next);
         }
         self.backend_of(network, |b| match b {
             Backend::Irc(n) => n.close(buffer, None),
             Backend::Lounge(a) => a.close(buffer),
         });
+        if kind == BufferKind::Channel
+            && !self.is_lounge(network)
+            && let Some(id) = self
+                .nets
+                .borrow()
+                .get(&network)
+                .map(|n| n.config_id.clone())
+        {
+            let l = self.lower(network, &name);
+            let me = self.clone();
+            self.settings.edit_network(&id, move |n| {
+                if let Some(Value::Array(aj)) = n.get_mut("autojoin") {
+                    aj.retain(|c| {
+                        c.as_str()
+                            .and_then(|c| c.split_whitespace().next())
+                            .is_none_or(|c| me.lower(network, c) != l)
+                    });
+                }
+            });
+        }
+    }
+
+    pub fn clear_buffer(&self, buffer: u64) {
+        self.session.clear(buffer);
     }
 
     /// The user looks at buffer now.
     pub fn opened(&self, buffer: u64) {
-        let Some(network) = self.bufs.borrow().get(&buffer).map(|b| b.info.network) else {
+        let Some(network) = self.network_of(buffer) else {
             return;
         };
         if let Some(b) = self.bufs.borrow_mut().get_mut(&buffer) {
@@ -605,48 +1695,197 @@ impl App {
             Backend::Irc(n) => n.set_active(Some(buffer)),
             Backend::Lounge(a) => a.open(buffer),
         });
-    }
-
-    /// The buffers in the sidebar's order: per network its server window, then the channels,
-    /// then the queries, each by name.
-    pub fn ordered(&self) -> Vec<u64> {
-        let nets = self.nets.borrow();
-        let bufs = self.bufs.borrow();
-        let mut order: Vec<&Net> = nets.values().collect();
-        order.sort_by_key(|n| n.info.id);
-        let mut out = Vec::new();
-        for n in order {
-            out.push(n.info.server);
-            let mut rest: Vec<&Buf> = bufs
-                .values()
-                .filter(|b| b.info.network == n.info.id && b.info.kind != BufferKind::Server)
-                .collect();
-            rest.sort_by_key(|b| {
-                (
-                    b.info.kind != BufferKind::Channel,
-                    b.info.name.to_lowercase(),
-                )
+        self.settings.set(
+            "last_buffer",
+            serde_json::json!([self.net_name(network), self.name_of(buffer)]),
+        );
+        // a channel you are in is joined again next time
+        let joined = self
+            .bufs
+            .borrow()
+            .get(&buffer)
+            .is_some_and(|b| b.info.kind == BufferKind::Channel && b.info.joined);
+        if joined
+            && !self.is_lounge(network)
+            && let Some(id) = self
+                .nets
+                .borrow()
+                .get(&network)
+                .map(|n| n.config_id.clone())
+        {
+            let name = self.name_of(buffer);
+            let l = self.lower(network, &name);
+            let has = self.settings.network(&id).is_some_and(|c| {
+                c.get("autojoin")
+                    .and_then(Value::as_array)
+                    .is_some_and(|aj| {
+                        aj.iter()
+                            .filter_map(Value::as_str)
+                            .filter_map(|c| c.split_whitespace().next())
+                            .any(|c| self.lower(network, c) == l)
+                    })
             });
-            out.extend(rest.iter().map(|b| b.info.id));
+            if !has {
+                self.settings.edit_network(&id, |n| {
+                    let aj = n
+                        .entry("autojoin")
+                        .or_insert_with(|| Value::Array(Vec::new()));
+                    if let Value::Array(a) = aj {
+                        a.push(name.into());
+                    }
+                });
+            }
         }
-        out
     }
 
-    /// Connect the network a buffer is in (again).
-    pub fn connect_buffer(&self, buffer: u64) {
-        let Some(network) = self.bufs.borrow().get(&buffer).map(|b| b.info.network) else {
+    pub fn is_connected(&self, network: u64) -> bool {
+        self.nets
+            .borrow()
+            .get(&network)
+            .is_some_and(|n| n.connected)
+    }
+
+    pub fn connect_network(self: &Rc<Self>, network: u64) {
+        let lounge = self.backend_of(network, |b| match b {
+            Backend::Irc(n) => {
+                n.connect();
+                None
+            }
+            Backend::Lounge(a) => Some(a.clone()),
+        });
+        if let Some(Some(a)) = lounge {
+            if !a.is_logged_in() {
+                a.connect();
+            } else if let Some(s) = self.server_of(network) {
+                self.send_input(s, "/connect");
+            }
+        }
+    }
+
+    pub fn disconnect_network(self: &Rc<Self>, network: u64) {
+        let lounge = self.backend_of(network, |b| match b {
+            Backend::Irc(n) => {
+                n.disconnect(Some("Sloppy Balloon".into()), false);
+                false
+            }
+            Backend::Lounge(_) => true,
+        });
+        if lounge == Some(true)
+            && let Some(s) = self.server_of(network)
+        {
+            self.send_input(s, "/disconnect");
+        }
+    }
+
+    pub fn request_bans(&self, buffer: u64) {
+        let Some(network) = self.network_of(buffer) else {
             return;
         };
         self.backend_of(network, |b| match b {
-            Backend::Irc(n) => n.connect(),
-            Backend::Lounge(a) => {
-                if a.is_connected() {
-                    a.disconnect(true);
-                } else {
-                    a.connect();
+            Backend::Irc(n) => n.request_bans(buffer),
+            Backend::Lounge(a) => a.request_bans(buffer),
+        });
+    }
+
+    /// Find out nick's user@host quietly (for a ban mask).
+    pub fn lookup_host(&self, network: u64, nick: &str) {
+        self.backend_of(network, |b| match b {
+            Backend::Irc(n) => n.lookup_host(nick.to_string()),
+            Backend::Lounge(a) => a.lookup_host(network, nick.to_string()),
+        });
+    }
+
+    pub fn set_topic(self: &Rc<Self>, buffer: u64, text: &str) {
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        if self.is_lounge(network) {
+            if !text.is_empty() {
+                self.send_input(buffer, &format!("/topic {text}"));
+            }
+        } else {
+            let name = self.name_of(buffer);
+            self.backend_of(network, |b| {
+                if let Backend::Irc(n) = b {
+                    n.send(format!("TOPIC {name} :{text}"));
                 }
+            });
+        }
+    }
+
+    /// Where a file for buffer goes: The Lounge's own uploader, or the chosen file host.
+    pub fn lounge_uploads(&self, buffer: u64) -> Option<Arc<LoungeAccount>> {
+        let network = self.network_of(buffer)?;
+        self.backend_of(network, |b| match b {
+            Backend::Lounge(a) if a.takes_uploads() => Some(a.clone()),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    // ------------------------------------------------------------ networks (settings)
+
+    /// A network added or changed in the network dialog: (re)connected.
+    pub fn save_network(self: &Rc<Self>, cfg: Map<String, Value>, new: bool) {
+        let cfg = if new {
+            self.settings.add_network(cfg)
+        } else {
+            self.settings.replace_network(cfg.clone());
+            let id = cfg
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            self.stop_backend(&id);
+            cfg
+        };
+        let id = cfg
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let mut start = cfg.clone();
+        if new {
+            start.insert("autoconnect".into(), true.into());
+        }
+        self.start_backend(&start);
+        let me = self.clone();
+        glib::idle_add_local_once(move || {
+            let Some(w) = me.window() else { return };
+            if w.current().is_none() {
+                let first = me
+                    .nets
+                    .borrow()
+                    .values()
+                    .filter(|n| n.config_id == id)
+                    .map(|n| n.info.server)
+                    .min();
+                w.show_buffer(first);
             }
         });
+    }
+
+    pub fn remove_network_now(&self, config_id: &str) {
+        self.stop_backend(config_id);
+        self.settings.remove_network(config_id);
+    }
+
+    pub fn config_id_of(&self, network: u64) -> Option<String> {
+        self.nets
+            .borrow()
+            .get(&network)
+            .map(|n| n.config_id.clone())
+    }
+
+    // ------------------------------------------------------------ style
+
+    pub fn apply_color_scheme(&self) {
+        let cs = match self.settings.str("color_scheme").as_str() {
+            "light" => adw::ColorScheme::ForceLight,
+            "dark" => adw::ColorScheme::ForceDark,
+            _ => adw::ColorScheme::Default,
+        };
+        adw::StyleManager::default().set_color_scheme(cs);
     }
 
     /// The app's own look: the text font and theme, the badges in the sidebar.
@@ -677,6 +1916,45 @@ impl App {
         self.css.load_from_string(&css);
     }
 
+    /// The look changed (theme, fonts, dark style): everything drawn again.
+    pub fn restyle(&self) {
+        self.renderers.clear();
+        self.update_css();
+        if let Some(w) = self.window() {
+            w.restyle();
+        }
+    }
+
+    /// Picture or link previews turned on or off: comics and text views again.
+    pub fn previews_changed(&self) {
+        self.rebuild_comics();
+    }
+
+    /// The buffers in the sidebar's order: per network its server window, then the channels,
+    /// then the queries, each by name.
+    pub fn ordered(&self) -> Vec<u64> {
+        let nets = self.nets.borrow();
+        let bufs = self.bufs.borrow();
+        let mut order: Vec<&Net> = nets.values().collect();
+        order.sort_by_key(|n| n.info.id);
+        let mut out = Vec::new();
+        for n in order {
+            out.push(n.info.server);
+            let mut rest: Vec<&Buf> = bufs
+                .values()
+                .filter(|b| b.info.network == n.info.id && b.info.kind != BufferKind::Server)
+                .collect();
+            rest.sort_by_key(|b| {
+                (
+                    b.info.kind != BufferKind::Channel,
+                    b.info.name.to_lowercase(),
+                )
+            });
+            out.extend(rest.iter().map(|b| b.info.id));
+        }
+        out
+    }
+
     pub fn quit(&self) {
         for b in self.backends.borrow().values() {
             match b {
@@ -686,4 +1964,39 @@ impl App {
         }
         self.settings.save();
     }
+
+    /// Logged in to an IRC network: the user's own commands ("perform").
+    fn on_welcome(self: &Rc<Self>, network: u64) {
+        let Some(id) = self.config_id_of(network) else {
+            return;
+        };
+        let Some(cfg) = self.settings.network(&id) else {
+            return;
+        };
+        let Some(server) = self.server_of(network) else {
+            return;
+        };
+        for cmd in cfg
+            .get("perform")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if !cmd.trim().is_empty() {
+                self.send_input(server, cmd.trim());
+            }
+        }
+    }
+}
+
+fn list(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
 }

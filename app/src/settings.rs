@@ -154,6 +154,51 @@ impl Settings {
         self.save_soon();
     }
 
+    /// One network's settings (a copy).
+    pub fn network(&self, id: &str) -> Option<Map<String, Value>> {
+        self.networks()
+            .into_iter()
+            .find(|n| n.get("id").and_then(Value::as_str) == Some(id))
+    }
+
+    /// A new network: it gets an id; returns its settings as kept.
+    pub fn add_network(self: &Rc<Self>, mut cfg: Map<String, Value>) -> Map<String, Value> {
+        cfg.insert("id".into(), self.core.new_network_id().into());
+        {
+            let mut data = self.data.borrow_mut();
+            let nets = data
+                .entry("networks")
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if !nets.is_array() {
+                *nets = Value::Array(Vec::new());
+            }
+            if let Value::Array(a) = nets {
+                a.push(Value::Object(cfg.clone()));
+            }
+        }
+        self.save_soon();
+        cfg
+    }
+
+    /// Put a network's settings in place of the old ones.
+    pub fn replace_network(self: &Rc<Self>, cfg: Map<String, Value>) {
+        let id = cfg
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        self.edit_network(&id, move |n| *n = cfg);
+    }
+
+    /// A network gone for good, with its passwords.
+    pub fn remove_network(self: &Rc<Self>, id: &str) {
+        if let Some(Value::Array(nets)) = self.data.borrow_mut().get_mut("networks") {
+            nets.retain(|n| n.get("id").and_then(Value::as_str) != Some(id));
+        }
+        self.core.forget_secrets(id.to_string());
+        self.save_soon();
+    }
+
     pub fn save_soon(self: &Rc<Self>) {
         if self.save_id.borrow().is_some() {
             return;

@@ -60,10 +60,12 @@ bindings, one piece at a time.
       the translations, as gettext catalogues (core/i18n/*.po). (done)
 2. **Linux, Windows and Mac apps**: the GTK app moves from Python to Rust (gtk-rs), one program
    without Python; it also serves Windows at first. The Mac app in SwiftUI.
-   Under way in app/: it uses the core as a Rust library (no bindings). So far the window,
-   the networks and channels, the text view, the people and typing with /commands, from the
-   same settings. While it is not done it is called io.github.sebastius.SloppyBalloon.Rust,
-   so it runs next to the Python app; the comic view comes next.
+   Under way in app/: it uses the core as a Rust library (no bindings). It does what the
+   Python app does: the comic and the text view, the networks and channels, the people and
+   their menu, mentions and notifications, previews and uploads, the preferences and the
+   network editor, whois, bans, kicks and the character picker, from the same settings.
+   While it is not done it is called io.github.sebastius.SloppyBalloon.Rust, so it runs next
+   to the Python app; next it replaces the Python app in the Flatpak and install.sh.
 3. **iPhone, iPad and Android**, later. Phones close connections of apps in the background, so
    these lean on The Lounge or another bouncer.
 

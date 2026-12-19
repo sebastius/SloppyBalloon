@@ -1,38 +1,118 @@
-//! The window: networks and channels on the left, the buffer in the middle, the people in
-//! it on the right, and the line to type in at the bottom.
+//! The window: networks and channels on the left, the buffer (comic or text) in the middle,
+//! the people in it on the right, and the line to type in at the bottom.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
+use balloon_core::format::strip;
 use balloon_core::model::{BufferKind, Line};
-use gtk::{gio, glib, pango};
+use gtk::{gdk, gio, glib, graphene, pango};
 use serde_json::Value;
 
 use crate::app::App;
+use crate::comic::{ComicView, Portrait, capitalize, character_picker};
+use crate::dialogs;
 use crate::i18n::{tr, trf};
 use crate::textview::TextPage;
 use crate::theme::text_theme;
 
+/// pt: 100% in the zoom of the text view
+const TEXT_SIZE: f64 = 11.0;
+
+const COMMANDS: &[&str] = &[
+    "/join", "/part", "/msg", "/query", "/me", "/nick", "/topic", "/whois", "/mode", "/op",
+    "/deop", "/voice", "/devoice", "/kick", "/ban", "/invite", "/away", "/back", "/notice",
+    "/ctcp", "/ping", "/names", "/list", "/quote", "/close", "/clear", "/appear", "/connect",
+    "/quit", "/help", "/cycle", "/banlist",
+];
+/// what Tab fills in right after a command: channels, or nicks (MANY_NICKS: also after other nicks)
+const CHANNEL_ARGS: &[&str] = &["/join", "/part", "/cycle", "/names"];
+const NICK_ARGS: &[&str] = &[
+    "/msg", "/query", "/whois", "/kick", "/ban", "/invite", "/notice", "/ctcp", "/ping",
+];
+const MANY_NICKS: &[&str] = &["/op", "/deop", "/voice", "/devoice"];
+
+/// A buffer's two views, comic and text.
+struct Page {
+    stack: gtk::Stack,
+    text: Rc<TextPage>,
+    comic: Option<Rc<ComicView>>,
+}
+
+impl Page {
+    fn show(&self, view: &str) {
+        self.stack
+            .set_visible_child_name(if view == "comic" && self.comic.is_some() {
+                "comic"
+            } else {
+                "text"
+            });
+    }
+
+    fn comic_shown(&self) -> Option<&Rc<ComicView>> {
+        self.comic
+            .as_ref()
+            .filter(|_| self.stack.visible_child_name().as_deref() == Some("comic"))
+    }
+}
+
+/// Tab completion going on: (start, before, after, candidates, which one now).
+struct Completing {
+    start: usize,
+    before: String,
+    after: String,
+    cands: Vec<String>,
+    i: usize,
+}
+
 pub struct Window {
     app: Weak<App>,
     pub win: adw::ApplicationWindow,
-    pub sidebar: Sidebar,
+    sidebar: Sidebar,
     title: adw::WindowTitle,
     banner: adw::Banner,
-    topic: gtk::Label,
+    view_comic: gtk::ToggleButton,
+    view_text: gtk::ToggleButton,
+    view_box: gtk::Box,
+    channels_btn: gtk::ToggleButton,
+    members_btn: gtk::ToggleButton,
+    buf_menu: gtk::MenuButton,
+    mentions_btn: gtk::MenuButton,
+    mentions_badge: gtk::Label,
+    mentions_list: gtk::ListBox,
+    mentions_clear: gtk::Button,
+    topic_bar: gtk::Label,
+    topic_text: gtk::TextView,
+    topic_stack: gtk::Stack,
     topic_rev: gtk::Revealer,
+    topic_buffer: Cell<Option<u64>>,
     stack: gtk::Stack,
+    input_box: gtk::Box,
     entry: gtk::Entry,
     nick_btn: gtk::Button,
+    me_portrait: Portrait,
     members: Members,
-    toasts: adw::ToastOverlay,
-    pages: RefCell<HashMap<u64, Rc<TextPage>>>,
+    nav: adw::OverlaySplitView,
+    split: adw::OverlaySplitView,
+    pub toasts: adw::ToastOverlay,
+    bg_action: gio::SimpleAction,
+    zoom_label: RefCell<Option<gtk::Button>>,
+    pages: RefCell<HashMap<u64, Page>>,
     buffer: Cell<Option<u64>>,
-    /// typed lines, for the arrow keys: newest last
-    history: RefCell<Vec<String>>,
-    history_at: Cell<usize>,
+    /// the right-clicked buffer, for its menu's actions
+    menu_buffer: Cell<Option<u64>>,
+    syncing: Cell<bool>,
+    history: RefCell<HashMap<u64, Vec<String>>>,
+    hpos: RefCell<HashMap<u64, usize>>,
+    drafts: RefCell<HashMap<u64, String>>,
+    completing: RefCell<Option<Completing>>,
+    completing_now: Cell<bool>,
+}
+
+fn esc(s: &str) -> String {
+    glib::markup_escape_text(s).to_string()
 }
 
 impl Window {
@@ -60,8 +140,21 @@ impl Window {
         let sidebar = Sidebar::new();
         let side_tv = adw::ToolbarView::new();
         let side_hb = adw::HeaderBar::new();
+        side_hb.pack_start(
+            &gtk::Button::builder()
+                .icon_name("list-add-symbolic")
+                .tooltip_text(tr("Add a network"))
+                .action_name("app.add-network")
+                .build(),
+        );
         let menu = gio::Menu::new();
         let sec = gio::Menu::new();
+        sec.append(Some(&tr("Add network…")), Some("app.add-network"));
+        sec.append(Some(&tr("Preferences")), Some("app.preferences"));
+        sec.append(
+            Some(&tr("Keyboard shortcuts")),
+            Some("win.show-help-overlay"),
+        );
         sec.append(Some(&tr("About Sloppy Balloon")), Some("app.about"));
         menu.append_section(None, &sec);
         side_hb.pack_end(
@@ -75,84 +168,239 @@ impl Window {
         side_tv.add_top_bar(&side_hb);
         side_tv.set_content(Some(&sidebar.widget));
 
-        // ---- content
+        // ---- header
         let title = adw::WindowTitle::new("Sloppy Balloon", "");
         let hb = adw::HeaderBar::builder().title_widget(&title).build();
+        let view_comic = gtk::ToggleButton::builder()
+            .icon_name("balloon-symbolic")
+            .tooltip_text(tr("Comic view (Ctrl+E)"))
+            .build();
+        let view_text = gtk::ToggleButton::builder()
+            .icon_name("balloon-text-symbolic")
+            .tooltip_text(tr("Text view (Ctrl+E)"))
+            .group(&view_comic)
+            .build();
+        let view_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        view_box.add_css_class("linked");
+        view_box.append(&view_comic);
+        view_box.append(&view_text);
         let channels_btn = gtk::ToggleButton::builder()
             .icon_name("sidebar-show-symbolic")
             .active(s.get("show_channels").as_bool().unwrap_or(true))
             .tooltip_text(tr("Networks and channels (F9)"))
             .build();
         hb.pack_start(&channels_btn);
+        hb.pack_start(&view_box);
         let members_btn = gtk::ToggleButton::builder()
             .icon_name("system-users-symbolic")
             .active(s.get("show_members").as_bool().unwrap_or(true))
             .tooltip_text(tr("People (Ctrl+P)"))
             .build();
+        let buf_menu = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text(tr("Channel menu"))
+            .menu_model(&gio::Menu::new())
+            .build();
+        hb.pack_end(&buf_menu);
         hb.pack_end(&members_btn);
 
+        // mentions
+        let mentions_badge = gtk::Label::builder()
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .visible(false)
+            .can_target(false)
+            .build();
+        for c in ["balloon-badge", "highlight", "balloon-corner"] {
+            mentions_badge.add_css_class(c);
+        }
+        let ov = gtk::Overlay::new();
+        ov.set_child(Some(&gtk::Image::from_icon_name(
+            "balloon-mention-symbolic",
+        )));
+        ov.add_overlay(&mentions_badge);
+        let mentions_list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .build();
+        mentions_list.add_css_class("navigation-sidebar");
+        let ph = gtk::Label::builder()
+            .label(tr("Nobody has mentioned you yet"))
+            .margin_top(24)
+            .margin_bottom(24)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        ph.add_css_class("dim-label");
+        mentions_list.set_placeholder(Some(&ph));
+        let sc = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(460)
+            .min_content_width(360)
+            .child(&mentions_list)
+            .build();
+        let head = gtk::Box::builder()
+            .spacing(6)
+            .margin_start(8)
+            .margin_end(4)
+            .margin_bottom(4)
+            .build();
+        let mt = gtk::Label::builder()
+            .label(tr("Mentions"))
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        mt.add_css_class("heading");
+        let mentions_clear = gtk::Button::builder()
+            .label(tr("Clear"))
+            .tooltip_text(tr("Empty this list"))
+            .build();
+        mentions_clear.add_css_class("flat");
+        head.append(&mt);
+        head.append(&mentions_clear);
+        let mbox = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .margin_top(4)
+            .width_request(380)
+            .build();
+        mbox.append(&head);
+        mbox.append(&sc);
+        let pop = gtk::Popover::builder().child(&mbox).build();
+        let mentions_btn = gtk::MenuButton::builder()
+            .child(&ov)
+            .popover(&pop)
+            .tooltip_text(tr("Mentions (Ctrl+Shift+M)"))
+            .build();
+        hb.pack_end(&mentions_btn);
+
+        // ---- banner, topic, pages
         let banner = adw::Banner::builder().button_label(tr("Connect")).build();
-        let topic = gtk::Label::builder()
+        let topic_bar = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(pango::WrapMode::WordChar)
-            .lines(2)
-            .ellipsize(pango::EllipsizeMode::End)
-            .selectable(true)
             .margin_start(12)
             .margin_end(12)
-            .margin_top(6)
-            .margin_bottom(6)
+            .margin_top(4)
+            .margin_bottom(4)
+            .tooltip_text(tr("Double-click to change the topic"))
             .build();
-        topic.add_css_class("balloon-topic");
-        let topic_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        topic_box.append(&topic);
-        topic_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        topic_bar.add_css_class("balloon-topic");
+        let topic_text = gtk::TextView::builder()
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .hexpand(true)
+            .accepts_tab(false)
+            .top_margin(4)
+            .bottom_margin(4)
+            .left_margin(6)
+            .right_margin(6)
+            .build();
+        topic_text.add_css_class("balloon-topic-edit");
+        let save = gtk::Button::builder()
+            .label(tr("Save"))
+            .valign(gtk::Align::Start)
+            .build();
+        save.add_css_class("suggested-action");
+        let cancel = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(tr("Cancel (Escape)"))
+            .valign(gtk::Align::Start)
+            .build();
+        cancel.add_css_class("flat");
+        let edit = gtk::Box::builder()
+            .spacing(6)
+            .margin_start(8)
+            .margin_end(8)
+            .margin_top(4)
+            .margin_bottom(4)
+            .build();
+        edit.append(&topic_text);
+        edit.append(&save);
+        edit.append(&cancel);
+        let topic_stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .vhomogeneous(false)
+            .interpolate_size(true)
+            .build();
+        topic_stack.add_named(&topic_bar, Some("show"));
+        topic_stack.add_named(&edit, Some("edit"));
         let topic_rev = gtk::Revealer::builder()
-            .child(&topic_box)
+            .child(&topic_stack)
             .transition_type(gtk::RevealerTransitionType::SlideDown)
             .build();
         let stack = gtk::Stack::builder().vexpand(true).hexpand(true).build();
         let placeholder = adw::StatusPage::builder()
-            .icon_name("user-available-symbolic")
+            .icon_name("balloon-symbolic")
             .title(tr("Welcome to Sloppy Balloon"))
             .description(tr(
                 "IRC as a comic strip — or as plain text, whichever you like. Add an IRC network or your The Lounge account to start.",
             ))
             .build();
+        let start = gtk::Button::builder()
+            .label(tr("Add network…"))
+            .action_name("app.add-network")
+            .halign(gtk::Align::Center)
+            .build();
+        start.add_css_class("pill");
+        start.add_css_class("suggested-action");
+        placeholder.set_child(Some(&start));
         stack.add_named(&placeholder, Some("empty"));
 
+        // ---- input
+        let me_btn = gtk::MenuButton::builder()
+            .tooltip_text(tr("Your character"))
+            .valign(gtk::Align::Center)
+            .build();
+        me_btn.add_css_class("flat");
+        let me_portrait = Portrait::new(app, &app.cast.self_look(), 28);
+        me_btn.set_child(Some(&me_portrait.widget));
+        let a = Rc::downgrade(app);
+        me_btn.set_popover(Some(&character_picker(app, move |name| {
+            if let Some(app) = a.upgrade() {
+                app.set_my_character(&name, None);
+            }
+        })));
         let nick_btn = gtk::Button::builder()
             .valign(gtk::Align::Center)
             .tooltip_text(tr("Change nickname"))
             .build();
         nick_btn.add_css_class("flat");
-        let entry = gtk::Entry::builder().hexpand(true).build();
+        let entry = gtk::Entry::builder()
+            .hexpand(true)
+            .placeholder_text(tr("Message"))
+            .build();
         let send = gtk::Button::builder()
             .icon_name("mail-send-symbolic")
             .tooltip_text(tr("Send"))
             .valign(gtk::Align::Center)
             .build();
         send.add_css_class("circular");
-        let ibox = gtk::Box::builder()
+        let attach = gtk::Button::builder()
+            .icon_name("mail-attachment-symbolic")
+            .tooltip_text(tr("Send a file"))
+            .valign(gtk::Align::Center)
+            .build();
+        attach.add_css_class("flat");
+        let input_box = gtk::Box::builder()
             .spacing(6)
             .margin_start(8)
             .margin_end(8)
             .margin_top(6)
             .margin_bottom(6)
             .build();
-        ibox.append(&nick_btn);
-        ibox.append(&entry);
-        ibox.append(&send);
+        input_box.append(&me_btn);
+        input_box.append(&nick_btn);
+        input_box.append(&attach);
+        input_box.append(&entry);
+        input_box.append(&send);
 
         let members = Members::new();
         let split = adw::OverlaySplitView::builder()
             .sidebar_position(gtk::PackType::End)
             .content(&stack)
-            .sidebar(&members.widget)
             .min_sidebar_width(180.0)
             .max_sidebar_width(260.0)
-            .show_sidebar(s.get("show_members").as_bool().unwrap_or(true))
+            .show_sidebar(members_btn.is_active())
             .build();
         members_btn
             .bind_property("active", &split, "show-sidebar")
@@ -167,11 +415,10 @@ impl Window {
         let tv = adw::ToolbarView::new();
         tv.add_top_bar(&hb);
         tv.set_content(Some(&main));
-        tv.add_bottom_bar(&ibox);
+        tv.add_bottom_bar(&input_box);
         tv.set_bottom_bar_style(adw::ToolbarStyle::Raised);
         let nav = adw::OverlaySplitView::builder()
             .content(&tv)
-            .sidebar(&side_tv)
             .min_sidebar_width(200.0)
             .max_sidebar_width(280.0)
             .show_sidebar(channels_btn.is_active())
@@ -191,118 +438,562 @@ impl Window {
         bp.add_setter(&split, "collapsed", Some(&true.to_value()));
         win.add_breakpoint(bp);
 
+        let bg_action = gio::SimpleAction::new_stateful(
+            "background",
+            Some(glib::VariantTy::STRING),
+            &"".to_variant(),
+        );
+
         let w = Rc::new(Window {
             app: Rc::downgrade(app),
             win,
             sidebar,
             title,
             banner,
-            topic,
+            view_comic,
+            view_text,
+            view_box,
+            channels_btn,
+            members_btn,
+            buf_menu,
+            mentions_btn,
+            mentions_badge,
+            mentions_list,
+            mentions_clear,
+            topic_bar,
+            topic_text,
+            topic_stack,
             topic_rev,
+            topic_buffer: Cell::new(None),
             stack,
+            input_box,
             entry,
             nick_btn,
+            me_portrait,
             members,
+            nav,
+            split,
             toasts,
+            bg_action,
+            zoom_label: RefCell::new(None),
             pages: RefCell::new(HashMap::new()),
             buffer: Cell::new(None),
-            history: RefCell::new(Vec::new()),
-            history_at: Cell::new(0),
+            menu_buffer: Cell::new(None),
+            syncing: Cell::new(false),
+            history: RefCell::new(HashMap::new()),
+            hpos: RefCell::new(HashMap::new()),
+            drafts: RefCell::new(HashMap::new()),
+            completing: RefCell::new(None),
+            completing_now: Cell::new(false),
         });
+        w.wire(app, &side_tv, &send, &attach, &save, &cancel, &tv);
+        w.actions(app);
+        w.mentions_changed();
+        w.show_buffer(None);
+        w
+    }
 
-        // ---- what the parts do
-        let me = Rc::downgrade(&w);
-        w.sidebar.list.connect_row_selected(move |_, row| {
+    pub fn app(&self) -> Option<Rc<App>> {
+        self.app.upgrade()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wire(
+        self: &Rc<Self>,
+        app: &Rc<App>,
+        side_tv: &adw::ToolbarView,
+        send: &gtk::Button,
+        attach: &gtk::Button,
+        save: &gtk::Button,
+        cancel: &gtk::Button,
+        tv: &adw::ToolbarView,
+    ) {
+        let me = Rc::downgrade(self);
+        let on = move |f: fn(&Rc<Window>)| {
+            let me = me.clone();
+            move || {
+                if let Some(me) = me.upgrade() {
+                    f(&me);
+                }
+            }
+        };
+        // the sidebars can be dragged wider
+        self.nav.set_sidebar(Some(&self.resizable(
+            app,
+            &self.nav,
+            side_tv.upcast_ref(),
+            "channels_width",
+            1.0,
+            160,
+            480,
+        )));
+        self.split.set_sidebar(Some(&self.resizable(
+            app,
+            &self.split,
+            self.members.widget.upcast_ref(),
+            "members_width",
+            -1.0,
+            140,
+            420,
+        )));
+        let me = Rc::downgrade(self);
+        self.sidebar.list.connect_row_selected(move |_, row| {
             let (Some(me), Some(row)) = (me.upgrade(), row) else {
                 return;
             };
             if me.sidebar.selecting.get() {
                 return;
             }
-            let id = me
-                .sidebar
-                .rows
-                .borrow()
-                .iter()
-                .find(|(_, r)| *r == row)
-                .map(|(b, _)| *b);
-            if id.is_some() {
-                me.show_buffer(id);
+            if let Some(b) = Sidebar::buffer_of(row) {
+                me.show_buffer(Some(b));
             }
         });
-        let me = Rc::downgrade(&w);
-        w.entry.connect_activate(move |e| {
+        let click = gtk::GestureClick::builder().button(3).build();
+        let me = Rc::downgrade(self);
+        click.connect_pressed(move |_, _n, x, y| {
             if let Some(me) = me.upgrade() {
-                me.on_enter(e);
+                me.sidebar_menu(x, y);
             }
         });
-        let e = w.entry.clone();
+        self.sidebar.list.add_controller(click);
+        let me = Rc::downgrade(self);
+        self.entry.connect_activate(move |_| {
+            if let Some(me) = me.upgrade() {
+                me.on_enter();
+            }
+        });
+        let me = Rc::downgrade(self);
+        self.entry.connect_changed(move |_| {
+            if let Some(me) = me.upgrade()
+                && !me.completing_now.get()
+            {
+                me.completing.borrow_mut().take();
+            }
+        });
+        let e = self.entry.clone();
         send.connect_clicked(move |_| e.emit_activate());
+        let f = on(|w| w.choose_files());
+        attach.connect_clicked(move |_| f());
         let keys = gtk::EventControllerKey::new();
-        let me = Rc::downgrade(&w);
-        keys.connect_key_pressed(move |_, key, _code, _state| {
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let me = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _code, state| {
+            let Some(me) = me.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if me.on_key(key, state) {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        self.entry.add_controller(keys);
+        let f = on(|w| {
+            if let (Some(app), Some(b)) = (w.app(), w.buffer.get())
+                && let Some(n) = app.network_of(b)
+            {
+                app.connect_network(n);
+            }
+        });
+        self.banner.connect_button_clicked(move |_| f());
+        let f = on(|w| w.ask_nick());
+        self.nick_btn.connect_clicked(move |_| f());
+        let me = Rc::downgrade(self);
+        self.view_comic.connect_toggled(move |_| {
+            if let Some(me) = me.upgrade() {
+                me.on_view_toggled();
+            }
+        });
+        // the topic: double-click to change it in place (Enter saves, Escape cancels)
+        let dbl = gtk::GestureClick::new();
+        let me = Rc::downgrade(self);
+        dbl.connect_pressed(move |_, n, _, _| {
+            if let Some(me) = me.upgrade()
+                && n == 2
+                && let Some(b) = me.buffer.get()
+            {
+                me.edit_topic(b);
+            }
+        });
+        self.topic_bar.add_controller(dbl);
+        let f = on(|w| w.save_topic());
+        save.connect_clicked(move |_| f());
+        let f = on(|w| w.end_topic());
+        cancel.connect_clicked(move |_| f());
+        let tk = gtk::EventControllerKey::new();
+        let me = Rc::downgrade(self);
+        tk.connect_key_pressed(move |_, key, _, _| {
             let Some(me) = me.upgrade() else {
                 return glib::Propagation::Proceed;
             };
             match key {
-                gtk::gdk::Key::Up => me.recall(-1),
-                gtk::gdk::Key::Down => me.recall(1),
+                gdk::Key::Return | gdk::Key::KP_Enter => me.save_topic(),
+                gdk::Key::Escape => me.end_topic(),
                 _ => return glib::Propagation::Proceed,
             }
             glib::Propagation::Stop
         });
-        w.entry.add_controller(keys);
-        let me = Rc::downgrade(&w);
-        w.banner.connect_button_clicked(move |_| {
-            if let Some(me) = me.upgrade()
-                && let (Some(app), Some(b)) = (me.app.upgrade(), me.buffer.get())
-            {
-                app.connect_buffer(b);
+        self.topic_text.add_controller(tk);
+        // mentions
+        let f = on(|w| w.fill_mentions());
+        if let Some(p) = self.mentions_btn.popover() {
+            p.connect_show(move |_| f());
+        }
+        let a = Rc::downgrade(app);
+        self.mentions_clear.connect_clicked(move |_| {
+            if let Some(a) = a.upgrade() {
+                a.clear_mentions();
             }
         });
-        let me = Rc::downgrade(&w);
-        w.nick_btn.connect_clicked(move |_| {
+        let me = Rc::downgrade(self);
+        self.mentions_list.connect_row_activated(move |_, row| {
             if let Some(me) = me.upgrade() {
-                me.ask_nick();
+                me.on_mention(row);
             }
         });
-        let me = Rc::downgrade(&w);
-        w.members.list.connect_row_activated(move |_, row| {
-            if let (Some(me), Some(nick)) = (
-                me.upgrade(),
-                row.widget_name().strip_prefix("m:").map(String::from),
-            ) && let (Some(app), Some(b)) = (me.app.upgrade(), me.buffer.get())
+        // the channel menu, made when it opens
+        let me = Rc::downgrade(self);
+        self.buf_menu.connect_active_notify(move |btn| {
+            if let Some(me) = me.upgrade()
+                && btn.is_active()
             {
-                app.send_input(b, &format!("/query {nick}"));
+                me.open_buf_menu();
+            }
+        });
+        // people
+        let me = Rc::downgrade(self);
+        self.members.list.connect_row_activated(move |_, row| {
+            if let Some(me) = me.upgrade()
+                && let (Some(app), Some(b)) = (me.app(), me.buffer.get())
+                && let Some(n) = app.network_of(b)
+            {
+                app.open_query(n, &Members::nick_of(row));
+            }
+        });
+        let click = gtk::GestureClick::builder().button(3).build();
+        let me = Rc::downgrade(self);
+        click.connect_pressed(move |_, _n, x, y| {
+            if let Some(me) = me.upgrade() {
+                me.member_menu(x, y);
+            }
+        });
+        self.members.list.add_controller(click);
+        let me = Rc::downgrade(self);
+        self.split.connect_show_sidebar_notify(move |s| {
+            if let Some(me) = me.upgrade()
+                && let (Some(app), Some(b)) = (me.app(), me.buffer.get())
+                && app.kind_of(b) == Some(BufferKind::Channel)
+                && !s.is_collapsed()
+            {
+                app.settings.set("show_members", s.shows_sidebar().into());
             }
         });
         let a = Rc::downgrade(app);
-        let (nav2, split2) = (nav.clone(), split.clone());
-        w.win.connect_close_request(move |win| {
-            if let Some(app) = a.upgrade() {
-                let max = win.is_maximized();
-                let (width, height) = win.default_size();
-                app.settings.set(
-                    "window",
-                    serde_json::json!({"width": width, "height": height, "maximized": max}),
-                );
-                app.settings
-                    .set("show_channels", nav2.shows_sidebar().into());
-                app.settings
-                    .set("show_members", split2.shows_sidebar().into());
+        self.nav.connect_show_sidebar_notify(move |s| {
+            if let Some(app) = a.upgrade()
+                && !s.is_collapsed()
+            {
+                app.settings.set("show_channels", s.shows_sidebar().into());
+            }
+        });
+        // files dropped on the window
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        let me = Rc::downgrade(self);
+        drop.connect_drop(move |_, value, _, _| {
+            if let (Some(me), Ok(files)) = (me.upgrade(), value.get::<gdk::FileList>()) {
+                dialogs::send_files(&me, files.files());
+            }
+            true
+        });
+        tv.add_controller(drop);
+        let me = Rc::downgrade(self);
+        self.win.connect_close_request(move |win| {
+            if let Some(me) = me.upgrade()
+                && let Some(app) = me.app()
+            {
+                let mut geo = app
+                    .settings
+                    .get("window")
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                if !win.is_maximized() {
+                    let (w, h) = win.default_size();
+                    geo.insert("width".into(), w.into());
+                    geo.insert("height".into(), h.into());
+                }
+                geo.insert("maximized".into(), win.is_maximized().into());
+                app.settings.set("window", Value::Object(geo));
             }
             glib::Propagation::Proceed
         });
-        let a = Rc::downgrade(app);
-        adw::StyleManager::default().connect_dark_notify(move |_| {
-            if let Some(app) = a.upgrade() {
-                app.update_css();
-                if let Some(w) = app.window() {
-                    w.restyle();
-                }
+        let me = Rc::downgrade(self);
+        self.win.connect_is_active_notify(move |w| {
+            if let Some(me) = me.upgrade()
+                && w.is_active()
+                && let (Some(app), Some(b)) = (me.app(), me.buffer.get())
+            {
+                app.seen(b);
             }
         });
-        w
+    }
+
+    /// The sidebar of split, with a strip on its inner edge to drag its width (sign: +1 when
+    /// the sidebar is on the left).
+    #[allow(clippy::too_many_arguments)]
+    fn resizable(
+        &self,
+        app: &Rc<App>,
+        split: &adw::OverlaySplitView,
+        child: &gtk::Widget,
+        key: &'static str,
+        sign: f64,
+        lo: i32,
+        hi: i32,
+    ) -> gtk::Overlay {
+        if let Some(w) = app.settings.get(key).as_f64().filter(|w| *w > 0.0) {
+            split.set_min_sidebar_width(w);
+            split.set_max_sidebar_width(w);
+        }
+        let handle = gtk::Box::builder()
+            .width_request(6)
+            .vexpand(true)
+            .halign(if sign > 0.0 {
+                gtk::Align::End
+            } else {
+                gtk::Align::Start
+            })
+            .tooltip_text(tr("Drag to change the width"))
+            .build();
+        handle.set_cursor_from_name(Some("col-resize"));
+        let drag = gtk::GestureDrag::new();
+        let state: Rc<RefCell<Option<(f64, i32, (f64, f64), Option<i32>)>>> = Rc::default();
+        let win = self.win.clone();
+        let where_ = {
+            let (handle, win) = (handle.clone(), win.clone());
+            move |x: f64, y: f64| {
+                handle
+                    .compute_point(&win, &graphene::Point::new(x as f32, y as f32))
+                    .map_or(x, |p| p.x() as f64)
+            }
+        };
+        let (st, c, w2) = (state.clone(), child.clone(), where_.clone());
+        drag.connect_drag_begin(move |_, x, y| {
+            *st.borrow_mut() = Some((w2(x, y), c.width(), (x, y), None));
+        });
+        let (st, sp, win2) = (state.clone(), split.clone(), win.clone());
+        drag.connect_drag_update(move |_, dx, dy| {
+            let mut s = st.borrow_mut();
+            let Some((x0, w0, (sx, sy), last)) = s.as_mut() else {
+                return;
+            };
+            let x = where_(*sx + dx, *sy + dy);
+            let top = lo.max(hi.min((win2.width() as f64 * 0.45) as i32));
+            let w = ((*w0 as f64 + sign * (x - *x0)) as i32).clamp(lo, top);
+            sp.set_min_sidebar_width(w as f64);
+            sp.set_max_sidebar_width(w as f64);
+            *last = Some(w);
+        });
+        let (st, a) = (state, Rc::downgrade(app));
+        drag.connect_drag_end(move |_, _, _| {
+            if let Some((_, _, _, Some(w))) = st.borrow_mut().take()
+                && let Some(app) = a.upgrade()
+            {
+                app.settings.set(key, w.into());
+            }
+        });
+        handle.add_controller(drag);
+        let ov = gtk::Overlay::new();
+        ov.set_child(Some(child));
+        ov.add_overlay(&handle);
+        ov
+    }
+
+    fn actions(self: &Rc<Self>, app: &Rc<App>) {
+        let add = |name: &str, accels: &[&str], f: Box<dyn Fn(&Rc<Window>)>| {
+            let a = gio::SimpleAction::new(name, None);
+            let me = Rc::downgrade(self);
+            a.connect_activate(move |_, _| {
+                if let Some(me) = me.upgrade() {
+                    f(&me);
+                }
+            });
+            self.win.add_action(&a);
+            if !accels.is_empty() {
+                app.gtk
+                    .set_accels_for_action(&format!("win.{name}"), accels);
+            }
+        };
+        add(
+            "toggle-view",
+            &["<Control>e"],
+            Box::new(|w| w.toggle_view()),
+        );
+        add(
+            "toggle-members",
+            &["<Control>p"],
+            Box::new(|w| w.members_btn.set_active(!w.members_btn.is_active())),
+        );
+        add(
+            "toggle-channels",
+            &["F9"],
+            Box::new(|w| w.channels_btn.set_active(!w.channels_btn.is_active())),
+        );
+        add(
+            "mentions",
+            &["<Control><Shift>m"],
+            Box::new(|w| w.mentions_btn.popup()),
+        );
+        add(
+            "zoom-in",
+            &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+            Box::new(|w| w.zoom(1)),
+        );
+        add(
+            "zoom-out",
+            &["<Control>minus", "<Control>KP_Subtract"],
+            Box::new(|w| w.zoom(-1)),
+        );
+        add(
+            "zoom-reset",
+            &["<Control>0", "<Control>KP_0"],
+            Box::new(|w| w.zoom(0)),
+        );
+        add(
+            "next-buffer",
+            &["<Control>Page_Down", "<Alt>Down"],
+            Box::new(|w| w.cycle(1)),
+        );
+        add(
+            "prev-buffer",
+            &["<Control>Page_Up", "<Alt>Up"],
+            Box::new(|w| w.cycle(-1)),
+        );
+        add(
+            "next-unread",
+            &["<Alt>a", "<Control>j"],
+            Box::new(|w| w.next_unread()),
+        );
+        add(
+            "focus-entry",
+            &["<Control>l"],
+            Box::new(|w| {
+                w.entry.grab_focus();
+            }),
+        );
+        // the right-clicked buffer (asking clears it), else the current one
+        let target = |f: fn(&Rc<Window>, &Rc<App>, u64)| -> Box<dyn Fn(&Rc<Window>)> {
+            Box::new(move |w| {
+                let b = w.menu_buffer.take().or(w.buffer.get());
+                if let (Some(app), Some(b)) = (w.app(), b) {
+                    f(w, &app, b);
+                }
+            })
+        };
+        add(
+            "close-buffer",
+            &["<Control>w"],
+            target(|_, a, b| a.close_buffer(b)),
+        );
+        add(
+            "toggle-mute",
+            &[],
+            target(|_, a, b| a.set_muted(b, !a.is_muted(b))),
+        );
+        add("edit-topic", &[], target(|w, _, b| w.edit_topic(b)));
+        add("bans", &[], target(|w, _, b| dialogs::bans(w, b)));
+        add("clear-buffer", &[], target(|_, a, b| a.clear_buffer(b)));
+        add(
+            "connect",
+            &[],
+            target(|_, a, b| {
+                if let Some(n) = a.network_of(b) {
+                    a.connect_network(n);
+                }
+            }),
+        );
+        add(
+            "disconnect",
+            &[],
+            target(|_, a, b| {
+                if let Some(n) = a.network_of(b) {
+                    a.disconnect_network(n);
+                }
+            }),
+        );
+        add(
+            "edit-network",
+            &[],
+            target(|_, a, b| {
+                if let Some(cfg) = a
+                    .network_of(b)
+                    .and_then(|n| a.config_id_of(n))
+                    .and_then(|id| a.settings.network(&id))
+                {
+                    dialogs::network_dialog(a, Some(cfg), None);
+                }
+            }),
+        );
+        add(
+            "remove-network",
+            &[],
+            target(|_, a, b| {
+                if let Some(n) = a.network_of(b) {
+                    dialogs::remove_network(a, n);
+                }
+            }),
+        );
+        add(
+            "join",
+            &[],
+            target(|w, a, b| {
+                let Some(n) = a.network_of(b) else { return };
+                let a2 = Rc::downgrade(a);
+                dialogs::ask(
+                    &w.win,
+                    &tr("Join a channel"),
+                    &trf("Channel on {net}", &[("net", &a.net_name(n))]),
+                    "#",
+                    &tr("Join"),
+                    move |t| {
+                        if let Some(a) = a2.upgrade()
+                            && !t.is_empty()
+                            && t != "#"
+                            && let Some(s) = a.server_of(n)
+                        {
+                            a.send_input(s, &format!("/join {t}"));
+                        }
+                    },
+                );
+            }),
+        );
+        for i in 1..=9usize {
+            add(
+                &format!("goto-{i}"),
+                &[&format!("<Alt>{i}")],
+                Box::new(move |w| w.goto(i)),
+            );
+        }
+        let me = Rc::downgrade(self);
+        self.bg_action.connect_activate(move |action, param| {
+            let Some(me) = me.upgrade() else { return };
+            let b = me.menu_buffer.take().or(me.buffer.get());
+            if let (Some(app), Some(b), Some(p)) =
+                (me.app(), b, param.and_then(|p| p.str().map(String::from)))
+            {
+                action.set_state(&p.to_variant());
+                app.set_background(b, &p);
+            }
+        });
+        self.win.add_action(&self.bg_action);
+        app.gtk
+            .set_accels_for_action("app.preferences", &["<Control>comma"]);
+        let ui = translate_ui(SHORTCUTS_UI);
+        if let Some(sw) =
+            gtk::Builder::from_string(&ui).object::<gtk::ShortcutsWindow>("help_overlay")
+        {
+            self.win.set_help_overlay(Some(&sw));
+        }
     }
 
     pub fn present(&self) {
@@ -314,67 +1005,146 @@ impl Window {
     }
 
     pub fn toast(&self, text: &str) {
-        self.toasts.add_toast(
-            adw::Toast::builder()
-                .title(glib::markup_escape_text(text))
-                .timeout(4)
-                .build(),
-        );
+        self.toasts
+            .add_toast(adw::Toast::builder().title(esc(text)).timeout(4).build());
     }
 
-    fn page(&self, app: &Rc<App>, b: u64) -> Rc<TextPage> {
-        if let Some(p) = self.pages.borrow().get(&b) {
-            return p.clone();
+    fn page(&self, app: &Rc<App>, b: u64) {
+        if self.pages.borrow().contains_key(&b) {
+            return;
         }
-        let p = TextPage::new(app, b);
-        self.stack.add_named(&p.widget, Some(&format!("b{b}")));
-        self.pages.borrow_mut().insert(b, p.clone());
-        p
+        let stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .vexpand(true)
+            .hexpand(true)
+            .build();
+        let text = TextPage::new(app, b);
+        stack.add_named(&text.widget, Some("text"));
+        let comic = app
+            .comics
+            .borrow()
+            .contains_key(&b)
+            .then(|| ComicView::new(app, b));
+        if let Some(c) = &comic {
+            stack.add_named(&c.widget, Some("comic"));
+        }
+        self.stack.add_child(&stack);
+        self.pages
+            .borrow_mut()
+            .insert(b, Page { stack, text, comic });
     }
 
     pub fn show_buffer(&self, b: Option<u64>) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.app() else { return };
+        let b = b.filter(|b| app.bufs.borrow().contains_key(b));
+        let old = self.buffer.replace(b);
+        // what was typed stays with its buffer
+        if let Some(o) = old
+            && old != b
+        {
+            self.drafts
+                .borrow_mut()
+                .insert(o, self.entry.text().to_string());
+        }
+        if old != b {
+            let draft = b
+                .and_then(|b| self.drafts.borrow_mut().remove(&b))
+                .unwrap_or_default();
+            self.entry.set_text(&draft);
+            self.entry.set_position(-1);
+        }
+        let Some(b) = b else {
+            self.stack.set_visible_child_name("empty");
+            self.title.set_title("Sloppy Balloon");
+            self.title.set_subtitle("");
+            for w in [
+                self.input_box.upcast_ref::<gtk::Widget>(),
+                self.view_box.upcast_ref(),
+                self.members_btn.upcast_ref(),
+                self.buf_menu.upcast_ref(),
+            ] {
+                w.set_sensitive(false);
+            }
+            self.banner.set_revealed(false);
+            self.topic_stack.set_visible_child_name("show");
+            self.topic_rev.set_reveal_child(false);
+            self.members.show(&app, None);
+            self.sidebar.select(&app, None);
             return;
         };
-        let b = b.filter(|b| app.bufs.borrow().contains_key(b));
-        self.buffer.set(b);
-        match b {
-            None => self.stack.set_visible_child_name("empty"),
-            Some(b) => {
-                let p = self.page(&app, b);
-                self.stack.set_visible_child(&p.widget);
-                app.opened(b);
-                self.buffer_changed(b);
-                self.entry.grab_focus();
-            }
+        app.seen(b);
+        let kind = app.kind_of(b).unwrap_or(BufferKind::Server);
+        self.entry
+            .set_placeholder_text(Some(&if kind == BufferKind::Server {
+                trf(
+                    "Command for {name} (e.g. /join #channel)",
+                    &[("name", &app.label(b))],
+                )
+            } else {
+                trf("Message {name}", &[("name", &app.name_of(b))])
+            }));
+        self.input_box.set_sensitive(true);
+        self.buf_menu.set_sensitive(true);
+        self.page(&app, b);
+        let view = app.view_of(b);
+        if let Some(p) = self.pages.borrow().get(&b) {
+            p.show(&view);
+            self.stack.set_visible_child(&p.stack);
         }
-        self.sidebar.select(b);
-        self.members.show(&app, b);
+        self.view_box
+            .set_sensitive(kind != BufferKind::Server && app.comics.borrow().contains_key(&b));
+        self.syncing.set(true);
+        if view == "comic" {
+            &self.view_comic
+        } else {
+            &self.view_text
+        }
+        .set_active(true);
+        self.syncing.set(false);
+        let channel = kind == BufferKind::Channel;
+        self.members_btn.set_sensitive(channel);
+        self.split.set_show_sidebar(
+            channel && app.settings.get("show_members").as_bool().unwrap_or(true),
+        );
+        self.members.show(&app, channel.then_some(b));
+        app.opened(b);
         self.update_title();
+        self.sidebar.update(&app, b);
+        self.sidebar.select(&app, Some(b));
+        if self.nav.is_collapsed() {
+            // narrow: the list lies over the chat
+            self.nav.set_show_sidebar(false);
+        }
+        let e = self.entry.clone();
+        glib::idle_add_local_once(move || {
+            e.grab_focus_without_selecting();
+        });
     }
 
     fn update_title(&self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.app() else { return };
+        let Some(b) = self.buffer.get() else { return };
+        let Some(network) = app.network_of(b) else {
             return;
         };
-        let Some(b) = self.buffer.get() else {
-            self.title.set_title("Sloppy Balloon");
-            self.title.set_subtitle("");
-            self.banner.set_revealed(false);
-            self.topic_rev.set_reveal_child(false);
-            self.nick_btn.set_visible(false);
-            return;
+        let (kind, joined, topic) = {
+            let bufs = app.bufs.borrow();
+            let Some(buf) = bufs.get(&b) else { return };
+            (buf.info.kind, buf.info.joined, buf.info.topic.clone())
         };
-        let bufs = app.bufs.borrow();
-        let Some(buf) = bufs.get(&b) else { return };
-        let nets = app.nets.borrow();
-        let net = nets.get(&buf.info.network);
-        let label = buf.label(&app);
-        let (net_name, status) = net
-            .map(|n| (n.info.name.clone(), n.status.clone()))
-            .unwrap_or_default();
-        let sub = match buf.info.kind {
-            BufferKind::Channel if buf.info.joined => {
+        let (net_name, status, connected, nick) = {
+            let nets = app.nets.borrow();
+            let n = nets.get(&network);
+            (
+                n.map(|n| n.info.name.clone()).unwrap_or_default(),
+                n.map(|n| n.status.clone()).unwrap_or_default(),
+                n.is_some_and(|n| n.connected),
+                n.map(|n| n.info.nick.clone()).unwrap_or_default(),
+            )
+        };
+        self.title.set_title(&app.label(b));
+        let sub = match kind {
+            BufferKind::Channel if joined => {
                 let n = app.session.members(b).len();
                 if n == 1 {
                     tr("1 person")
@@ -386,17 +1156,22 @@ impl Window {
             BufferKind::Query => tr("private conversation"),
             BufferKind::Server => status.clone(),
         };
-        self.title.set_title(&label);
-        self.title
-            .set_subtitle(&if buf.info.kind == BufferKind::Server {
-                sub
-            } else {
-                format!("{net_name} · {sub}")
-            });
-        let topic = balloon_core::format::strip(buf.info.topic.clone());
-        self.topic.set_text(&topic);
-        self.topic_rev.set_reveal_child(!topic.is_empty());
-        let connected = net.is_some_and(|n| n.connected);
+        self.title.set_subtitle(&if kind == BufferKind::Server {
+            sub
+        } else {
+            format!("{net_name} · {sub}")
+        });
+        let topic = strip(topic);
+        self.topic_bar.set_text(&topic);
+        let editing = self.topic_stack.visible_child_name().as_deref() == Some("edit");
+        if editing && self.topic_buffer.get() != Some(b) {
+            self.topic_stack.set_visible_child_name("show");
+        }
+        let editing = self.topic_stack.visible_child_name().as_deref() == Some("edit");
+        self.topic_rev
+            .set_reveal_child(!topic.is_empty() || editing);
+        self.nick_btn
+            .set_label(if nick.is_empty() { "?" } else { &nick });
         let status = if status.is_empty() {
             tr("Disconnected")
         } else {
@@ -407,77 +1182,990 @@ impl Window {
             &[("net", &net_name), ("status", &status)],
         ));
         self.banner.set_revealed(!connected);
-        self.nick_btn.set_visible(true);
-        self.nick_btn
-            .set_label(&net.map(|n| n.info.nick.clone()).unwrap_or_default());
+        self.me_portrait.set_look(&app.cast.self_look());
     }
 
-    fn on_enter(&self, e: &gtk::Entry) {
-        let text = e.text().to_string();
-        let (Some(app), Some(b)) = (self.app.upgrade(), self.buffer.get()) else {
+    // ------------------------------------------------------------ the topic
+
+    fn edit_topic(&self, b: u64) {
+        let Some(app) = self.app() else { return };
+        if app.kind_of(b) != Some(BufferKind::Channel) {
+            return;
+        }
+        if self.buffer.get() != Some(b) {
+            self.show_buffer(Some(b));
+        }
+        self.topic_buffer.set(Some(b));
+        let tb = self.topic_text.buffer();
+        tb.set_text(
+            &app.bufs
+                .borrow()
+                .get(&b)
+                .map(|x| x.info.topic.clone())
+                .unwrap_or_default(),
+        );
+        tb.select_range(&tb.end_iter(), &tb.end_iter());
+        self.topic_stack.set_visible_child_name("edit");
+        self.topic_rev.set_reveal_child(true);
+        self.topic_text.grab_focus();
+    }
+
+    fn save_topic(&self) {
+        let tb = self.topic_text.buffer();
+        let text = tb
+            .text(&tb.start_iter(), &tb.end_iter(), false)
+            .replace('\n', " ")
+            .trim()
+            .to_string();
+        if let (Some(app), Some(b)) = (self.app(), self.topic_buffer.get()) {
+            let old = app
+                .bufs
+                .borrow()
+                .get(&b)
+                .map(|x| x.info.topic.trim().to_string())
+                .unwrap_or_default();
+            if text != old {
+                app.set_topic(b, &text);
+            }
+        }
+        self.end_topic();
+    }
+
+    fn end_topic(&self) {
+        self.topic_buffer.set(None);
+        self.topic_stack.set_visible_child_name("show");
+        self.update_title();
+        self.entry.grab_focus_without_selecting();
+    }
+
+    // ------------------------------------------------------------ typing
+
+    fn on_enter(&self) {
+        let text = self.entry.text().to_string();
+        let (Some(app), Some(b)) = (self.app(), self.buffer.get()) else {
             return;
         };
         if text.trim().is_empty() {
             return;
         }
-        e.set_text("");
         {
-            let mut h = self.history.borrow_mut();
+            let mut hist = self.history.borrow_mut();
+            let h = hist.entry(b).or_default();
             h.push(text.clone());
             let n = h.len();
             if n > 200 {
                 h.drain(..n - 200);
             }
-            self.history_at.set(h.len());
+            self.hpos.borrow_mut().insert(b, h.len());
         }
+        self.entry.set_text("");
         // more than one line pasted: each its own message
-        for line in text.split('\n').filter(|l| !l.trim().is_empty()) {
-            app.send_input(b, line.trim_end_matches('\r'));
+        for line in text
+            .replace('\r', "")
+            .split('\n')
+            .filter(|l| !l.trim().is_empty())
+        {
+            app.send_input(b, line);
         }
     }
 
-    fn recall(&self, d: i32) {
-        let h = self.history.borrow();
-        let at = (self.history_at.get() as i32 + d).clamp(0, h.len() as i32) as usize;
-        self.history_at.set(at);
-        self.entry.set_text(h.get(at).map_or("", String::as_str));
+    fn on_key(&self, key: gdk::Key, state: gdk::ModifierType) -> bool {
+        let Some(b) = self.buffer.get() else {
+            return false;
+        };
+        let mods = state
+            & (gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::ALT_MASK
+                | gdk::ModifierType::SHIFT_MASK);
+        match key {
+            gdk::Key::Up | gdk::Key::Down if mods.is_empty() => {
+                let hist = self.history.borrow();
+                let Some(h) = hist.get(&b).filter(|h| !h.is_empty()) else {
+                    return true;
+                };
+                let pos = self.hpos.borrow().get(&b).copied().unwrap_or(h.len());
+                let pos = if key == gdk::Key::Up {
+                    pos.saturating_sub(1)
+                } else {
+                    (pos + 1).min(h.len())
+                };
+                self.hpos.borrow_mut().insert(b, pos);
+                self.entry.set_text(h.get(pos).map_or("", String::as_str));
+                self.entry.set_position(-1);
+                true
+            }
+            gdk::Key::Page_Up | gdk::Key::Page_Down if mods.is_empty() => {
+                self.page_scroll(if key == gdk::Key::Page_Up { -1.0 } else { 1.0 });
+                true
+            }
+            gdk::Key::Tab if mods.is_empty() => {
+                self.complete();
+                true
+            }
+            gdk::Key::v | gdk::Key::V if mods == gdk::ModifierType::CONTROL_MASK => {
+                self.paste_file()
+            }
+            _ => false,
+        }
+    }
+
+    fn page_scroll(&self, d: f64) {
+        if let Some(p) = self.buffer.get().and_then(|b| {
+            self.pages
+                .borrow()
+                .get(&b)
+                .map(|p| (p.text.clone(), p.comic_shown().cloned()))
+        }) {
+            match p {
+                (_, Some(c)) => c.page(d),
+                (t, None) => t.page(d),
+            }
+        }
+    }
+
+    /// Ctrl+V with files or a picture on the clipboard: offer to send them. Text pastes as usual.
+    fn paste_file(&self) -> bool {
+        let cb = self.entry.clipboard();
+        let f = cb.formats();
+        let me = self.app().and_then(|a| a.window());
+        let Some(me) = me else { return false };
+        if f.contains_type(gdk::FileList::static_type()) && f.contain_mime_type("text/uri-list") {
+            cb.read_value_async(
+                gdk::FileList::static_type(),
+                glib::Priority::DEFAULT,
+                gio::Cancellable::NONE,
+                move |r| {
+                    if let Ok(v) = r
+                        && let Ok(files) = v.get::<gdk::FileList>()
+                    {
+                        let files: Vec<gio::File> = files
+                            .files()
+                            .into_iter()
+                            .filter(|f| f.path().is_some())
+                            .collect();
+                        dialogs::send_files(&me, files);
+                    }
+                },
+            );
+            return true;
+        }
+        if f.contains_type(gdk::Texture::static_type()) && !f.contain_mime_type("text/plain") {
+            cb.read_texture_async(gio::Cancellable::NONE, move |r| {
+                if let Ok(Some(t)) = r {
+                    dialogs::send_picture(&me, &t);
+                }
+            });
+            return true;
+        }
+        false
+    }
+
+    fn channels(&self, app: &App, network: u64, lw: &str) -> Vec<String> {
+        let mut v: Vec<String> = app
+            .bufs
+            .borrow()
+            .values()
+            .filter(|b| {
+                b.info.network == network
+                    && b.info.kind == BufferKind::Channel
+                    && b.info.name.to_lowercase().starts_with(lw)
+            })
+            .map(|b| b.info.name.clone())
+            .collect();
+        v.sort_by_key(|n| n.to_lowercase());
+        v.dedup();
+        v
+    }
+
+    /// People here whose nick starts with lw: who spoke last first, then the rest A-Z.
+    fn nicks(&self, app: &App, b: u64, network: u64, lw: &str) -> Vec<String> {
+        let members = app.session.members(b);
+        let is_member = |n: &str| members.iter().any(|m| m.nick.eq_ignore_ascii_case(n));
+        let mut recent: Vec<String> = Vec::new();
+        for line in app.lines(b, 300).iter().rev() {
+            if !line.nick.is_empty() && !recent.contains(&line.nick) && is_member(&line.nick) {
+                recent.push(line.nick.clone());
+            }
+        }
+        let mut others: Vec<String> = members
+            .iter()
+            .map(|m| m.nick.clone())
+            .filter(|n| !recent.contains(n))
+            .collect();
+        others.sort_by_key(|n| n.to_lowercase());
+        if app.kind_of(b) == Some(BufferKind::Query) {
+            others.push(app.name_of(b));
+        }
+        recent
+            .into_iter()
+            .chain(others)
+            .filter(|n| n.to_lowercase().starts_with(lw) && !app.is_self(network, n))
+            .collect()
+    }
+
+    /// /topic <Tab> (or /topic #channel <Tab>) fills in the current topic, to edit it.
+    fn complete_topic(&self, app: &App, b: u64, text: &str, pos: usize) -> bool {
+        let head = &text[..pos];
+        let parts: Vec<&str> = head.split_whitespace().collect();
+        if !head.ends_with(' ')
+            || parts.is_empty()
+            || parts[0].to_lowercase() != "/topic"
+            || parts.len() > 2
+            || !text[pos..].trim().is_empty()
+        {
+            return false;
+        }
+        let Some(network) = app.network_of(b) else {
+            return false;
+        };
+        let target = if parts.len() == 2 {
+            let l = app.lower(network, parts[1]);
+            app.bufs
+                .borrow()
+                .values()
+                .find(|x| x.info.network == network && app.lower(network, &x.info.name) == l)
+                .map(|x| x.info.id)
+        } else {
+            Some(b)
+        };
+        let Some(t) = target else { return false };
+        let topic = app
+            .bufs
+            .borrow()
+            .get(&t)
+            .filter(|x| x.info.kind == BufferKind::Channel)
+            .map(|x| x.info.topic.clone());
+        let Some(topic) = topic.filter(|t| !t.is_empty()) else {
+            return false;
+        };
+        self.completing_now.set(true);
+        self.entry.set_text(&format!("{head}{topic}"));
+        self.completing_now.set(false);
         self.entry.set_position(-1);
+        true
+    }
+
+    fn complete(&self) {
+        let (Some(app), Some(b)) = (self.app(), self.buffer.get()) else {
+            return;
+        };
+        let Some(network) = app.network_of(b) else {
+            return;
+        };
+        let text = self.entry.text().to_string();
+        // positions in chars (the entry's) and bytes (the text's)
+        let pos_c = self.entry.position().max(0) as usize;
+        let pos = text
+            .char_indices()
+            .nth(pos_c)
+            .map_or(text.len(), |(i, _)| i);
+        // a Tab that had only one thing to fill in ("/op" -> "/op ") goes on with what comes next
+        if self
+            .completing
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.cands.len() == 1)
+        {
+            self.completing.borrow_mut().take();
+        }
+        if self.completing.borrow().is_none() {
+            if self.complete_topic(&app, b, &text, pos) {
+                return;
+            }
+            let start = text[..pos]
+                .char_indices()
+                .rev()
+                .find(|(_, c)| c.is_whitespace())
+                .map_or(0, |(i, c)| i + c.len_utf8());
+            let word = &text[start..pos];
+            let lw = word.to_lowercase();
+            let isup = app.isupport(network);
+            let cands = if word.is_empty() {
+                let words: Vec<&str> = text[..pos].split_whitespace().collect();
+                let Some(cmd) = words
+                    .first()
+                    .filter(|w| w.starts_with('/'))
+                    .map(|w| w.to_lowercase())
+                else {
+                    return;
+                };
+                if !text[pos..].trim().is_empty() {
+                    return;
+                }
+                if CHANNEL_ARGS.contains(&cmd.as_str()) && words.len() == 1 {
+                    self.channels(&app, network, &lw)
+                } else if MANY_NICKS.contains(&cmd.as_str())
+                    || (NICK_ARGS.contains(&cmd.as_str()) && words.len() == 1)
+                {
+                    let taken: Vec<String> = words[1..].iter().map(|w| w.to_lowercase()).collect();
+                    self.nicks(&app, b, network, &lw)
+                        .into_iter()
+                        .filter(|n| !taken.contains(&n.to_lowercase()))
+                        .collect()
+                } else {
+                    return;
+                }
+            } else if word.starts_with('/') && start == 0 {
+                COMMANDS
+                    .iter()
+                    .filter(|c| c.starts_with(&lw))
+                    .map(|c| c.to_string())
+                    .collect()
+            } else if isup
+                .as_ref()
+                .is_some_and(|i| i.is_channel(word.to_string()))
+            {
+                self.channels(&app, network, &lw)
+            } else {
+                self.nicks(&app, b, network, &lw)
+            };
+            if cands.is_empty() {
+                return;
+            }
+            *self.completing.borrow_mut() = Some(Completing {
+                start,
+                before: text[..start].to_string(),
+                after: text[pos..].to_string(),
+                cands,
+                i: usize::MAX,
+            });
+        }
+        let mut c = self.completing.borrow_mut();
+        let Some(c) = c.as_mut() else { return };
+        c.i = if c.i == usize::MAX {
+            0
+        } else {
+            (c.i + 1) % c.cands.len()
+        };
+        let mut word = c.cands[c.i].clone();
+        if !word.starts_with(['/', '#', '&']) && c.start == 0 {
+            word += ": ";
+        } else if !c.after.starts_with(' ') {
+            word += " ";
+        }
+        let new = format!("{}{word}{}", c.before, c.after);
+        let at = (c.before.chars().count() + word.chars().count()) as i32;
+        self.completing_now.set(true);
+        self.entry.set_text(&new);
+        self.entry.set_position(at);
+        self.completing_now.set(false);
     }
 
     fn ask_nick(&self) {
-        let (Some(app), Some(b)) = (self.app.upgrade(), self.buffer.get()) else {
+        let (Some(app), Some(b)) = (self.app(), self.buffer.get()) else {
             return;
         };
-        let entry = gtk::Entry::builder()
-            .text(self.nick_btn.label().unwrap_or_default())
-            .activates_default(true)
-            .build();
-        let dlg = adw::AlertDialog::builder()
-            .heading(tr("Change nickname"))
-            .extra_child(&entry)
-            .build();
-        dlg.add_responses(&[("cancel", &tr("Cancel")), ("ok", &tr("Change"))]);
-        dlg.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-        dlg.set_default_response(Some("ok"));
+        let Some(network) = app.network_of(b) else {
+            return;
+        };
         let a = Rc::downgrade(&app);
-        dlg.connect_response(None, move |_, resp| {
-            let nick = entry.text().trim().to_string();
-            if let Some(app) = a.upgrade()
-                && resp == "ok"
-                && !nick.is_empty()
-            {
-                app.send_input(b, &format!("/nick {nick}"));
+        dialogs::ask(
+            &self.win,
+            &tr("Change nickname"),
+            &trf(
+                "Your new nickname on {net}",
+                &[("net", &app.net_name(network))],
+            ),
+            &app.my_nick(network),
+            &tr("Change"),
+            move |nick| {
+                if let Some(app) = a.upgrade()
+                    && let Some(n) = nick.split_whitespace().next()
+                    && let Some(s) = app.server_of(network)
+                {
+                    app.send_input(s, &format!("/nick {n}"));
+                }
+            },
+        );
+    }
+
+    fn choose_files(self: &Rc<Self>) {
+        if self.buffer.get().is_none() {
+            return;
+        }
+        let d = gtk::FileDialog::builder().title(tr("Send a file")).build();
+        let me = Rc::downgrade(self);
+        d.open_multiple(Some(&self.win), gio::Cancellable::NONE, move |r| {
+            if let (Some(me), Ok(files)) = (me.upgrade(), r) {
+                let files: Vec<gio::File> = (0..files.n_items())
+                    .filter_map(|i| files.item(i).and_downcast())
+                    .collect();
+                dialogs::send_files(&me, files);
             }
         });
-        dlg.present(Some(&self.win));
+    }
+
+    /// Put an uploaded file's link in the message line of the buffer it was meant for.
+    pub fn put_link(&self, b: u64, url: &str) {
+        if self.buffer.get() == Some(b) {
+            let text = self.entry.text().to_string();
+            let pos_c = self.entry.position().max(0) as usize;
+            let pos = text
+                .char_indices()
+                .nth(pos_c)
+                .map_or(text.len(), |(i, _)| i);
+            let space = if pos == 0 || text[..pos].ends_with(' ') {
+                ""
+            } else {
+                " "
+            };
+            let ins = format!("{space}{url} ");
+            self.entry
+                .set_text(&format!("{}{ins}{}", &text[..pos], &text[pos..]));
+            self.entry
+                .set_position((pos_c + ins.chars().count()) as i32);
+            self.entry.grab_focus();
+        } else {
+            let mut d = self.drafts.borrow_mut();
+            let draft = d.entry(b).or_default();
+            if !draft.is_empty() && !draft.ends_with(' ') {
+                draft.push(' ');
+            }
+            draft.push_str(url);
+            draft.push(' ');
+            if let Some(app) = self.app() {
+                self.toast(&trf(
+                    "The link is in the message line of {name}",
+                    &[("name", &app.label(b))],
+                ));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ views, zoom, moving around
+
+    fn on_view_toggled(&self) {
+        if self.syncing.get() {
+            return;
+        }
+        let (Some(app), Some(b)) = (self.app(), self.buffer.get()) else {
+            return;
+        };
+        let view = if self.view_comic.is_active() {
+            "comic"
+        } else {
+            "text"
+        };
+        app.set_view(b, view);
+        if let Some(p) = self.pages.borrow().get(&b) {
+            p.show(view);
+        }
+    }
+
+    fn toggle_view(&self) {
+        if self.view_box.is_sensitive() {
+            if self.view_comic.is_active() {
+                &self.view_text
+            } else {
+                &self.view_comic
+            }
+            .set_active(true);
+        }
+    }
+
+    fn zoom_view_is_comic(&self) -> bool {
+        self.buffer.get().is_some_and(|b| {
+            self.pages
+                .borrow()
+                .get(&b)
+                .is_some_and(|p| p.comic_shown().is_some())
+        })
+    }
+
+    /// Bigger (1), smaller (-1) or back to normal (0): the letters of the text view, or the
+    /// number of comic panels side by side.
+    fn zoom(&self, step: i32) {
+        let Some(app) = self.app() else { return };
+        let s = &app.settings;
+        if self.zoom_view_is_comic() {
+            let n = s.get("comic_panels_per_row").as_f64().unwrap_or(2.0) as i32;
+            let n = if step == 0 { 2 } else { (n - step).clamp(1, 6) };
+            s.set("comic_panels_per_row", n.into());
+        } else {
+            let font = s.str("text_font");
+            let mut fd = pango::FontDescription::from_string(if font.is_empty() {
+                "Monospace 11"
+            } else {
+                &font
+            });
+            let size = if fd.size() > 0 {
+                fd.size() as f64 / pango::SCALE as f64
+            } else {
+                TEXT_SIZE
+            };
+            let size = if step == 0 {
+                TEXT_SIZE
+            } else {
+                (size.round() + step as f64).clamp(6.0, 32.0)
+            };
+            fd.set_size((size * pango::SCALE as f64) as i32);
+            s.set("text_font", fd.to_string().into());
+        }
+        app.restyle();
+        if let Some(l) = &*self.zoom_label.borrow() {
+            l.set_label(&self.zoom_text());
+        }
+    }
+
+    fn zoom_text(&self) -> String {
+        let Some(app) = self.app() else {
+            return String::new();
+        };
+        let s = &app.settings;
+        if self.zoom_view_is_comic() {
+            let n = s.get("comic_panels_per_row").as_f64().unwrap_or(2.0) as i32;
+            return trf("{n} per row", &[("n", &n.to_string())]);
+        }
+        let font = s.str("text_font");
+        let fd = pango::FontDescription::from_string(if font.is_empty() {
+            "Monospace 11"
+        } else {
+            &font
+        });
+        let size = if fd.size() > 0 {
+            fd.size() as f64 / pango::SCALE as f64
+        } else {
+            TEXT_SIZE
+        };
+        format!("{}%", (size / TEXT_SIZE * 100.0).round())
+    }
+
+    fn zoom_row(&self) -> gtk::Box {
+        let bx = gtk::Box::builder()
+            .spacing(6)
+            .halign(gtk::Align::Center)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+        let out = gtk::Button::builder()
+            .icon_name("zoom-out-symbolic")
+            .action_name("win.zoom-out")
+            .tooltip_text(tr("Smaller (Ctrl+−)"))
+            .build();
+        let inn = gtk::Button::builder()
+            .icon_name("zoom-in-symbolic")
+            .action_name("win.zoom-in")
+            .tooltip_text(tr("Bigger (Ctrl++)"))
+            .build();
+        let label = gtk::Button::builder()
+            .label(self.zoom_text())
+            .action_name("win.zoom-reset")
+            .tooltip_text(tr("Normal size (Ctrl+0)"))
+            .width_request(96)
+            .build();
+        for b in [&out, &label, &inn] {
+            b.add_css_class("flat");
+        }
+        out.add_css_class("circular");
+        inn.add_css_class("circular");
+        bx.append(&out);
+        bx.append(&label);
+        bx.append(&inn);
+        *self.zoom_label.borrow_mut() = Some(label);
+        bx
+    }
+
+    fn cycle(&self, d: i32) {
+        let Some(app) = self.app() else { return };
+        let bs = app.ordered();
+        if bs.is_empty() {
+            return;
+        }
+        let i = self
+            .buffer
+            .get()
+            .and_then(|b| bs.iter().position(|x| *x == b))
+            .map_or(-1, |i| i as i32);
+        let n = bs.len() as i32;
+        self.show_buffer(Some(bs[((i + d) % n + n) as usize % bs.len()]));
+    }
+
+    fn goto(&self, n: usize) {
+        if let Some(app) = self.app()
+            && let Some(b) = app.ordered().get(n - 1)
+        {
+            self.show_buffer(Some(*b));
+        }
+    }
+
+    fn next_unread(&self) {
+        let Some(app) = self.app() else { return };
+        let bs = app.ordered();
+        let i = self
+            .buffer
+            .get()
+            .and_then(|b| bs.iter().position(|x| *x == b))
+            .map_or(0, |i| i + 1);
+        let order: Vec<u64> = bs[i.min(bs.len())..]
+            .iter()
+            .chain(&bs[..i.min(bs.len())])
+            .copied()
+            .collect();
+        let bufs = app.bufs.borrow();
+        let pick = order
+            .iter()
+            .find(|b| bufs.get(b).is_some_and(|x| x.highlights > 0))
+            .or_else(|| {
+                order
+                    .iter()
+                    .find(|b| bufs.get(b).is_some_and(|x| x.unread > 0))
+            })
+            .copied();
+        drop(bufs);
+        if pick.is_some() {
+            self.show_buffer(pick);
+        }
+    }
+
+    // ------------------------------------------------------------ menus
+
+    fn buffer_menu_model(&self, app: &App, b: u64) -> gio::Menu {
+        let m = gio::Menu::new();
+        let zoom = gio::MenuItem::new(None, None);
+        zoom.set_attribute_value("custom", Some(&"zoom".to_variant()));
+        let z = gio::Menu::new();
+        z.append_item(&zoom);
+        m.append_section(None, &z);
+        let kind = app.kind_of(b).unwrap_or(BufferKind::Server);
+        if kind != BufferKind::Server && app.comics.borrow().contains_key(&b) {
+            let bgm = gio::Menu::new();
+            for name in app.art.backgrounds() {
+                bgm.append(
+                    Some(&capitalize(&name)),
+                    Some(&format!("win.background::{name}")),
+                );
+            }
+            let sec = gio::Menu::new();
+            sec.append_submenu(Some(&tr("Background")), &bgm);
+            if kind == BufferKind::Channel {
+                sec.append(Some(&tr("Change topic…")), Some("win.edit-topic"));
+                sec.append(Some(&tr("Bans…")), Some("win.bans"));
+            }
+            sec.append(
+                Some(&if app.is_muted(b) {
+                    tr("Unmute")
+                } else {
+                    tr("Mute")
+                }),
+                Some("win.toggle-mute"),
+            );
+            sec.append(Some(&tr("Clear")), Some("win.clear-buffer"));
+            sec.append(
+                Some(&if kind == BufferKind::Channel {
+                    tr("Leave and close")
+                } else {
+                    tr("Close")
+                }),
+                Some("win.close-buffer"),
+            );
+            m.append_section(None, &sec);
+        }
+        let Some(network) = app.network_of(b) else {
+            return m;
+        };
+        let net = gio::Menu::new();
+        net.append(Some(&tr("Join a channel…")), Some("win.join"));
+        if app.is_connected(network) {
+            net.append(Some(&tr("Disconnect")), Some("win.disconnect"));
+        } else {
+            net.append(Some(&tr("Connect")), Some("win.connect"));
+        }
+        net.append(Some(&tr("Edit network…")), Some("win.edit-network"));
+        net.append(Some(&tr("Remove network")), Some("win.remove-network"));
+        m.append_section(Some(&app.net_name(network)), &net);
+        m
+    }
+
+    fn open_buf_menu(&self) {
+        let (Some(app), Some(b)) = (self.app(), self.buffer.get()) else {
+            return;
+        };
+        self.menu_buffer.set(None);
+        self.bg_action.set_state(&app.background_of(b).to_variant());
+        let model = self.buffer_menu_model(&app, b);
+        // the same popover: a new one would not open
+        match self.buf_menu.popover().and_downcast::<gtk::PopoverMenu>() {
+            Some(p) => p.set_menu_model(Some(&model)),
+            None => self.buf_menu.set_menu_model(Some(&model)),
+        }
+        if let Some(p) = self.buf_menu.popover().and_downcast::<gtk::PopoverMenu>() {
+            p.add_child(&self.zoom_row(), "zoom");
+        }
+    }
+
+    /// A popover menu at (x, y) of `over` (on parent, not the list: a list box takes every
+    /// child for a row).
+    fn popup_at(
+        parent: &impl IsA<gtk::Widget>,
+        over: &impl IsA<gtk::Widget>,
+        model: &gio::Menu,
+        x: f64,
+        y: f64,
+    ) {
+        let menu = gtk::PopoverMenu::from_model(Some(model));
+        menu.set_parent(parent);
+        let p = over.compute_point(parent, &graphene::Point::new(x as f32, y as f32));
+        let (px, py) = p.map_or((x, y), |p| (p.x() as f64, p.y() as f64));
+        menu.set_pointing_to(Some(&gdk::Rectangle::new(px as i32, py as i32, 1, 1)));
+        menu.set_has_arrow(false);
+        menu.connect_closed(|m| {
+            let m = m.clone();
+            glib::idle_add_local_once(move || m.unparent());
+        });
+        menu.popup();
+    }
+
+    fn sidebar_menu(&self, x: f64, y: f64) {
+        let Some(app) = self.app() else { return };
+        let Some(b) = self
+            .sidebar
+            .list
+            .row_at_y(y as i32)
+            .and_then(|r| Sidebar::buffer_of(&r))
+        else {
+            return;
+        };
+        let model = self.buffer_menu_model(&app, b);
+        self.menu_buffer.set(Some(b));
+        self.bg_action.set_state(&app.background_of(b).to_variant());
+        Self::popup_at(&self.sidebar.widget, &self.sidebar.list, &model, x, y);
+    }
+
+    /// What you can do to someone: talk, whois; and as an operator op, voice, kick, ban.
+    fn member_menu(self: &Rc<Self>, x: f64, y: f64) {
+        let (Some(app), Some(b)) = (self.app(), self.buffer.get()) else {
+            return;
+        };
+        let Some(row) = self.members.list.row_at_y(y as i32) else {
+            return;
+        };
+        let nick = Members::nick_of(&row);
+        let Some(network) = app.network_of(b) else {
+            return;
+        };
+        let group = gio::SimpleActionGroup::new();
+        let act = |name: &str, f: Box<dyn Fn(&Rc<Window>, &Rc<App>)>| {
+            let a = gio::SimpleAction::new(name, None);
+            let me = Rc::downgrade(self);
+            a.connect_activate(move |_, _| {
+                if let Some(me) = me.upgrade()
+                    && let Some(app) = me.app()
+                {
+                    f(&me, &app);
+                }
+            });
+            group.add_action(&a);
+        };
+        let n = nick.clone();
+        act("query", Box::new(move |_, a| a.open_query(network, &n)));
+        for cmd in ["whois", "op", "deop", "voice", "devoice"] {
+            let n = nick.clone();
+            act(
+                cmd,
+                Box::new(move |_, a| a.send_input(b, &format!("/{cmd} {n}"))),
+            );
+        }
+        for (name, kick, ban) in [
+            ("kick", true, false),
+            ("ban", false, true),
+            ("kickban", true, true),
+        ] {
+            let n = nick.clone();
+            act(
+                name,
+                Box::new(move |w, _| dialogs::kick_ban(w, b, &n, kick, ban)),
+            );
+        }
+        self.members
+            .widget
+            .insert_action_group("member", Some(&group));
+        let m = gio::Menu::new();
+        let talk = gio::Menu::new();
+        if !app.is_self(network, &nick) {
+            talk.append(Some(&tr("Private message")), Some("member.query"));
+        }
+        talk.append(Some(&tr("Who is this? (whois)")), Some("member.whois"));
+        m.append_section(Some(&nick), &talk);
+        let isup = app.isupport(network);
+        let chars = isup.as_ref().map_or("@+".to_string(), |i| i.prefix_chars());
+        let op_rank = chars.find('%').or_else(|| chars.find('@')).unwrap_or(0) as u32;
+        let members = app.session.members(b);
+        let find = |n: &str| {
+            let l = app.lower(network, n);
+            members
+                .iter()
+                .find(|m| app.lower(network, &m.nick) == l)
+                .cloned()
+        };
+        let me = find(&app.my_nick(network));
+        if let (Some(me), Some(isup)) = (me, &isup)
+            && isup.rank(me.prefix.clone()) <= op_rank
+        {
+            let has = find(&nick).map(|m| m.prefix).unwrap_or_default();
+            let mode = gio::Menu::new();
+            if has.contains('@') {
+                mode.append(Some(&tr("Take operator")), Some("member.deop"));
+            } else {
+                mode.append(Some(&tr("Make operator")), Some("member.op"));
+            }
+            if has.contains('+') {
+                mode.append(Some(&tr("Take voice")), Some("member.devoice"));
+            } else {
+                mode.append(Some(&tr("Give voice")), Some("member.voice"));
+            }
+            m.append_section(None, &mode);
+            if !app.is_self(network, &nick) {
+                let out = gio::Menu::new();
+                out.append(Some(&tr("Kick…")), Some("member.kick"));
+                out.append(Some(&tr("Ban…")), Some("member.ban"));
+                out.append(Some(&tr("Kick and ban…")), Some("member.kickban"));
+                m.append_section(None, &out);
+            }
+        }
+        Self::popup_at(&self.members.widget, &self.members.list, &m, x, y);
+    }
+
+    // ------------------------------------------------------------ mentions
+
+    pub fn mentions_changed(&self) {
+        let Some(app) = self.app() else { return };
+        let n = app.mentions_unseen.get();
+        self.mentions_badge
+            .set_label(&if n < 100 { n.to_string() } else { "99+".into() });
+        self.mentions_badge.set_visible(n > 0);
+        if self.mentions_btn.popover().is_some_and(|p| p.is_visible()) {
+            self.fill_mentions();
+        }
+    }
+
+    fn fill_mentions(&self) {
+        let Some(app) = self.app() else { return };
+        app.mentions_unseen.set(0);
+        self.mentions_badge.set_visible(false);
+        self.mentions_list.remove_all();
+        let th = text_theme(&app.settings.str("text_theme"));
+        let dark = adw::StyleManager::default().is_dark();
+        let mentions = app.mentions.borrow();
+        let live: Vec<&crate::app::Mention> = mentions
+            .iter()
+            .rev()
+            .filter(|m| app.bufs.borrow().contains_key(&m.buffer))
+            .take(100)
+            .collect();
+        self.mentions_clear.set_sensitive(!live.is_empty());
+        let today = glib::DateTime::now_local().ok().map(|d| {
+            d.format("%Y%m%d")
+                .map(|s| s.to_string())
+                .unwrap_or_default()
+        });
+        for m in live {
+            let row = gtk::ListBoxRow::new();
+            row.set_widget_name(&format!("{}:{}", m.buffer, m.line.id));
+            let bx = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(2)
+                .margin_top(4)
+                .margin_bottom(4)
+                .build();
+            let wh = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let net = app
+                .network_of(m.buffer)
+                .map(|n| app.net_name(n))
+                .unwrap_or_default();
+            let place = gtk::Label::builder()
+                .label(format!("{} · {net}", app.label(m.buffer)))
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(pango::EllipsizeMode::End)
+                .build();
+            place.add_css_class("caption-heading");
+            let d = glib::DateTime::from_unix_local(m.line.time as i64).ok();
+            let same_day = d
+                .as_ref()
+                .and_then(|d| d.format("%Y%m%d").ok())
+                .map(|s| s.to_string())
+                == today;
+            let fmt = if same_day { "%H:%M" } else { "%d-%m %H:%M" };
+            let when = gtk::Label::builder()
+                .label(
+                    d.and_then(|d| d.format(fmt).ok())
+                        .map(|s| s.to_string())
+                        .unwrap_or_default(),
+                )
+                .xalign(1.0)
+                .build();
+            when.add_css_class("caption");
+            when.add_css_class("dim-label");
+            wh.append(&place);
+            wh.append(&when);
+            let mut nick = esc(&m.line.nick);
+            if app.settings.bool("nick_colors") && !m.line.nick.is_empty() {
+                nick = format!(
+                    "<span foreground=\"{}\">{nick}</span>",
+                    th.nick_color(&m.line.nick, dark)
+                );
+            }
+            let msg = gtk::Label::builder()
+                .use_markup(true)
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(pango::WrapMode::WordChar)
+                .lines(3)
+                .ellipsize(pango::EllipsizeMode::End)
+                .max_width_chars(48)
+                .label(format!(
+                    "<b>{nick}</b>  {}",
+                    esc(&strip(m.line.text.clone()))
+                ))
+                .build();
+            bx.append(&wh);
+            bx.append(&msg);
+            row.set_child(Some(&bx));
+            self.mentions_list.append(&row);
+        }
+    }
+
+    fn on_mention(&self, row: &gtk::ListBoxRow) {
+        let name = row.widget_name();
+        let Some((b, line)) = name.split_once(':') else {
+            return;
+        };
+        let (Ok(b), Ok(line)) = (b.parse::<u64>(), line.parse::<u64>()) else {
+            return;
+        };
+        self.mentions_btn.popdown();
+        self.show_buffer(Some(b));
+        let Some(app) = self.app() else { return };
+        let me = app.window();
+        let seq = app.mention_panels.borrow().get(&line).copied();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+            let Some(me) = me else { return };
+            let pages = me.pages.borrow();
+            let Some(p) = pages.get(&b) else { return };
+            // its panel in the comic, else the line itself
+            if let (Some(c), Some(seq)) = (p.comic_shown(), seq)
+                && c.show_panel(seq)
+            {
+                return;
+            }
+            p.text.show_line(line);
+        });
     }
 
     // ------------------------------------------------------------ what the app tells
 
     pub fn buffers_changed(&self) {
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
+        let Some(app) = self.app() else { return };
+        let gone: Vec<u64> = self
+            .pages
+            .borrow()
+            .keys()
+            .filter(|b| !app.bufs.borrow().contains_key(b))
+            .copied()
+            .collect();
+        for b in gone {
+            self.drop_page(b);
+        }
         self.sidebar.rebuild(&app, self.buffer.get());
         if self
             .buffer
@@ -489,69 +2177,110 @@ impl Window {
         }
     }
 
+    pub fn drop_page(&self, b: u64) {
+        if let Some(p) = self.pages.borrow_mut().remove(&b) {
+            self.stack.remove(&p.stack);
+        }
+        if self.buffer.get() == Some(b) {
+            self.buffer.set(None);
+        }
+    }
+
     pub fn network_changed(&self, network: u64) {
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
-        let server = app.nets.borrow().get(&network).map(|n| n.info.server);
-        if let Some(s) = server {
+        let Some(app) = self.app() else { return };
+        if let Some(s) = app.server_of(network) {
             self.sidebar.update(&app, s);
         }
         self.update_title();
     }
 
     pub fn buffer_changed(&self, b: u64) {
-        let Some(app) = self.app.upgrade() else {
-            return;
-        };
+        let Some(app) = self.app() else { return };
         self.sidebar.update(&app, b);
         if self.buffer.get() == Some(b) {
             self.update_title();
         }
     }
 
-    pub fn buffer_removed(&self, b: u64) {
-        if let Some(p) = self.pages.borrow_mut().remove(&b) {
-            self.stack.remove(&p.widget);
-        }
-        if self.buffer.get() == Some(b) {
-            self.buffer.set(None);
-        }
-        self.buffers_changed();
-    }
-
     pub fn buffer_cleared(&self, b: u64) {
         if let Some(p) = self.pages.borrow().get(&b) {
-            p.clear();
+            p.text.clear();
+            if let Some(c) = &p.comic {
+                c.cleared();
+            }
         }
     }
 
     pub fn line_added(&self, b: u64, line: &Line) {
-        if let Some(p) = self.pages.borrow().get(&b) {
-            p.add_line(line);
+        let text = self.pages.borrow().get(&b).map(|p| p.text.clone());
+        if let Some(t) = text {
+            t.add_line(line);
+        }
+    }
+
+    pub fn panel_changed(&self, b: u64, new: bool) {
+        let comic = self.pages.borrow().get(&b).and_then(|p| p.comic.clone());
+        if let Some(c) = comic {
+            c.panel_changed(new);
         }
     }
 
     pub fn members_changed(&self, b: u64) {
         if self.buffer.get() == Some(b)
-            && let Some(app) = self.app.upgrade()
+            && let Some(app) = self.app()
         {
             self.members.refresh_soon(&app, b);
             self.update_title();
         }
     }
 
+    pub fn members_refresh(&self) {
+        if let (Some(app), Some(b)) = (self.app(), self.buffer.get())
+            && app.kind_of(b) == Some(BufferKind::Channel)
+        {
+            self.members.refresh_soon(&app, b);
+        }
+    }
+
+    pub fn user_host(&self, network: u64, nick: &str, host: &str) {
+        if let Some(app) = self.app() {
+            dialogs::user_host(&app, network, nick, host);
+        }
+    }
+
+    pub fn bans_came(&self, b: u64) {
+        dialogs::bans_came(b);
+    }
+
+    pub fn my_look_changed(&self) {
+        if let Some(app) = self.app() {
+            self.me_portrait.set_look(&app.cast.self_look());
+        }
+        self.members_refresh();
+    }
+
     pub fn restyle(&self) {
         for p in self.pages.borrow().values() {
-            p.reload();
+            p.text.restyle();
+            if let Some(c) = &p.comic {
+                c.restyle();
+            }
+        }
+        self.members_refresh();
+        self.me_portrait.redraw();
+    }
+
+    pub fn restyle_buffer(&self, b: u64) {
+        if let Some(c) = self.pages.borrow().get(&b).and_then(|p| p.comic.clone()) {
+            c.restyle();
         }
     }
 }
 
 // ---------------------------------------------------------------- the sidebar
 
-pub struct Sidebar {
-    pub widget: gtk::ScrolledWindow,
+struct Sidebar {
+    widget: gtk::ScrolledWindow,
     list: gtk::ListBox,
     rows: RefCell<HashMap<u64, gtk::ListBoxRow>>,
     selecting: Cell<bool>,
@@ -576,13 +2305,43 @@ impl Sidebar {
         }
     }
 
+    fn buffer_of(row: &gtk::ListBoxRow) -> Option<u64> {
+        row.widget_name()
+            .strip_prefix("b:")
+            .and_then(|b| b.parse().ok())
+    }
+
+    fn collapsed(app: &App, network: u64) -> bool {
+        let name = app.net_name(network).to_lowercase();
+        app.settings
+            .get("collapsed_networks")
+            .as_array()
+            .is_some_and(|a| a.iter().any(|n| n.as_str() == Some(&name)))
+    }
+
+    fn toggle_collapsed(app: &Rc<App>, network: u64) {
+        let name = app.net_name(network).to_lowercase();
+        let was = Self::collapsed(app, network);
+        let mut c: Vec<Value> = app
+            .settings
+            .get("collapsed_networks")
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|n| n.as_str() != Some(&name))
+            .collect();
+        if !was {
+            c.push(name.into());
+        }
+        app.settings.set("collapsed_networks", Value::Array(c));
+        if let Some(w) = app.window() {
+            w.sidebar.rebuild(app, w.buffer.get());
+        }
+    }
+
     fn row(app: &Rc<App>, b: u64) -> gtk::ListBoxRow {
-        let kind = app
-            .bufs
-            .borrow()
-            .get(&b)
-            .map(|b| b.info.kind)
-            .unwrap_or(BufferKind::Query);
+        let kind = app.kind_of(b).unwrap_or(BufferKind::Query);
         let bx = gtk::Box::builder()
             .spacing(8)
             .margin_top(6)
@@ -590,9 +2349,24 @@ impl Sidebar {
             .margin_start(6)
             .margin_end(6)
             .build();
+        if kind == BufferKind::Server {
+            let ex = gtk::Button::builder().valign(gtk::Align::Center).build();
+            ex.add_css_class("flat");
+            ex.add_css_class("balloon-row-button");
+            ex.set_widget_name("expander");
+            let a = Rc::downgrade(app);
+            ex.connect_clicked(move |_| {
+                if let Some(app) = a.upgrade()
+                    && let Some(n) = app.network_of(b)
+                {
+                    Self::toggle_collapsed(&app, n);
+                }
+            });
+            bx.append(&ex);
+        }
         let icon = match kind {
             BufferKind::Server => "network-server-symbolic",
-            BufferKind::Channel => "user-available-symbolic",
+            BufferKind::Channel => "balloon-channel-symbolic",
             BufferKind::Query => "avatar-default-symbolic",
         };
         bx.append(&gtk::Image::from_icon_name(icon));
@@ -606,9 +2380,11 @@ impl Sidebar {
         let mute = gtk::Image::from_icon_name("notifications-disabled-symbolic");
         mute.add_css_class("dim-label");
         mute.set_tooltip_text(Some(&tr("Muted")));
+        mute.set_widget_name("mute");
         bx.append(&mute);
         let badge = gtk::Label::new(None);
         badge.add_css_class("balloon-badge");
+        badge.set_widget_name("badge");
         bx.append(&badge);
         if kind != BufferKind::Server {
             let close = gtk::Button::builder()
@@ -633,6 +2409,7 @@ impl Sidebar {
             bx.set_margin_start(30);
         }
         let row = gtk::ListBoxRow::new();
+        row.set_widget_name(&format!("b:{b}"));
         row.set_child(Some(&bx));
         if kind == BufferKind::Server {
             row.add_css_class("balloon-network-row");
@@ -640,52 +2417,88 @@ impl Sidebar {
         row
     }
 
-    /// The parts of a row: its label, mute icon and badge.
-    fn parts(row: &gtk::ListBoxRow) -> Option<(gtk::Label, gtk::Image, gtk::Label)> {
-        let bx = row.child()?.downcast::<gtk::Box>().ok()?;
-        let label = bx.first_child()?.next_sibling()?;
-        let mute = label.next_sibling()?;
-        let badge = mute.next_sibling()?;
-        Some((
-            label.downcast().ok()?,
-            mute.downcast().ok()?,
-            badge.downcast().ok()?,
-        ))
+    /// A row's part by name.
+    fn part<T: IsA<gtk::Widget>>(row: &gtk::ListBoxRow, name: &str) -> Option<T> {
+        let mut c = row.child()?.first_child();
+        while let Some(w) = c {
+            if w.widget_name() == name {
+                return w.downcast().ok();
+            }
+            c = w.next_sibling();
+        }
+        None
     }
 
     fn update(&self, app: &Rc<App>, b: u64) {
+        let Some(network) = app.network_of(b) else {
+            return;
+        };
         let Some(row) = self.rows.borrow().get(&b).cloned() else {
+            // a channel of a collapsed network: its counts show on the network
+            if let Some(s) = app.server_of(network)
+                && s != b
+                && self.rows.borrow().contains_key(&s)
+            {
+                self.update(app, s);
+            }
             return;
         };
-        let Some((label, mute, badge)) = Self::parts(&row) else {
+        let (Some(label), Some(mute), Some(badge)) = (
+            Self::part::<gtk::Label>(&row, "label"),
+            Self::part::<gtk::Image>(&row, "mute"),
+            Self::part::<gtk::Label>(&row, "badge"),
+        ) else {
             return;
         };
-        let bufs = app.bufs.borrow();
-        let Some(buf) = bufs.get(&b) else { return };
-        label.set_text(&buf.label(app));
-        let nets = app.nets.borrow();
-        let net = nets.get(&buf.info.network);
-        let dim = match buf.info.kind {
-            BufferKind::Channel => !buf.info.joined,
-            BufferKind::Server => !net.is_some_and(|n| n.connected),
+        let (kind, joined, mut unread, mut highlights) = {
+            let bufs = app.bufs.borrow();
+            let Some(buf) = bufs.get(&b) else { return };
+            (buf.info.kind, buf.info.joined, buf.unread, buf.highlights)
+        };
+        label.set_text(&app.label(b));
+        let dim = match kind {
+            BufferKind::Channel => !joined,
+            BufferKind::Server => !app.is_connected(network),
             BufferKind::Query => false,
         };
         label.set_opacity(if dim { 0.55 } else { 1.0 });
-        drop(nets);
-        drop(bufs);
         let muted = app.is_muted(b);
         mute.set_visible(muted);
-        let bufs = app.bufs.borrow();
-        let buf = &bufs[&b];
-        let (unread, highlights) = (if muted { 0 } else { buf.unread }, buf.highlights);
-        if buf.info.kind == BufferKind::Server {
+        if muted {
+            unread = 0;
+        }
+        if kind == BufferKind::Server {
             label.add_css_class("heading");
-            row.set_tooltip_text(
-                app.nets
+            row.set_tooltip_text(app.nets.borrow().get(&network).map(|n| n.status.as_str()));
+            let collapsed = Self::collapsed(app, network);
+            if let Some(ex) = Self::part::<gtk::Button>(&row, "expander") {
+                ex.set_icon_name(if collapsed {
+                    "pan-end-symbolic"
+                } else {
+                    "pan-down-symbolic"
+                });
+                ex.set_tooltip_text(Some(&if collapsed {
+                    tr("Expand")
+                } else {
+                    tr("Collapse")
+                }));
+            }
+            if collapsed {
+                // the hidden channels' counts show on the network
+                let others: Vec<(u64, u32, u32)> = app
+                    .bufs
                     .borrow()
-                    .get(&buf.info.network)
-                    .map(|n| n.status.as_str()),
-            );
+                    .values()
+                    .filter(|x| x.info.network == network && x.info.id != b)
+                    .map(|x| (x.info.id, x.unread, x.highlights))
+                    .collect();
+                for (id, u, h) in others {
+                    if !app.is_muted(id) {
+                        unread += u;
+                    }
+                    highlights += h;
+                }
+            }
         }
         let n = if highlights > 0 { highlights } else { unread };
         badge.set_visible(n > 0);
@@ -706,11 +2519,18 @@ impl Sidebar {
         }
     }
 
-    pub fn rebuild(&self, app: &Rc<App>, current: Option<u64>) {
+    fn rebuild(&self, app: &Rc<App>, current: Option<u64>) {
         self.selecting.set(true);
         self.list.remove_all();
         self.rows.borrow_mut().clear();
         for b in app.ordered() {
+            let Some(network) = app.network_of(b) else {
+                continue;
+            };
+            let server = app.server_of(network) == Some(b);
+            if !server && Some(b) != current && Self::collapsed(app, network) {
+                continue;
+            }
             let r = Self::row(app, b);
             self.list.append(&r);
             self.rows.borrow_mut().insert(b, r);
@@ -722,7 +2542,13 @@ impl Sidebar {
         self.selecting.set(false);
     }
 
-    fn select(&self, b: Option<u64>) {
+    fn select(&self, app: &Rc<App>, b: Option<u64>) {
+        if let Some(b) = b
+            && !self.rows.borrow().contains_key(&b)
+        {
+            // a channel of a collapsed network
+            self.rebuild(app, Some(b));
+        }
         let r = b.and_then(|b| self.rows.borrow().get(&b).cloned());
         if self.list.selected_row() != r {
             self.selecting.set(true);
@@ -769,12 +2595,7 @@ impl Members {
         let s = search.clone();
         list.set_filter_func(move |row| {
             let q = s.text().to_lowercase();
-            q.is_empty()
-                || row
-                    .widget_name()
-                    .trim_start_matches("m:")
-                    .to_lowercase()
-                    .contains(&q)
+            q.is_empty() || Self::nick_of(row).to_lowercase().contains(&q)
         });
         let l = list.clone();
         search.connect_search_changed(move |_| l.invalidate_filter());
@@ -793,6 +2614,10 @@ impl Members {
         }
     }
 
+    fn nick_of(row: &gtk::ListBoxRow) -> String {
+        row.widget_name().trim_start_matches("m:").to_string()
+    }
+
     fn refresh_soon(&self, app: &Rc<App>, b: u64) {
         if let Some(id) = self.pending.take() {
             id.remove();
@@ -805,29 +2630,29 @@ impl Members {
                 && let Some(w) = app.window()
                 && w.current() == Some(b)
             {
-                w.members.show(&app, Some(b));
+                w.members.fill(&app, b);
             }
         });
         self.pending.set(Some(id));
     }
 
     fn show(&self, app: &Rc<App>, b: Option<u64>) {
-        self.list.remove_all();
         self.search.set_text("");
-        let Some(b) = b else {
-            self.count.set_text("");
+        match b {
+            Some(b) => self.fill(app, b),
+            None => {
+                self.list.remove_all();
+                self.count.set_text("");
+            }
+        }
+    }
+
+    fn fill(&self, app: &Rc<App>, b: u64) {
+        self.list.remove_all();
+        let Some(network) = app.network_of(b) else {
             return;
         };
-        let Some(network) = app.bufs.borrow().get(&b).map(|b| b.info.network) else {
-            return;
-        };
-        let isup = app.session.isupport(network);
-        let me = app
-            .nets
-            .borrow()
-            .get(&network)
-            .map(|n| n.info.nick.to_lowercase())
-            .unwrap_or_default();
+        let isup = app.isupport(network);
         let mut members = app.session.members(b);
         members.sort_by_cached_key(|m| {
             (
@@ -867,15 +2692,25 @@ impl Members {
                 .xalign(1.0)
                 .build();
             pre.add_css_class("balloon-prefix");
+            let tip = match top.as_str() {
+                "~" => Some("founder"),
+                "&" => Some("admin"),
+                "@" => Some("operator"),
+                "%" => Some("half-operator"),
+                "+" => Some("voice"),
+                _ => None,
+            };
+            if let Some(t) = tip {
+                pre.set_tooltip_text(Some(&tr(t)));
+            }
             let lab = gtk::Label::builder()
                 .label(&m.nick)
                 .xalign(0.0)
                 .hexpand(true)
                 .ellipsize(pango::EllipsizeMode::End)
                 .build();
-            if app.settings.bool("nick_colors") && m.nick.to_lowercase() != me {
+            if app.settings.bool("nick_colors") && !app.is_self(network, &m.nick) {
                 let c = th.nick_color(&m.nick, dark);
-                let esc = |s: &str| glib::markup_escape_text(s);
                 lab.set_markup(&format!("<span foreground=\"{c}\">{}</span>", esc(&m.nick)));
                 pre.set_markup(&format!(
                     "<span foreground=\"{c}\">{}</span>",
@@ -899,25 +2734,90 @@ impl Members {
             if m.away {
                 tip += &format!("\n{}", tr("away"));
             }
+            tip += &format!(
+                "\n{} {}",
+                tr("drawn as"),
+                capitalize(&app.cast.look_for(m.nick.clone()))
+            );
             row.set_tooltip_text(Some(&tip));
             self.list.append(&row);
         }
     }
 }
 
+// ---------------------------------------------------------------- keyboard shortcuts
+
+fn translate_ui(xml: &str) -> String {
+    let re = regex::Regex::new(r#"(<property name="title"[^>]*>)([^<]+)(</property>)"#).unwrap();
+    re.replace_all(xml, |c: &regex::Captures| {
+        format!("{}{}{}", &c[1], esc(&tr(&c[2])), &c[3])
+    })
+    .into_owned()
+}
+
+const SHORTCUTS_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkShortcutsWindow" id="help_overlay">
+    <property name="modal">True</property>
+    <child>
+      <object class="GtkShortcutsSection">
+        <property name="section-name">shortcuts</property>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title" translatable="yes">General</property>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;e</property><property name="title">Comic / text view</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;p</property><property name="title">Show or hide people</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">F9</property><property name="title">Show or hide networks and channels</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;&lt;Shift&gt;m</property><property name="title">Mentions</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;plus &lt;Control&gt;minus</property><property name="title">Bigger / smaller (letters or comic panels)</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;0</property><property name="title">Normal size</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;comma</property><property name="title">Preferences</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;q</property><property name="title">Quit</property></object></child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title" translatable="yes">Channels</property>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;Page_Down &lt;Alt&gt;Down</property><property name="title">Next channel</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;Page_Up &lt;Alt&gt;Up</property><property name="title">Previous channel</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Alt&gt;1...9</property><property name="title">Go to channel 1 to 9</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;j &lt;Alt&gt;a</property><property name="title">Next unread channel</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;w</property><property name="title">Leave / close channel</property></object></child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title" translatable="yes">Typing</property>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">Tab</property><property name="title">Complete nickname, channel or command</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">Up Down</property><property name="title">Earlier lines</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">Page_Up Page_Down</property><property name="title">Scroll</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;l</property><property name="title">Go to the input line</property></object></child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"#;
+
 // ---------------------------------------------------------------- testing
 
-/// For testing (SLOPPY_BALLOON_SNAPSHOT=file.png, SLOPPY_BALLOON_SHOW=#channel, and
-/// SLOPPY_BALLOON_SAY=text to type there): after a few seconds show the channel, type, save
-/// a picture of the window and quit.
+/// For testing (SLOPPY_BALLOON_SNAPSHOT=file.png, SLOPPY_BALLOON_SHOW=#channel,
+/// SLOPPY_BALLOON_VIEW=comic|text, and SLOPPY_BALLOON_SAY=lines|to type): after a few seconds
+/// show the channel, type, save a picture of the window and quit.
 pub fn test_hook(app: &Rc<App>) {
     let Ok(path) = std::env::var("SLOPPY_BALLOON_SNAPSHOT") else {
         return;
     };
     let show = std::env::var("SLOPPY_BALLOON_SHOW").unwrap_or_default();
     let say = std::env::var("SLOPPY_BALLOON_SAY").unwrap_or_default();
+    let view = std::env::var("SLOPPY_BALLOON_VIEW").unwrap_or_default();
+    let wait: u32 = std::env::var("SLOPPY_BALLOON_WAIT")
+        .ok()
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(6);
     let a = Rc::downgrade(app);
-    glib::timeout_add_seconds_local_once(6, move || {
+    glib::timeout_add_seconds_local_once(wait, move || {
         let Some(app) = a.upgrade() else { return };
         let Some(w) = app.window() else { return };
         let found = app
@@ -929,9 +2829,26 @@ pub fn test_hook(app: &Rc<App>) {
         if found.is_some() {
             w.show_buffer(found);
         }
+        if !view.is_empty() {
+            if view == "comic" {
+                &w.view_comic
+            } else {
+                &w.view_text
+            }
+            .set_active(true);
+        }
         if let (Some(b), false) = (found, say.is_empty()) {
             for line in say.split('|') {
                 app.send_input(b, line);
+            }
+        }
+        if let Ok(f) = std::env::var("SLOPPY_BALLOON_UPLOAD") {
+            dialogs::test_upload(&w, &f);
+        }
+        // actions to run, e.g. app.preferences or win.bans
+        if let Ok(acts) = std::env::var("SLOPPY_BALLOON_ACTION") {
+            for a in acts.split(',').filter(|a| !a.is_empty()) {
+                let _ = WidgetExt::activate_action(&w.win, a, None);
             }
         }
         let a = Rc::downgrade(&app);
@@ -947,25 +2864,30 @@ pub fn test_hook(app: &Rc<App>) {
             {
                 let tex = r.render_texture(
                     &node,
-                    Some(&gtk::graphene::Rect::new(
-                        0.0,
-                        0.0,
-                        width as f32,
-                        height as f32,
-                    )),
+                    Some(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32)),
                 );
-                let _ = tex.save_to_png(&path);
+                if let Err(e) = tex.save_to_png(&path) {
+                    eprintln!("snapshot: {e}");
+                }
+            } else {
+                eprintln!("snapshot: nothing to save");
             }
             for (id, b) in app.bufs.borrow().iter() {
-                let lines = app.session.lines(*id, 10000).len();
+                let panels = app
+                    .comics
+                    .borrow()
+                    .get(id)
+                    .map_or(0, |c| c.panels.borrow().len());
                 eprintln!(
-                    "buffer {:?} {:?}: {} lines, {} people",
+                    "buffer {:?} {:?}: {} lines, {} people, {} panels",
                     b.info.kind,
                     b.info.name,
-                    lines,
-                    app.session.members(*id).len()
+                    app.lines(*id, 10000).len(),
+                    app.session.members(*id).len(),
+                    panels
                 );
             }
+            eprintln!("mentions: {}", app.mentions.borrow().len());
             app.gtk.quit();
         });
     });
