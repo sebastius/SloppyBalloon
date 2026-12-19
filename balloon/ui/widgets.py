@@ -7,6 +7,11 @@ COMMANDS = ["/join", "/part", "/msg", "/query", "/me", "/nick", "/topic", "/whoi
             "/voice", "/devoice", "/kick", "/ban", "/invite", "/away", "/back", "/notice", "/ctcp", "/ping",
             "/names", "/list", "/quote", "/close", "/clear", "/appear", "/connect", "/quit", "/help", "/cycle"]
 
+# what Tab fills in right after a command: channels, or nicks (MANY_NICKS: also after other nicks)
+CHANNEL_ARGS = {"/join", "/part", "/cycle", "/names"}
+NICK_ARGS = {"/msg", "/query", "/whois", "/kick", "/ban", "/invite", "/notice", "/ctcp", "/ping"}
+MANY_NICKS = {"/op", "/deop", "/voice", "/devoice"}
+
 
 class Portrait(Gtk.DrawingArea):
     """A character's face, as in the title panel."""
@@ -167,6 +172,23 @@ class InputLine(Gtk.Entry):
             return True
         return False
 
+    def _channels(self, lw):
+        b = self.buf
+        return sorted({x.name for x in b.network.buffers.values() if x.kind == "channel"
+                       and x.name.lower().startswith(lw)}, key=str.lower)
+
+    def _nicks(self, lw):
+        """People here whose nick starts with lw: who spoke last first, then the rest A-Z."""
+        b = self.buf
+        recent = []
+        for line in reversed(b.lines[-300:]):
+            if line.nick and line.nick not in recent and b.is_member(line.nick):
+                recent.append(line.nick)
+        others = sorted((m.nick for m in b.members.values() if m.nick not in recent), key=str.lower)
+        if b.kind == "query":
+            others.append(b.name)
+        return [n for n in recent + others if n.lower().startswith(lw) and not b.network.is_self(n)]
+
     def _complete_topic(self, text, pos):
         """/topic <Tab> (or /topic #channel <Tab>) fills in the current topic, to edit it."""
         b = self.buf
@@ -190,33 +212,35 @@ class InputLine(Gtk.Entry):
         b = self.buf
         text = self.get_text()
         pos = self.get_position()
-        # "/topic" Tab makes "/topic "; the next Tab fills in the topic (unless there is a choice to cycle through)
-        if (self.completing is None or len(self.completing[3]) == 1) and self._complete_topic(text, pos):
+        # a Tab that had only one thing to fill in ("/op" -> "/op ") goes on with what comes next
+        if self.completing is not None and len(self.completing[3]) == 1:
             self.completing = None
+        if self.completing is None and self._complete_topic(text, pos):
             return
         if self.completing is None:
             start = pos
             while start > 0 and not text[start - 1].isspace():
                 start -= 1
             word = text[start:pos]
-            if not word:
-                return
-            cands = []
             lw = word.lower()
-            if word.startswith("/") and start == 0:
+            if not word:
+                words = text[:pos].split()
+                cmd = words[0].lower() if words and words[0].startswith("/") else None
+                if not cmd or text[pos:].strip():
+                    return
+                if cmd in CHANNEL_ARGS and len(words) == 1:
+                    cands = self._channels(lw)
+                elif cmd in MANY_NICKS or (cmd in NICK_ARGS and len(words) == 1):
+                    taken = {w.lower() for w in words[1:]}
+                    cands = [n for n in self._nicks(lw) if n.lower() not in taken]
+                else:
+                    return
+            elif word.startswith("/") and start == 0:
                 cands = [c for c in COMMANDS if c.startswith(lw)]
             elif b.network.is_channel(word):
-                cands = sorted({x.name for x in b.network.buffers.values() if x.kind == "channel"
-                                and x.name.lower().startswith(lw)}, key=str.lower)
+                cands = self._channels(lw)
             else:
-                recent = []
-                for line in reversed(b.lines[-300:]):
-                    if line.nick and line.nick not in recent and b.is_member(line.nick):
-                        recent.append(line.nick)
-                others = sorted((m.nick for m in b.members.values() if m.nick not in recent), key=str.lower)
-                if b.kind == "query":
-                    others.append(b.name)
-                cands = [n for n in recent + others if n.lower().startswith(lw) and not b.network.is_self(n)]
+                cands = self._nicks(lw)
             if not cands:
                 return
             self.completing = (start, text[:start], text[pos:], cands, -1)
