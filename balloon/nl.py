@@ -340,4 +340,13 @@ NL = {
     'Lift this ban': 'Deze ban opheffen',
     'Ban on {mask} lifted': 'Ban op {mask} opgeheven',
     '{mask} banned': '{mask} gebannen',
+    'Kick…': 'Kicken…',
+    'Ban…': 'Bannen…',
+    'Kick and ban…': 'Kicken en bannen…',
+    'Kick and ban {nick}?': '{nick} kicken en bannen?',
+    'Kick {nick}?': '{nick} kicken?',
+    'Ban {nick}?': '{nick} bannen?',
+    'Ban mask': 'Banmasker',
+    'Other masks': 'Andere maskers',
+    'Reason (optional)': 'Reden (mag leeg)',
 }

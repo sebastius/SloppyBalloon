@@ -245,9 +245,9 @@ class MemberList(Gtk.Box):
                          ("op", lambda n: self._do(f"/op {n}")), ("deop", lambda n: self._do(f"/deop {n}")),
                          ("voice", lambda n: self._do(f"/voice {n}")),
                          ("devoice", lambda n: self._do(f"/devoice {n}")),
-                         ("kick", lambda n: self._do(f"/kick {n}")),
-                         ("ban", lambda n: self._do(f"/ban {n}")),
-                         ("kickban", lambda n: (self._do(f"/ban {n}"), self._do(f"/kick {n}")))):
+                         ("kick", lambda n: self._kickban(n, True, False)),
+                         ("ban", lambda n: self._kickban(n, False, True)),
+                         ("kickban", lambda n: self._kickban(n, True, True))):
             a = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
             a.connect("activate", lambda a, p, fn=fn: self.buf and fn(p.get_string()))
             self.actions.add_action(a)
@@ -308,6 +308,10 @@ class MemberList(Gtk.Box):
         if self.buf:
             self.app.send_input(self.buf, command)
 
+    def _kickban(self, nick, kick, ban):
+        from .bans import KickBan
+        KickBan(self.app, self.buf, nick, kick, ban).present(self.win)
+
     def member_menu(self, nick):
         """What you can do to someone: talk, whois; and as an operator op, voice, kick, ban."""
         b = self.buf
@@ -336,9 +340,9 @@ class MemberList(Gtk.Box):
             m.append_section(None, mode)
             if not net.is_self(nick):
                 out = Gio.Menu()
-                item(out, _("Kick"), "kick")
-                item(out, _("Ban"), "ban")
-                item(out, _("Kick and ban"), "kickban")
+                item(out, _("Kick…"), "kick")
+                item(out, _("Ban…"), "ban")
+                item(out, _("Kick and ban…"), "kickban")
                 m.append_section(None, out)
         return m
 

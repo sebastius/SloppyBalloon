@@ -99,3 +99,63 @@ class BanList(Adw.Dialog):
         row.set_text("")
         self.toasts.add_toast(Adw.Toast(title=_("{mask} banned").format(mask=mask), timeout=3))
         GLib.timeout_add(1500, lambda: (self.load(), False)[1])
+
+
+def ban_masks(nick, host):
+    """Masks to ban someone by, the likeliest first: by host when it is known, else by nick."""
+    if not host or "@" not in host:
+        return [f"{nick}!*@*"]
+    user, _at, h = host.partition("@")
+    return [f"*!*@{h}", f"*!{user}@{h}", f"{nick}!*@*", f"{nick}!{user}@{h}"]
+
+
+class KickBan(Adw.AlertDialog):
+    """Kick and/or ban someone: the ban mask can be edited, the kick gets a reason."""
+
+    def __init__(self, app, buf, nick, kick, ban):
+        heading = _("Kick and ban {nick}?") if kick and ban else _("Kick {nick}?") if kick else _("Ban {nick}?")
+        super().__init__(heading=heading.format(nick=nick))
+        self.app, self.buf, self.nick, self.kick, self.ban = app, buf, nick, kick, ban
+        group = Adw.PreferencesGroup()
+        self.mask = self.reason = None
+        if ban:
+            m = buf.members.get(buf.network.lower(nick))
+            masks = ban_masks(nick, m.host if m else None)
+            self.mask = Adw.EntryRow(title=_("Ban mask"), text=masks[0], activates_default=True)
+            if len(masks) > 1:
+                pick = Gtk.MenuButton(icon_name="view-more-symbolic", valign=Gtk.Align.CENTER,
+                                      tooltip_text=_("Other masks"))
+                pick.add_css_class("flat")
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                pop = Gtk.Popover(child=box)
+                for mk in masks:
+                    b = Gtk.Button(label=mk)
+                    b.add_css_class("flat")
+                    b.get_child().set_xalign(0)
+                    b.connect("clicked", lambda b, mk=mk: (self.mask.set_text(mk), pop.popdown()))
+                    box.append(b)
+                pick.set_popover(pop)
+                self.mask.add_suffix(pick)
+            group.add(self.mask)
+        if kick:
+            self.reason = Adw.EntryRow(title=_("Reason (optional)"), activates_default=True)
+            group.add(self.reason)
+        self.set_extra_child(group)
+        self.ok = "go"
+        self.add_response("cancel", _("Cancel"))
+        self.add_response(self.ok, _("Kick and ban") if kick and ban else _("Kick") if kick else _("Ban"))
+        self.set_response_appearance(self.ok, Adw.ResponseAppearance.DESTRUCTIVE)
+        self.set_default_response(self.ok)
+        self.set_close_response("cancel")
+        self.connect("response", self._on_response)
+
+    def _on_response(self, d, response):
+        if response != self.ok:
+            return
+        if self.ban:
+            mask = self.mask.get_text().strip()
+            if mask and " " not in mask:
+                self.app.send_input(self.buf, f"/mode +b {mask}")
+        if self.kick:
+            reason = " ".join(self.reason.get_text().split())
+            self.app.send_input(self.buf, f"/kick {self.nick}" + (f" {reason}" if reason else ""))
