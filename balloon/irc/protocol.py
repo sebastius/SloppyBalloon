@@ -77,8 +77,9 @@ class _Raw:
 class ISupport:
     """What the server supports (numeric 005); the state lives in the core."""
 
-    def __init__(self):
-        self._s = _core.ISupport()
+    def __init__(self, core=None):
+        """core: the core's ISupport of a network, to share; none: a new one."""
+        self._s = core if core is not None else _core.ISupport()
         self.raw = _Raw(self._s)
 
     def update(self, params):

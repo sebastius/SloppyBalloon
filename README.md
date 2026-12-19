@@ -177,8 +177,8 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 ## Project layout
 
 ```
-core/               the shared core in Rust (IRC protocol and connections, The Lounge's
-                    connection so far; see ARCHITECTURE.md)
+core/               the shared core in Rust: IRC protocol, connections and model, The
+                    Lounge's connection (see ARCHITECTURE.md)
 testenv/            a test setup: two IRC networks with services, The Lounge and bots
 balloon/
   app.py            application: settings, networks, notifications, logs

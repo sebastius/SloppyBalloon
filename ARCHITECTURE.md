@@ -45,7 +45,9 @@ bindings, one piece at a time.
    2. IRC connection: TLS, registration, SASL, IRCv3 capabilities, reconnecting. (done)
    3. The Lounge connection: web socket, Socket.IO, logging in with a token, reconnecting. (done;
       turning its events into channels and lines comes with the model)
-   4. The model: networks, buffers, lines, members.
+   4. The model: networks, buffers, lines, members, and what IRC messages do to it (in
+      progress: IRC networks are done; The Lounge's events and the /commands follow). Lines
+      carry what happened, not sentences: each app words them in its own language.
    5. The comic engine and its drawing, checked against the Python renderer with image tests.
 2. **Linux, Windows and Mac apps**: the GTK app moves from Python to Rust (gtk-rs), one program
    without Python; it also serves Windows at first. The Mac app in SwiftUI.

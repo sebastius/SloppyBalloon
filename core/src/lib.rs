@@ -5,7 +5,9 @@
 
 pub mod conn;
 pub mod format;
+pub mod irc;
 pub mod lounge;
+pub mod model;
 pub mod proto;
 
 uniffi::setup_scaffolding!();

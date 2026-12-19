@@ -200,6 +200,8 @@ row .balloon-close:hover { opacity: 1; }
             return
         try:
             be.disconnect("Sloppy Balloon")
+            if hasattr(be, "remove"):
+                be.remove()
         except Exception:
             pass
         for net in list(self.session.networks):
@@ -501,20 +503,26 @@ row .balloon-close:hover { opacity: 1; }
         if b.lounge_id is not None:
             self.send_input(b, "/close")
             return
-        if b.kind == Buffer.CHANNEL and b.joined and net.connected:
+        own = hasattr(net.backend, "close_buffer")   # the backend leaves and forgets it itself
+        if not own and b.kind == Buffer.CHANNEL and b.joined and net.connected:
             net.backend.send(f"PART {b.name}")
         bs = self.win.ordered_buffers() if self.win else []
         if self.win and self.win.buffer is b and b in bs:
             i = bs.index(b)
             nxt = bs[i - 1] if i > 0 else (bs[i + 1] if i + 1 < len(bs) else None)
             self.win.set_buffer(nxt)
-        net.remove_buffer(b)
+        if own:
+            net.backend.close_buffer(b)
+        else:
+            net.remove_buffer(b)
         cfg = self.settings.network(net.config_id)
         if cfg and b.kind == Buffer.CHANNEL:
             cfg["autojoin"] = [c for c in cfg.get("autojoin", []) if net.lower(c.split()[0]) != net.lower(b.name)]
             self.settings.save_soon()
 
     def clear_buffer(self, b):
+        if hasattr(b.network.backend, "clear_buffer"):
+            b.network.backend.clear_buffer(b)
         b.clear()
         if b.comic:
             b.comic.clear()
