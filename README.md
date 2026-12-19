@@ -177,7 +177,9 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 ## Project layout
 
 ```
-core/               the shared core in Rust (IRC protocol so far; see ARCHITECTURE.md)
+core/               the shared core in Rust (IRC protocol and connections, The Lounge's
+                    connection so far; see ARCHITECTURE.md)
+testenv/            a test setup: two IRC networks with services, The Lounge and bots
 balloon/
   app.py            application: settings, networks, notifications, logs
   model.py          networks, buffers, lines, members
@@ -190,6 +192,10 @@ tools/
   vectorize_art.py  converts the Comic Chat bitmaps to vector art (potrace)
   screenshots.py    makes the screenshots in docs/ from a made-up channel
 ```
+
+To try the app against real servers without bothering anyone, `testenv/up.sh` starts two IRC
+networks (Ergo, and InspIRCd with Anope), a The Lounge and a crowd of bots in containers; see
+[testenv/README.md](testenv/README.md).
 
 The art in `balloon/data/art` was made with `tools/vectorize_art.py` from the PNG files of
 cyd-comicchat (which come from Microsoft's original `.avb`/`.bgb` files); it needs `potrace`

@@ -1,0 +1,94 @@
+# Sloppy Balloon's test setup: two IRC networks with services, The Lounge, and bots that keep
+# the channels busy. Start with `testenv/up.sh` (see testenv/README.md).
+#
+#   BalloonTest  Ergo (NickServ, ChanServ, SASL, history, IRCv3)  127.0.0.1:16667, TLS 16697
+#   ClassicTest  InspIRCd 4 with Anope 2 services                  127.0.0.1:26667, TLS 26697
+#   The Lounge   user tester / tester, on both networks            http://127.0.0.1:19000
+#
+# Only on 127.0.0.1, and with made-up passwords: not for a real server.
+
+services:
+  ergo:
+    image: ghcr.io/ergochat/ergo:stable
+    ports:
+      - "127.0.0.1:16667:6667"
+      - "127.0.0.1:16697:6697"
+    volumes:
+      - ergo-data:/ircd
+      - ./ergo/ircd.yaml:/ircd/ircd.yaml:ro,Z
+    restart: unless-stopped
+
+  inspircd:
+    image: docker.io/inspircd/inspircd-docker:latest
+    hostname: irc
+    environment:
+      INSP_NET_NAME: ClassicTest
+      INSP_NET_SUFFIX: .classic.test
+      INSP_SERVER_NAME: irc.classic.test
+      INSP_ENABLE_DNSBL: "no"
+      INSP_SERVICES_NAME: services.classic.test
+      # Anope shares this container's network (see below): InspIRCd 4 only links without TLS locally
+      INSP_SERVICES_IPADDR: 127.0.0.1
+      INSP_SERVICES_ALLOWMASK: 127.0.0.1/32
+      INSP_SERVICES_PASSWORD: linkpass
+      INSP_OPER_NAME: admin
+      INSP_OPER_PASSWORD: testoper
+      INSP_OPER_HASH: plaintext
+      INSP_OPER_SSLONLY: "no"
+      INSP_TLS_CN: irc.classic.test
+    ports:
+      - "127.0.0.1:26667:6667"
+      - "127.0.0.1:26697:6697"
+    volumes:
+      - ./inspircd/conf.d:/inspircd/conf.d:ro,Z
+    restart: unless-stopped
+
+  anope:
+    image: docker.io/anope/anope:latest
+    environment:
+      ANOPE_UPLINK_IP: 127.0.0.1
+      ANOPE_UPLINK_PASSWORD: linkpass
+      ANOPE_SERVICES_NAME: services.classic.test
+      ANOPE_SERVICES_VHOST: services.classic.test
+    network_mode: "service:inspircd"
+    volumes:
+      - anope-data:/data
+      - ./anope/operserv.conf:/anope/conf/operserv.example.conf:ro,Z
+    depends_on:
+      - inspircd
+    restart: unless-stopped
+
+  thelounge:
+    image: ghcr.io/thelounge/thelounge:latest
+    entrypoint: ["sh", "/seed/start.sh"]
+    ports:
+      - "127.0.0.1:19000:9000"
+    volumes:
+      - lounge-data:/var/opt/thelounge
+      - ./thelounge:/seed:ro,Z
+    depends_on:
+      - ergo
+      - inspircd
+    restart: unless-stopped
+
+  bots:
+    image: docker.io/library/python:3-alpine
+    command: ["python3", "-u", "/bots/bots.py"]
+    environment:
+      # host:port, one per network; the bots of each network get their own names
+      BOT_NETWORKS: "ergo:6667 inspircd:6667"
+      BOT_COUNT: "6"
+      # about one action every this many seconds, per channel
+      BOT_PACE: "6"
+    volumes:
+      - ./bots:/bots:ro,Z
+    depends_on:
+      - ergo
+      - inspircd
+      - anope
+    restart: unless-stopped
+
+volumes:
+  ergo-data:
+  anope-data:
+  lounge-data:
