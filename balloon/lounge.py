@@ -7,15 +7,12 @@ import json
 import sys
 import time
 
-import gi
+from gi.repository import GLib
 
-gi.require_version("Soup", "3.0")
-from gi.repository import GLib, Soup  # noqa: E402
-
-from . import core_session, model  # noqa: E402
-from .i18n import _  # noqa: E402
-from .irc.protocol import _core  # noqa: E402
-from .model import Line  # noqa: E402
+from . import core_session, model
+from .i18n import _
+from .irc.protocol import _core
+from .model import Line
 
 
 class LoungeNet:
@@ -92,15 +89,9 @@ class LoungeAccount:
         self.session = session
         self.cfg = cfg
         self.app = app
-        self.soup = Soup.Session()      # for uploads
-        self.soup.set_user_agent("Sloppy Balloon")
         self.error = ""
         # a status network until The Lounge tells us its networks
         self.status_net = None
-        # file uploads, if the server has them turned on (its "configuration")
-        self.upload_enabled = False
-        self.upload_max = 0             # bytes; 0: no limit
-        self.uploads = []               # waiting for a token: (name, ctype, data, done)
         self.core = _core.LoungeAccount(core_session.session(), self._core_config(), _Listener(self))
         core_session.mirror().factories.append(self._make_network)
 
@@ -147,33 +138,14 @@ class LoungeAccount:
         self.input(buf, text)
 
     # ------------------------------------------------------------ connection (in the core)
-    def http_base(self):
-        """The Lounge's web address, ending in a slash (uploads are relative to it)."""
-        url = self.cfg.get("url", "").strip()
-        if "://" not in url:
-            url = "https://" + url
-        return url if url.endswith("/") else url + "/"
+    def takes_uploads(self):
+        """The Lounge's own uploader is there (it said so, and we are logged in)."""
+        return self.core.takes_uploads()
 
     def upload(self, name, ctype, data, done):
-        """Ask for an upload token (one per file), then POST the file; done(url, error)."""
-        if not self.upload_enabled or self.state != "on":
-            done(None, _("The Lounge does not take uploads right now"))
-            return
-        if self.upload_max and len(data) > self.upload_max:
-            done(None, _("The file is larger than The Lounge allows ({mb:.1f} MB)").format(
-                mb=self.upload_max / 1048576))
-            return
-
-        def timeout():
-            for i, u in enumerate(self.uploads):
-                if u[4] == tid:
-                    del self.uploads[i]
-                    done(None, _("The Lounge did not answer"))
-                    break
-            return False
-        tid = GLib.timeout_add_seconds(20, timeout)
-        self.uploads.append((name, ctype, data, done, tid))
-        self.emit("upload:auth")
+        """Through The Lounge's own uploader; done(url, error)."""
+        from .upload import _Listener
+        self.core.upload(name, ctype or "", bytes(data), _Listener(done))
 
     def _core_config(self):
         c = self.cfg
@@ -206,13 +178,7 @@ class LoungeAccount:
 
     def _on_core(self, e):
         E = _core.LoungeEvent
-        if isinstance(e, E.EVENT):
-            try:
-                self.on_event(e.name, None if e.data is None else json.loads(e.data))
-            except Exception:
-                import traceback
-                traceback.print_exc()
-        elif isinstance(e, E.TRACE):
+        if isinstance(e, E.TRACE):
             print(time.strftime("%Y-%m-%d %H:%M:%S"), f"[{self.cfg.get('name') or 'The Lounge'}]", e.text,
                   file=sys.stderr, flush=True)
         elif isinstance(e, E.CONNECTING):
@@ -238,15 +204,3 @@ class LoungeAccount:
         elif isinstance(e, E.LOST):
             self._status(_("Connection to The Lounge lost"), True)
         return False
-
-    def on_event(self, ev, d):
-        """The Lounge's events that are about the account, not the model."""
-        if ev == "configuration" and isinstance(d, dict):
-            self.upload_enabled = bool(d.get("fileUpload"))
-            m = d.get("fileUploadMaxFileSize")
-            self.upload_max = int(m) if isinstance(m, (int, float)) and 0 < m < float("inf") else 0
-        elif ev == "upload:auth" and isinstance(d, str) and self.uploads:
-            from .upload import lounge_post
-            name, ctype, data, done, tid = self.uploads.pop(0)
-            GLib.source_remove(tid)
-            lounge_post(self, d, name, ctype, data, done)

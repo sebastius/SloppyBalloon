@@ -276,6 +276,7 @@ NL = {
     'The file is larger than The Lounge allows ({mb:.1f} MB)': 'Het bestand is groter dan The Lounge toestaat ({mb:.1f} MB)',
     'The Lounge did not answer': 'The Lounge gaf geen antwoord',
     'the server answered {code}': 'de server antwoordde {code}',
+    'the server could not be reached': 'de server was niet te bereiken',
     'your The Lounge server': 'je The Lounge-server',
     'Litterbox (litterbox.catbox.moe): removed after {t}': 'Litterbox (litterbox.catbox.moe): weg na {t}',
     'catbox.moe: kept until nobody opened it for two years': 'catbox.moe: blijft staan tot niemand het twee jaar heeft geopend',

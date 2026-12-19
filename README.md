@@ -108,19 +108,19 @@ Ubuntu 24.04+ / Debian 13+:
 
 ```sh
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 \
-    gir1.2-soup-3.0 gir1.2-secret-1
+    gir1.2-secret-1
 ```
 
 Fedora 40+:
 
 ```sh
-sudo dnf install python3-gobject python3-cairo gtk4 libadwaita libsoup3 libsecret
+sudo dnf install python3-gobject python3-cairo gtk4 libadwaita libsecret
 ```
 
 Arch:
 
 ```sh
-sudo pacman -S python-gobject python-cairo gtk4 libadwaita libsoup3 libsecret
+sudo pacman -S python-gobject python-cairo gtk4 libadwaita libsecret
 ```
 
 #### 2. Build the core
@@ -178,7 +178,8 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 
 ```
 core/               the shared core in Rust: IRC protocol and connections, The Lounge,
-                    the model of networks and channels, the comic engine (see ARCHITECTURE.md)
+                    the model of networks and channels, the comic engine, previews and
+                    uploads (see ARCHITECTURE.md)
 testenv/            a test setup: two IRC networks with services, The Lounge and bots
 balloon/
   app.py            application: settings, networks, notifications, logs

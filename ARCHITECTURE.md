@@ -25,8 +25,8 @@ Sloppy Balloon is moving to **one shared core with a native user interface on ea
 
 **The core** holds everything that is the same on every platform, written and tested once:
 talking to IRC servers and to The Lounge, keeping track of what happened, and turning a
-conversation into comic panels. It draws the panels itself, so a comic looks the same
-everywhere.
+conversation into comic panels, fetching previews of links and uploading files. It draws the
+panels itself, so a comic looks the same everywhere.
 
 **Each app** holds what belongs to its platform: windows, lists, menus and dialogs in the
 platform's own toolkit; notifications; the password store (GNOME keyring, Windows Credential
@@ -54,6 +54,9 @@ bindings, one piece at a time.
       (rustybuzz) the way Pango measures, and checked against the Python engine line by line.
       The drawing is done too (tiny-skia, the characters' SVG parts with resvg), checked
       against the old Python renderer with image tests: the same panels to the antialiasing.
+      (done)
+   6. What else every app needs: link and picture previews and uploading files (done); the
+      settings and the translations.
 2. **Linux, Windows and Mac apps**: the GTK app moves from Python to Rust (gtk-rs), one program
    without Python; it also serves Windows at first. The Mac app in SwiftUI.
 3. **iPhone, iPad and Android**, later. Phones close connections of apps in the background, so

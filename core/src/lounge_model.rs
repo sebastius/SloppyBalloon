@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::commands::{self, Input};
+use crate::conn::runtime;
+use crate::http::{self, UploadListener, UploadResult};
 use crate::lounge::{LoungeConfig, LoungeConnection, LoungeEvent, LoungeListener};
 use crate::model::{
     Ban, BufferKind, Edit, Line, LineKind, Member, ModelEvent, NetStatus, Session, WhoisInfo,
@@ -38,6 +40,20 @@ struct State {
     whois: HashMap<String, (bool, Instant)>,
     /// queries The Lounge opened only to show a WHOIS in: closed again
     whois_windows: HashSet<i64>,
+    /// The Lounge takes uploads (its "configuration"), up to this many bytes (0: any size)
+    upload_ok: bool,
+    upload_max: u64,
+    /// files waiting for an upload token, oldest first
+    uploads: Vec<Upload>,
+    next_upload: u64,
+}
+
+struct Upload {
+    id: u64,
+    name: String,
+    content_type: String,
+    data: Vec<u8>,
+    listener: Arc<dyn UploadListener>,
 }
 
 struct Inner {
@@ -150,6 +166,54 @@ impl LoungeAccount {
 
     pub fn is_connected(&self) -> bool {
         self.inner.conn().is_some_and(|c| c.is_connected())
+    }
+
+    /// The Lounge takes uploads now (it said so, and we are logged in).
+    pub fn takes_uploads(&self) -> bool {
+        self.is_logged_in() && self.inner.state().upload_ok
+    }
+
+    /// Upload a file through The Lounge's own uploader; listener hears once.
+    pub fn upload(
+        &self,
+        name: String,
+        content_type: String,
+        data: Vec<u8>,
+        listener: Arc<dyn UploadListener>,
+    ) {
+        let mut st = self.inner.state();
+        if !st.upload_ok || !self.is_logged_in() {
+            drop(st);
+            return listener.on_upload(UploadResult::NotNow);
+        }
+        if st.upload_max > 0 && data.len() as u64 > st.upload_max {
+            let max = st.upload_max;
+            drop(st);
+            return listener.on_upload(UploadResult::TooLarge { max });
+        }
+        // one token per file, asked for now; no token in 20 seconds: no answer
+        st.next_upload += 1;
+        let id = st.next_upload;
+        st.uploads.push(Upload {
+            id,
+            name,
+            content_type,
+            data,
+            listener,
+        });
+        drop(st);
+        self.inner.emit("upload:auth", Value::Null);
+        let inner = Arc::downgrade(&self.inner);
+        runtime().spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let Some(inner) = inner.upgrade() else { return };
+            let mut st = inner.state();
+            if let Some(i) = st.uploads.iter().position(|u| u.id == id) {
+                let u = st.uploads.remove(i);
+                drop(st);
+                u.listener.on_upload(UploadResult::NoAnswer);
+            }
+        });
     }
 
     pub fn is_logged_in(&self) -> bool {
@@ -366,6 +430,47 @@ impl Inner {
     /// The model's part of an event; false: not ours (the app gets it).
     fn on_event(&self, name: &str, d: &Value) -> bool {
         match name {
+            "configuration" => {
+                let mut st = self.state();
+                st.upload_ok = d["fileUpload"].as_bool().unwrap_or(false);
+                st.upload_max = d["fileUploadMaxFileSize"]
+                    .as_f64()
+                    .filter(|m| *m > 0.0 && m.is_finite())
+                    .map_or(0, |m| m as u64);
+            }
+            "upload:auth" => {
+                let Some(token) = d.as_str().map(str::to_string) else {
+                    return true;
+                };
+                let mut st = self.state();
+                if st.uploads.is_empty() {
+                    return true;
+                }
+                let u = st.uploads.remove(0);
+                drop(st);
+                let Some(cfg) = self.conn().map(|c| c.config()) else {
+                    return true;
+                };
+                let Some(base) = http::lounge_base(&cfg.url) else {
+                    u.listener.on_upload(UploadResult::Failed {
+                        status: 0,
+                        message: String::new(),
+                    });
+                    return true;
+                };
+                runtime().spawn(async move {
+                    let r = http::lounge_post(
+                        base,
+                        cfg.verify_tls,
+                        &token,
+                        u.name,
+                        u.content_type,
+                        u.data,
+                    )
+                    .await;
+                    u.listener.on_upload(r);
+                });
+            }
             "init" => self.on_init(d),
             "msg" => {
                 let Some(b) = self.buf(&d["chan"]) else {

@@ -209,6 +209,13 @@ pub struct LoungeConnection {
     shared: Arc<Shared>,
 }
 
+impl LoungeConnection {
+    /// The settings it uses now.
+    pub(crate) fn config(&self) -> LoungeConfig {
+        self.shared.cfg().clone()
+    }
+}
+
 #[uniffi::export]
 impl LoungeConnection {
     #[uniffi::constructor]

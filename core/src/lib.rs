@@ -7,6 +7,7 @@ pub mod comic;
 pub mod commands;
 pub mod conn;
 pub mod format;
+pub mod http;
 pub mod irc;
 pub mod lounge;
 pub mod lounge_model;

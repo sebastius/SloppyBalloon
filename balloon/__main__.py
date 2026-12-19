@@ -6,7 +6,7 @@ def check():
         import gi
     except ImportError:
         return "PyGObject is missing (Debian/Ubuntu: python3-gi, Fedora: python3-gobject)."
-    for ns, ver in (("Gtk", "4.0"), ("Adw", "1"), ("Soup", "3.0")):
+    for ns, ver in (("Gtk", "4.0"), ("Adw", "1")):
         try:
             gi.require_version(ns, ver)
             __import__("gi.repository." + ns)
