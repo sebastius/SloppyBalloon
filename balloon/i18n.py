@@ -6,6 +6,7 @@ The language follows $LANGUAGE / $LC_ALL / $LC_MESSAGES / $LANG, or the
 import os
 
 _table = {}
+_lang = "en"
 
 
 def _detect():
@@ -17,10 +18,15 @@ def _detect():
 
 
 def set_language(lang="auto"):
-    global _table
+    global _table, _lang
     from .irc.protocol import _core
-    lang = _core.language_of(_detect() if lang in (None, "", "auto") else lang)
-    _table = _core.translations(lang)
+    _lang = _core.language_of(_detect() if lang in (None, "", "auto") else lang)
+    _table = _core.translations(_lang)
+
+
+def language():
+    """The language in use ("en", "nl")."""
+    return _lang
 
 
 def _(s):

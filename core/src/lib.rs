@@ -15,6 +15,7 @@ pub mod lounge_model;
 pub mod model;
 pub mod proto;
 pub mod settings;
+pub mod words;
 
 uniffi::setup_scaffolding!();
 
