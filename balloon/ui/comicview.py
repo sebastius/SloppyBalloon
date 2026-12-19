@@ -172,14 +172,12 @@ class ComicView(Gtk.Overlay):
         hit = self.cache.get(key)
         if hit and hit[0] == (p.rev, w, h, id(p)):
             return hit[1]
-        s = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-        cr = cairo.Context(s)
-        cr.scale(w / G.PW, h / G.PH)
         try:
-            self.renderer.draw_panel(cr, p)
+            s = self.renderer.surface(p, w, h)
         except Exception:
             import traceback
             traceback.print_exc()
+            s = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
         self.cache[key] = ((p.rev, w, h, id(p)), s)
         if len(self.cache) > 200:
             for k in list(self.cache)[:50]:

@@ -122,3 +122,81 @@ fn long_lines_and_many_panels() {
     c.clear();
     assert!(c.panels().is_empty());
 }
+
+#[test]
+fn drawing() {
+    use balloon_core::comic::draw::{ComicRenderer, ComicTheme, ComicWords};
+    let art = ArtLibrary::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../balloon/data/art").into());
+    let (c, _) = comic();
+    c.title("#test".into(), vec!["alice".into(), "bob".into()], 0.0);
+    c.say(
+        "alice".into(),
+        "hello bob, look: https://example.org/page".into(),
+        false,
+        0.0,
+        false,
+    );
+    c.say("bob".into(), "HI ALICE :)".into(), false, 0.0, false);
+    let words = ComicWords {
+        starring: "Starring".into(),
+        shares: "{nick} shares:".into(),
+        loading: "Loading…".into(),
+        no_picture: "No picture".into(),
+    };
+    for invert in [false, true] {
+        let theme = if invert {
+            ComicTheme {
+                ink: vec![0.9, 0.9, 0.9],
+                paper: vec![0.1, 0.1, 0.1],
+                tag: vec![0.6; 3],
+                invert,
+            }
+        } else {
+            ComicTheme {
+                ink: vec![0.0; 3],
+                paper: vec![1.0; 3],
+                tag: vec![0.35; 3],
+                invert,
+            }
+        };
+        let r = ComicRenderer::new(
+            art.clone(),
+            "Comic Relief".into(),
+            11.0,
+            theme,
+            None,
+            true,
+            words.clone(),
+        );
+        let panels = c.panels();
+        assert_eq!(panels.len(), 2);
+        for p in &panels {
+            let d = r.panel(p.clone(), 300, 300, None, false).unwrap();
+            assert_eq!((d.width, d.height, d.bgra.len()), (300, 300, 300 * 300 * 4));
+            // the frame is ink, all round
+            let px = |x: usize, y: usize| &d.bgra[(y * 300 + x) * 4..(y * 300 + x) * 4 + 4];
+            let ink = if invert { 230 } else { 0 };
+            for (x, y) in [(0, 0), (299, 150), (150, 299)]
+                .into_iter()
+                .filter(|_| p.kind != "title")
+            {
+                assert!(
+                    px(x, y)[..3].iter().all(|&v| (v as i32 - ink).abs() < 3),
+                    "{:?}",
+                    px(x, y)
+                );
+            }
+            // and there is something in it: more than a few colours
+            let mut seen: Vec<&[u8]> = d.bgra.chunks(4).collect();
+            seen.sort();
+            seen.dedup();
+            assert!(seen.len() > 50, "{} colours", seen.len());
+        }
+        // the link in alice's balloon can be clicked
+        let d = r.panel(panels[1].clone(), 252, 252, None, false).unwrap();
+        assert_eq!(d.links.len(), 1);
+        assert_eq!(d.links[0].url, "https://example.org/page");
+        let p = r.portrait("anna".into(), 48, 48, 2.0).unwrap();
+        assert_eq!(p.bgra.len(), 48 * 48 * 4);
+    }
+}

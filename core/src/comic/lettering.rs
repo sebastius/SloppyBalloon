@@ -48,6 +48,47 @@ impl Face {
     pub fn ttf(&self) -> &rustybuzz::Face<'static> {
         &self.face
     }
+
+    /// The glyphs of one run at size: (glyph, x, x offset, y offset), in the units of size,
+    /// placed as run() measures.
+    fn place(&self, text: &str, size: f64) -> (Vec<(u16, f64, f64, f64)>, f64) {
+        let mut buf = rustybuzz::UnicodeBuffer::new();
+        buf.push_str(text);
+        let out = rustybuzz::shape(&self.face, &[], buf);
+        let scale = (size * 1024.0) as i64;
+        let mult = (scale << 16) / self.upem as i64;
+        let units = |v: i32| ((v as i64 * mult + 32768) >> 16) as f64 / 1024.0;
+        let mut x = 0.0;
+        let mut glyphs = Vec::new();
+        for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
+            glyphs.push((
+                info.glyph_id as u16,
+                x,
+                units(pos.x_offset),
+                units(pos.y_offset),
+            ));
+            x += units(pos.x_advance);
+        }
+        (glyphs, x)
+    }
+
+    pub fn upem(&self) -> f64 {
+        self.upem
+    }
+
+    /// An italic face of its own (not one to slant).
+    pub fn is_italic(&self) -> bool {
+        self.face.is_italic() || self.face.is_oblique()
+    }
+}
+
+/// A glyph to draw: its face, id, and where (x from the start of the line, offsets up).
+pub struct Placed {
+    pub face: &'static Face,
+    pub glyph: u16,
+    pub x: f64,
+    pub dx: f64,
+    pub dy: f64,
 }
 
 fn leak<T>(x: T) -> &'static T {
@@ -323,6 +364,24 @@ impl Style {
 
     pub fn face(&self) -> &'static Face {
         self.face
+    }
+
+    /// The glyphs of a line, placed as width() measures it.
+    pub fn glyphs(&self, text: &str) -> Vec<Placed> {
+        let mut out = Vec::new();
+        let mut x0 = 0.0;
+        for (face, t) in runs(self.face, self.bold, text) {
+            let (gs, w) = face.place(&t, self.size);
+            out.extend(gs.into_iter().map(|(glyph, x, dx, dy)| Placed {
+                face,
+                glyph,
+                x: x0 + x,
+                dx,
+                dy,
+            }));
+            x0 += w;
+        }
+        out
     }
 
     pub fn width(&self, text: &str) -> f64 {

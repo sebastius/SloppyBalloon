@@ -21,6 +21,7 @@ encoding_rs = "0.8.44"
 fontdb = "0.24.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 regex = "1.13.2"
+resvg = { version = "0.51.0", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7.1"
 rustybuzz = "0.20.1"
@@ -30,6 +31,11 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 unicode-general-category = "1.1.0"
 uniffi = { version = "0.33.0", features = ["cli"] }
+
+# the drawing (resvg, tiny-skia) and the shaping are slow unoptimised: optimise the
+# dependencies in debug builds too
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 lto = true

@@ -108,19 +108,19 @@ Ubuntu 24.04+ / Debian 13+:
 
 ```sh
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 \
-    gir1.2-rsvg-2.0 gir1.2-soup-3.0 gir1.2-secret-1
+    gir1.2-soup-3.0 gir1.2-secret-1
 ```
 
 Fedora 40+:
 
 ```sh
-sudo dnf install python3-gobject python3-cairo gtk4 libadwaita librsvg2 libsoup3 libsecret
+sudo dnf install python3-gobject python3-cairo gtk4 libadwaita libsoup3 libsecret
 ```
 
 Arch:
 
 ```sh
-sudo pacman -S python-gobject python-cairo gtk4 libadwaita librsvg libsoup3 libsecret
+sudo pacman -S python-gobject python-cairo gtk4 libadwaita libsoup3 libsecret
 ```
 
 #### 2. Build the core
@@ -186,7 +186,7 @@ balloon/
   core_session.py   keeps that mirror, and words the core's lines
   irc/              IRC connection; protocol.py wraps the core
   lounge.py         The Lounge account: status, token, uploads, commands
-  comic/            the comic: the core's engine for the app, rendering, art
+  comic/            the comic: thin layers over the core's engine and drawing; the art
   ui/               GTK windows: main window, text and comic views, preferences
   data/             art, fonts, hyphenation patterns, icons, desktop files
 tools/

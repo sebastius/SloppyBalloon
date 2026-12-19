@@ -1,6 +1,7 @@
 //! The comic engine: chat lines -> comic panels, in the manner of Microsoft Comic Chat.
 
 pub mod art;
+pub mod draw;
 pub mod engine;
 pub mod hyph;
 pub mod layout;

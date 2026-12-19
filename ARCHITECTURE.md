@@ -52,7 +52,8 @@ bindings, one piece at a time.
    5. The comic engine and its drawing. The engine is done: the mood rules, hyphenation and
       wrapping, the cast, and which panel a line goes in, measured with HarfBuzz's shaping
       (rustybuzz) the way Pango measures, and checked against the Python engine line by line.
-      The drawing follows, checked against the Python renderer with image tests.
+      The drawing is done too (tiny-skia, the characters' SVG parts with resvg), checked
+      against the old Python renderer with image tests: the same panels to the antialiasing.
 2. **Linux, Windows and Mac apps**: the GTK app moves from Python to Rust (gtk-rs), one program
    without Python; it also serves Windows at first. The Mac app in SwiftUI.
 3. **iPhone, iPad and Android**, later. Phones close connections of apps in the background, so

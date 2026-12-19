@@ -73,6 +73,7 @@ class Panel:
     url: str = ""            # an image panel's picture
     nick: str = ""           # who shared it
     links: list = field(default_factory=list)    # [(x, y, w, h, url)] in panel units, set when drawn
+    rec: object = None       # the core's panel, to draw
 
 
 def _panel(p):
@@ -80,7 +81,7 @@ def _panel(p):
                  [Actor(a.nick, a.look, a.emo, a.gest, a.gest_first, a.spoke) for a in p.actors],
                  [Balloon(b.kind, b.actor, list(b.lines), b.w, [(lk.label, lk.url) for lk in b.links], b.hl)
                   for b in p.balloons],
-                 p.last_speaker, p.rev, p.time, p.url, p.nick)
+                 p.last_speaker, p.rev, p.time, p.url, p.nick, rec=p)
 
 
 _art = None
