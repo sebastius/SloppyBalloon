@@ -3,6 +3,7 @@
 //! The apps use it through UniFFI bindings (Python for the GTK app now; Swift and Kotlin
 //! later). See ARCHITECTURE.md in the repository.
 
+pub mod comic;
 pub mod commands;
 pub mod conn;
 pub mod format;

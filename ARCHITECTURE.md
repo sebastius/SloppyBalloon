@@ -49,7 +49,10 @@ bindings, one piece at a time.
       events do to it, and the /commands (done). Lines carry what happened, not sentences:
       each app words them in its own language. What only an app can do (open or close a
       window, show a dialog) comes back to it from a typed line as an Input.
-   5. The comic engine and its drawing, checked against the Python renderer with image tests.
+   5. The comic engine and its drawing. The engine is done: the mood rules, hyphenation and
+      wrapping, the cast, and which panel a line goes in, measured with HarfBuzz's shaping
+      (rustybuzz) the way Pango measures, and checked against the Python engine line by line.
+      The drawing follows, checked against the Python renderer with image tests.
 2. **Linux, Windows and Mac apps**: the GTK app moves from Python to Rust (gtk-rs), one program
    without Python; it also serves Windows at first. The Mac app in SwiftUI.
 3. **iPhone, iPad and Android**, later. Phones close connections of apps in the background, so
