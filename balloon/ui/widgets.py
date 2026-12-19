@@ -5,7 +5,7 @@ from ..i18n import _
 
 COMMANDS = ["/join", "/part", "/msg", "/query", "/me", "/nick", "/topic", "/whois", "/mode", "/op", "/deop",
             "/voice", "/devoice", "/kick", "/ban", "/invite", "/away", "/back", "/notice", "/ctcp", "/ping",
-            "/names", "/list", "/quote", "/close", "/clear", "/appear", "/connect", "/quit", "/help", "/cycle"]
+            "/names", "/list", "/quote", "/close", "/clear", "/appear", "/connect", "/quit", "/help", "/cycle", "/banlist"]
 
 # what Tab fills in right after a command: channels, or nicks (MANY_NICKS: also after other nicks)
 CHANNEL_ARGS = {"/join", "/part", "/cycle", "/names"}

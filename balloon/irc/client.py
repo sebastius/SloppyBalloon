@@ -67,6 +67,7 @@ class IrcConnection:
         self.cap_negotiating = False
         self.nick_tries = 0
         self.names_pending = set()
+        self.bans_pending = {}
         self.whois_target = None
         self.channel_keys = {}
 
@@ -443,6 +444,16 @@ class IrcConnection:
             target.add(Line(model.WHOIS, "", t))
             if n in (318, 369):
                 self.whois_target = None
+        elif n == 367 and len(p) > 2:   # ban list: me chan mask [by time]
+            b = self.net.buffer(p[1])
+            if b:
+                when = int(p[4]) if len(p) > 4 and p[4].isdigit() else None
+                self.bans_pending.setdefault(b.key, []).append((p[2], p[3] if len(p) > 3 else "", when))
+        elif n == 368:
+            b = self.net.buffer(p[1])
+            if b:
+                b.bans = self.bans_pending.pop(b.key, [])
+                b.emit("bans")
         elif n == 324:
             b = self.net.buffer(p[1])
             (b or self.net.server).add(Line(model.MODE, "", _("Channel modes: {m}").format(m=" ".join(p[2:]))))
@@ -696,6 +707,10 @@ class IrcConnection:
             else:
                 self.send(build("PRIVMSG", buf.name, piece))
             buf.add(Line(model.ACTION if action else model.PRIVMSG, self.net.nick, piece, True))
+
+    def request_bans(self, buf):
+        self.bans_pending.pop(buf.key, None)
+        self.send(build("MODE", buf.name, "+b"))
 
     def set_topic(self, buf, text):
         self.send(build("TOPIC", buf.name, text))

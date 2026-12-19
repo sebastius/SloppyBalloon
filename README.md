@@ -43,7 +43,8 @@ The screenshots are made by `tools/screenshots.py` from a made-up channel.
   messages; mentions still count. On The Lounge the mute is The Lounge's own, shared with its
   web page.
 - Right-click someone in the member list: private message, whois, and as an operator op,
-  voice, kick and ban. `/op *` (or `/voice guest*`, `/deop *`, ...) works on everyone matching.
+  voice, kick and ban. The ban list (channel menu, or `/banlist`) shows who is banned, by whom
+  and since when; lift a ban with one click or add one. `/op *` (or `/voice guest*`, `/deop *`, ...) works on everyone matching.
 - The topic wraps over as many lines as it needs; double-click it to change it, or
   `/topic` Tab to get it in the message line.
 - Mentions of you, from all channels, in one list (the @ button, Ctrl+Shift+M); a click goes

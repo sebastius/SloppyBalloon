@@ -54,7 +54,7 @@ class Member:
 
 
 class Buffer(Signals):
-    """signals: line(Line), members, topic, state, cleared"""
+    """signals: line(Line), members, topic, state, cleared, bans"""
     SERVER, CHANNEL, QUERY = "server", "channel", "query"
     MAX_LINES = 20000
 
@@ -71,6 +71,7 @@ class Buffer(Signals):
         self.highlights = 0
         self.joined = kind != Buffer.CHANNEL
         self.lounge_id = None       # The Lounge channel id
+        self.bans = None            # [(mask, set by, unix time or None)] once asked for
         self.muted = None           # True/False as The Lounge says; None: the app's own setting
         self.comic = None           # made by the UI
         self.history_done = False

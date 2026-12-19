@@ -220,6 +220,7 @@ class Window(Adw.ApplicationWindow):
         act("close-buffer", on_target(self.app.close_buffer), ["<Control>w"])
         act("toggle-mute", on_target(lambda b: self.app.set_muted(b, not self.app.is_muted(b))))
         act("edit-topic", on_target(self.edit_topic))
+        act("bans", on_target(self.show_bans))
         act("clear-buffer", on_target(self.app.clear_buffer))
         act("connect", on_target(lambda b: self.app.connect_network(b.network)))
         act("disconnect", on_target(lambda b: self.app.disconnect_network(b.network)))
@@ -257,6 +258,7 @@ class Window(Adw.ApplicationWindow):
             sec.append_submenu(_("Background"), bgm)
             if b.kind == Buffer.CHANNEL:
                 sec.append(_("Change topic…"), "win.edit-topic")
+                sec.append(_("Bans…"), "win.bans")
             sec.append(_("Unmute") if self.app.is_muted(b) else _("Mute"), "win.toggle-mute")
             sec.append(_("Clear"), "win.clear-buffer")
             sec.append(_("Leave and close") if b.kind == Buffer.CHANNEL else _("Close"), "win.close-buffer")
@@ -650,6 +652,11 @@ class Window(Adw.ApplicationWindow):
         b.mark_read()
         self.app.on_buffer_shown(b)
         GLib.idle_add(lambda: (self.entry.grab_focus_without_selecting(), False)[1])
+
+    def show_bans(self, b):
+        if b.kind == Buffer.CHANNEL:
+            from .bans import BanList
+            BanList(self.app, b).present(self)
 
     # ------------------------------------------------------------ topic
     def _topic_area(self):

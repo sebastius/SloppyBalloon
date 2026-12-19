@@ -226,6 +226,9 @@ row .balloon-close:hover { opacity: 1; }
         net.backend.disconnect("Sloppy Balloon")
 
     def send_input(self, buf, text):
+        if text.split(" ", 1)[0].lower() in ("/banlist", "/bans") and buf.kind == Buffer.CHANNEL and self.win:
+            self.win.show_bans(buf)
+            return
         buf.network.backend.input(buf, text)
 
     # ------------------------------------------------------------ networks (settings)

@@ -49,6 +49,9 @@ class LoungeNet:
             buf.muted = on
             self.account.emit("mute", {"target": buf.lounge_id, "setMutedTo": on})
 
+    def request_bans(self, buf):
+        self.input(buf, "/banlist")
+
     def set_topic(self, buf, text):
         if text:   # The Lounge's /topic takes the rest of the line as the topic; empty only shows it
             self.input(buf, "/topic " + text)
@@ -339,6 +342,11 @@ class LoungeAccount:
             m = d.get("msg")
             if not b or not m:
                 return
+            text = m.get("text") or ""
+            if text.startswith("Banlist") and text.endswith("empty") and b.kind == Buffer.CHANNEL:
+                b.bans = []
+                b.emit("bans")
+                return
             if d.get("chan") in self.pending:
                 self.pending[d["chan"]].append(m)
             else:
@@ -360,7 +368,9 @@ class LoungeAccount:
         elif ev == "join":
             net = self.net_by_uuid.get(d.get("network"))
             ch = d.get("chan")
-            if net and ch:
+            if net and ch and ch.get("type") == "special":
+                self.special_list(net, ch.get("id"), ch.get("special"), ch.get("name", ""), ch.get("data"))
+            elif net and ch:
                 b = self.add_channel(net, ch, False)
                 if b and d.get("shouldOpen") and self.app:
                     self.app.want_open(net, b.name)
@@ -492,6 +502,18 @@ class LoungeAccount:
                 net.isupport.prefix_chars, net.isupport.prefix_modes = syms, modes
         if so.get("CHANTYPES"):
             net.isupport.chantypes = "".join(so["CHANTYPES"])
+
+    def special_list(self, net, cid, special, name, data):
+        """The Lounge answers /banlist with a list window "Banlist for #channel": the bans go
+        to the channel's ban list, and the window is closed again."""
+        if special == "list_bans" and isinstance(data, list):
+            b = net.buffer(name.rpartition(" ")[2])
+            if b is not None:
+                b.bans = [(x.get("hostmask", ""), x.get("banned_by", ""),
+                           int(x["banned_at"]) // 1000 if x.get("banned_at") else None) for x in data]
+                b.emit("bans")
+            if cid is not None:
+                self.emit("input", {"target": cid, "text": "/close"})
 
     def add_channel(self, net, ch, history):
         cid = ch.get("id")
