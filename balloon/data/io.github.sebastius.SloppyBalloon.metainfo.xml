@@ -61,6 +61,21 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.2.0" date="2026-12-19">
+      <description>
+        <p>Channel operator tools, muting and the topic.</p>
+        <ul>
+          <li>Right-click someone in the member list: private message, whois, op, voice, kick and ban</li>
+          <li>Kick and ban ask for a reason and an editable ban mask; the host is looked up when it is not known</li>
+          <li>The ban list of a channel: see who is banned, lift bans, add one</li>
+          <li>WHOIS answers in a dialog</li>
+          <li>Mute a channel: no count and no bold name for new messages; mentions still count</li>
+          <li>The topic wraps over several lines; double-click it to change it</li>
+          <li>Tab right after a command fills in what it takes: the topic, a nick or a channel; /op * and other wildcards</li>
+          <li>Fixed: the text view could bob up and down while following new messages; menu actions on a right-clicked channel acted on the open one</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-18">
       <description>
         <p>Files, previews and mentions.</p>
