@@ -61,6 +61,15 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.5.1" date="2026-12-20">
+      <description>
+        <p>Photos without where they were taken.</p>
+        <ul>
+          <li>When a photo you send holds the GPS position where it was taken, the upload dialog offers to remove it, and does so unless you say otherwise</li>
+          <li>For JPEG, PNG, WebP, HEIC and AVIF</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.5.0" date="2026-12-20">
       <description>
         <p>Matrix: your Matrix account next to IRC and The Lounge, as a comic too.</p>
