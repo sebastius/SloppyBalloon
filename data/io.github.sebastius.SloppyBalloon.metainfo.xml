@@ -61,6 +61,20 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.5.0" date="2026-12-20">
+      <description>
+        <p>Matrix: your Matrix account next to IRC and The Lounge, as a comic too.</p>
+        <ul>
+          <li>Rooms grouped by space, rooms and conversations, encrypted ones too</li>
+          <li>Log in with a password or in your browser</li>
+          <li>Edited balloons get a small star, deleted ones are scribbled out, reactions stick to the balloon and answers quote what they answer</li>
+          <li>A strip shows who is typing</li>
+          <li>Each thread opens as a comic of its own</li>
+          <li>Recovery keys and verifying your devices by comparing emojis</li>
+          <li>The character you appear as is kept in your Matrix profile</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.1" date="2026-12-19">
       <description>
         <p>Logging in to The Lounge when it does not let you in.</p>
