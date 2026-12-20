@@ -1081,7 +1081,7 @@ impl Window {
                     &[("name", &app.label(b))],
                 )
             } else {
-                trf("Message {name}", &[("name", &app.name_of(b))])
+                trf("Message {name}", &[("name", &app.title_of(b))])
             }));
         self.input_box.set_sensitive(true);
         self.buf_menu.set_sensitive(true);
@@ -2305,6 +2305,29 @@ impl Sidebar {
         }
     }
 
+    /// The heading over a group of Matrix rooms: a space, the loose rooms or the people.
+    fn heading(group: &str) -> gtk::ListBoxRow {
+        let text = match group {
+            "rooms" => tr("Rooms"),
+            "people" => tr("Conversations"),
+            space => space.to_string(),
+        };
+        let label = gtk::Label::builder()
+            .label(&text)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .margin_start(12)
+            .margin_top(8)
+            .build();
+        label.add_css_class("caption-heading");
+        label.add_css_class("dim-label");
+        gtk::ListBoxRow::builder()
+            .child(&label)
+            .selectable(false)
+            .activatable(false)
+            .build()
+    }
+
     fn buffer_of(row: &gtk::ListBoxRow) -> Option<u64> {
         row.widget_name()
             .strip_prefix("b:")
@@ -2523,13 +2546,28 @@ impl Sidebar {
         self.selecting.set(true);
         self.list.remove_all();
         self.rows.borrow_mut().clear();
+        let mut group = String::new();
         for b in app.ordered() {
             let Some(network) = app.network_of(b) else {
                 continue;
             };
             let server = app.server_of(network) == Some(b);
+            if server {
+                group.clear();
+            }
             if !server && Some(b) != current && Self::collapsed(app, network) {
                 continue;
+            }
+            // Matrix rooms come in groups: a heading for each
+            let g = app
+                .bufs
+                .borrow()
+                .get(&b)
+                .map(|x| x.info.group.clone())
+                .unwrap_or_default();
+            if !server && !g.is_empty() && g != group {
+                self.list.append(&Self::heading(&g));
+                group = g;
             }
             let r = Self::row(app, b);
             self.list.append(&r);
@@ -2824,7 +2862,7 @@ pub fn test_hook(app: &Rc<App>) {
             .bufs
             .borrow()
             .values()
-            .find(|b| b.info.name == show)
+            .find(|b| b.info.name == show || (!b.info.title.is_empty() && b.info.title == show))
             .map(|b| b.info.id);
         if found.is_some() {
             w.show_buffer(found);

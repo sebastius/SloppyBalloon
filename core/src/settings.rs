@@ -12,7 +12,14 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value, json};
 
 /// The fields of a network that are secrets.
-pub const SECRET_FIELDS: [&str; 3] = ["password", "sasl_password", "token"];
+/// (Matrix: the session, and the passphrase of the account's store.)
+pub const SECRET_FIELDS: [&str; 5] = [
+    "password",
+    "sasl_password",
+    "token",
+    "session",
+    "store_passphrase",
+];
 
 /// Every setting with its default value. "joins": show, compact (folded into one line) or
 /// hide; "channels_width" and "members_width": dragged by the user (null: the toolkit's

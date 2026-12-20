@@ -588,7 +588,9 @@ pub fn lounge_login(app: &Rc<App>, id: &str) {
         return;
     }
     let s = |k: &str| cfg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let words = [("user", s("user")), ("url", s("url"))];
+    let matrix = s("type") == "matrix";
+    let url = if matrix { s("homeserver") } else { s("url") };
+    let words = [("user", s("user")), ("url", url)];
     let words: Vec<(&str, &str)> = words.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let body = if s("password").is_empty() {
         trf(
@@ -607,7 +609,11 @@ pub fn lounge_login(app: &Rc<App>, id: &str) {
         .placeholder_text(tr("Password"))
         .build();
     let d = adw::AlertDialog::builder()
-        .heading(tr("Log in to The Lounge"))
+        .heading(if matrix {
+            tr("Log in to Matrix")
+        } else {
+            tr("Log in to The Lounge")
+        })
         .body(body)
         .extra_child(&e)
         .build();
@@ -627,7 +633,8 @@ pub fn lounge_login(app: &Rc<App>, id: &str) {
             && let Some(mut cfg) = app.settings.network(&id)
         {
             cfg.insert("password".into(), password.into());
-            cfg.insert("token".into(), "".into());
+            let kept = if matrix { "session" } else { "token" };
+            cfg.insert(kept.into(), "".into());
             app.save_network(cfg, false);
         }
     });
@@ -745,10 +752,18 @@ pub fn network_dialog_then(
         .model(&gtk::StringList::new(&[
             &tr("IRC server"),
             &tr("The Lounge account"),
+            &tr("Matrix account"),
         ]))
         .build();
     let lounge_now = sv(&c, "type") == "lounge";
-    kind.set_selected(if lounge_now { 1 } else { 0 });
+    let matrix_now = sv(&c, "type") == "matrix";
+    kind.set_selected(if matrix_now {
+        2
+    } else if lounge_now {
+        1
+    } else {
+        0
+    });
     g.add(&kind);
     let name = entry(tr("Name"), sv(&c, "name"));
     g.add(&name);
@@ -768,7 +783,7 @@ pub fn network_dialog_then(
     irc.add(&verify);
     let server_pw = password(
         tr("Server password (optional)"),
-        if lounge_now {
+        if lounge_now || matrix_now {
             String::new()
         } else {
             sv(&c, "password")
@@ -857,21 +872,58 @@ pub fn network_dialog_then(
     lounge.add(&lverify);
     page.add(&lounge);
 
+    let matrix = adw::PreferencesGroup::builder()
+        .title("Matrix")
+        .description(tr(
+            "Log in to your Matrix account: its rooms, private conversations and history, encrypted ones too. After the first login only a session is kept.",
+        ))
+        .build();
+    let homeserver = entry(tr("Server (e.g. matrix.org)"), sv(&c, "homeserver"));
+    matrix.add(&homeserver);
+    let muser = entry(
+        tr("User name"),
+        if matrix_now {
+            sv(&c, "user")
+        } else {
+            String::new()
+        },
+    );
+    matrix.add(&muser);
+    let has_session = !sv(&c, "session").is_empty();
+    let mpw = password(
+        if has_session {
+            tr("Password (only to log in again)")
+        } else {
+            tr("Password")
+        },
+        if matrix_now && !has_session {
+            sv(&c, "password")
+        } else {
+            String::new()
+        },
+    );
+    matrix.add(&mpw);
+    page.add(&matrix);
+
     let g = adw::PreferencesGroup::new();
     let auto = switch(tr("Connect at start"), flag("autoconnect"));
     g.add(&auto);
     page.add(&g);
 
     let validate = {
-        let (kind, url, host, nick, save) = (
+        let (kind, url, host, nick, save, hs, mu) = (
             kind.clone(),
             url.clone(),
             host.clone(),
             nick.clone(),
             save.clone(),
+            homeserver.clone(),
+            muser.clone(),
         );
         Rc::new(move || {
-            let ok = if kind.selected() == 1 {
+            let ok = if kind.selected() == 2 {
+                !hs.text().trim().is_empty() && !mu.text().trim().is_empty()
+            } else if kind.selected() == 1 {
                 !url.text().trim().is_empty()
             } else {
                 !host.text().trim().is_empty() && !nick.text().trim().is_empty()
@@ -880,28 +932,30 @@ pub fn network_dialog_then(
         })
     };
     let kind_changed = {
-        let (kind, irc, who, auth, chans, lounge, v) = (
+        let (kind, irc, who, auth, chans, lounge, matrix, v) = (
             kind.clone(),
             irc.clone(),
             who.clone(),
             auth.clone(),
             chans.clone(),
             lounge.clone(),
+            matrix.clone(),
             validate.clone(),
         );
         Rc::new(move || {
-            let l = kind.selected() == 1;
+            let k = kind.selected();
             for g in [&irc, &who, &auth, &chans] {
-                g.set_visible(!l);
+                g.set_visible(k == 0);
             }
-            lounge.set_visible(l);
+            lounge.set_visible(k == 1);
+            matrix.set_visible(k == 2);
             v();
         })
     };
     kind_changed();
     let k = kind_changed.clone();
     kind.connect_selected_notify(move |_| k());
-    for e in [&host, &nick, &url] {
+    for e in [&host, &nick, &url, &homeserver, &muser] {
         let v = validate.clone();
         e.connect_changed(move |_| v());
     }
@@ -923,7 +977,28 @@ pub fn network_dialog_then(
         let txt = |e: &adw::EntryRow| e.text().trim().to_string();
         c.insert("name".into(), txt(&name).into());
         c.insert("autoconnect".into(), auto.is_active().into());
-        if kind.selected() == 1 {
+        if kind.selected() == 2 {
+            c.insert("type".into(), "matrix".into());
+            let (hs, mu) = (txt(&homeserver), txt(&muser));
+            let changed = Some(hs.as_str()) != c.get("homeserver").and_then(Value::as_str)
+                || Some(mu.as_str()) != c.get("user").and_then(Value::as_str);
+            if changed {
+                // another account: a fresh session and store
+                c.insert("session".into(), "".into());
+                if let Some(id) = c.get("id").and_then(Value::as_str) {
+                    let _ = std::fs::remove_dir_all(App::matrix_store(id));
+                }
+            }
+            c.insert("homeserver".into(), hs.into());
+            c.insert("user".into(), mu.into());
+            if !mpw.text().is_empty() {
+                c.insert("password".into(), mpw.text().to_string().into());
+                c.insert("session".into(), "".into());
+            }
+            if txt(&name).is_empty() {
+                c.insert("name".into(), "Matrix".into());
+            }
+        } else if kind.selected() == 1 {
             c.insert("type".into(), "lounge".into());
             c.insert("url".into(), txt(&url).into());
             let new_user = txt(&luser);

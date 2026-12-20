@@ -614,7 +614,7 @@ impl TextPage {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let name = app.name_of(self.buffer);
+        let name = app.title_of(self.buffer);
         let Some(mut text) = line_words(line.clone(), name, language()) else {
             return;
         };

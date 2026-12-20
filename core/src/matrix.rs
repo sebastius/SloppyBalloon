@@ -216,6 +216,17 @@ impl MatrixAccount {
                     let what = rest.trim().to_string();
                     runtime().spawn(async move { inner.join(buffer, &what).await });
                 }
+                "topic" => {
+                    let inner = self.inner.clone();
+                    let topic = rest.trim().to_string();
+                    runtime().spawn(async move {
+                        if let Some(room) = inner.room(buffer)
+                            && let Err(e) = room.set_room_topic(&topic).await
+                        {
+                            inner.failed(buffer, &e.to_string());
+                        }
+                    });
+                }
                 "part" | "leave" | "close" => {
                     let inner = self.inner.clone();
                     runtime().spawn(async move { inner.leave(buffer).await });

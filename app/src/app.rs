@@ -18,6 +18,7 @@ use balloon_core::format::strip;
 use balloon_core::irc::{IrcConfig, IrcNetwork};
 use balloon_core::lounge::{LoungeConfig, LoungeEvent, LoungeListener};
 use balloon_core::lounge_model::LoungeAccount;
+use balloon_core::matrix::{MatrixAccount, MatrixConfig, MatrixEvent, MatrixListener};
 use balloon_core::model::{
     Ban, BufferInfo, BufferKind, Line, LineKind, ModelEvent, ModelListener, NetStatus, NetworkInfo,
     Session, WhoisInfo,
@@ -62,6 +63,7 @@ row .balloon-close:hover { opacity: 1; }
 pub enum Backend {
     Irc(Arc<IrcNetwork>),
     Lounge(Arc<LoungeAccount>),
+    Matrix(Arc<MatrixAccount>),
 }
 
 /// A network as the window shows it.
@@ -98,6 +100,7 @@ pub struct Mention {
 enum Event {
     Model(Box<ModelEvent>),
     Lounge(String, LoungeEvent),
+    Matrix(String, MatrixEvent),
     Upload(Box<dyn FnOnce() + Send>),
 }
 
@@ -114,6 +117,14 @@ struct LoungeToMain(String, async_channel::Sender<Event>);
 impl LoungeListener for LoungeToMain {
     fn on_event(&self, e: LoungeEvent) {
         let _ = self.1.send_blocking(Event::Lounge(self.0.clone(), e));
+    }
+}
+
+struct MatrixToMain(String, async_channel::Sender<Event>);
+
+impl MatrixListener for MatrixToMain {
+    fn on_event(&self, e: MatrixEvent) {
+        let _ = self.1.send_blocking(Event::Matrix(self.0.clone(), e));
     }
 }
 
@@ -244,6 +255,7 @@ impl App {
                 match e {
                     Event::Model(e) => app.on_model(*e),
                     Event::Lounge(id, e) => app.on_lounge(&id, e),
+                    Event::Matrix(id, e) => app.on_matrix(&id, e),
                     Event::Upload(f) => f(),
                 }
             }
@@ -319,6 +331,26 @@ impl App {
             } else {
                 self.lounge_status(&id, &tr("Not connected"), false);
             }
+        } else if s("type") == "matrix" {
+            let a = MatrixAccount::new(
+                self.session.clone(),
+                self.matrix_config(cfg),
+                Arc::new(MatrixToMain(id.clone(), self.tx.clone())),
+            );
+            self.backends
+                .borrow_mut()
+                .insert(id.clone(), Backend::Matrix(a.clone()));
+            if let Some(info) = self
+                .session
+                .networks()
+                .into_iter()
+                .find(|i| i.id == a.network())
+            {
+                self.add_net(info, &id);
+            }
+            if autoconnect {
+                a.connect();
+            }
         } else {
             let n = IrcNetwork::new(self.session.clone(), self.irc_config(cfg));
             self.backends
@@ -347,6 +379,7 @@ impl App {
                 a.disconnect(false);
                 a.remove();
             }
+            Backend::Matrix(a) => a.remove(),
         }
         let gone: Vec<u64> = self
             .nets
@@ -379,6 +412,42 @@ impl App {
                 w.drop_page(b);
             }
             w.buffers_changed();
+        }
+    }
+
+    /// Where a Matrix account keeps its keys and cache.
+    pub fn matrix_store(id: &str) -> std::path::PathBuf {
+        glib::user_data_dir()
+            .join("sloppy-balloon")
+            .join("matrix")
+            .join(id)
+    }
+
+    fn matrix_config(&self, cfg: &Map<String, Value>) -> MatrixConfig {
+        let s = |k: &str| cfg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let id = s("id");
+        // the store's passphrase: made once, kept with the other secrets
+        let mut passphrase = s("store_passphrase");
+        if passphrase.is_empty() {
+            passphrase = format!(
+                "{}{}",
+                glib::uuid_string_random(),
+                glib::uuid_string_random()
+            );
+            let p = passphrase.clone();
+            self.settings.edit_network(&id, move |n| {
+                n.insert("store_passphrase".into(), p.into());
+            });
+        }
+        MatrixConfig {
+            homeserver: s("homeserver"),
+            name: s("name"),
+            user: s("user"),
+            password: s("password"),
+            session: s("session"),
+            store_dir: Self::matrix_store(&id).to_string_lossy().into(),
+            store_passphrase: passphrase,
+            device_name: crate::NAME.into(),
         }
     }
 
@@ -437,6 +506,7 @@ impl App {
         self.backends.borrow().iter().find_map(|(id, b)| match b {
             Backend::Irc(n) if n.id() == network => Some(id.clone()),
             Backend::Lounge(a) if a.networks().contains(&network) => Some(id.clone()),
+            Backend::Matrix(a) if a.network() == network => Some(id.clone()),
             _ => None,
         })
     }
@@ -448,6 +518,17 @@ impl App {
             .get(&network)
             .map(|n| n.config_id.clone())?;
         self.backends.borrow().get(&id).map(f)
+    }
+
+    /// An IRC network of our own (not through The Lounge, not Matrix).
+    pub fn is_irc(&self, network: u64) -> bool {
+        self.backend_of(network, |b| matches!(b, Backend::Irc(_)))
+            .unwrap_or(false)
+    }
+
+    pub fn is_matrix(&self, network: u64) -> bool {
+        self.backend_of(network, |b| matches!(b, Backend::Matrix(_)))
+            .unwrap_or(false)
     }
 
     pub fn is_lounge(&self, network: u64) -> bool {
@@ -475,6 +556,21 @@ impl App {
             .unwrap_or_default()
     }
 
+    /// What to call a buffer: its title (a Matrix room's name), else its name.
+    pub fn title_of(&self, buffer: u64) -> String {
+        self.bufs
+            .borrow()
+            .get(&buffer)
+            .map(|b| {
+                if b.info.title.is_empty() {
+                    b.info.name.clone()
+                } else {
+                    b.info.title.clone()
+                }
+            })
+            .unwrap_or_default()
+    }
+
     pub fn net_name(&self, network: u64) -> String {
         self.nets
             .borrow()
@@ -499,6 +595,8 @@ impl App {
         };
         if b.info.kind == BufferKind::Server {
             self.net_name(b.info.network)
+        } else if !b.info.title.is_empty() {
+            b.info.title.clone()
         } else {
             b.info.name.clone()
         }
@@ -776,7 +874,7 @@ impl App {
         if let Some(w) = &win {
             w.line_added(buffer, &line);
         }
-        let name = self.name_of(buffer);
+        let name = self.title_of(buffer);
         let Some(text) = line_words(line.clone(), name, language()) else {
             return;
         };
@@ -950,7 +1048,7 @@ impl App {
                 .map(|m| m.nick)
                 .filter(|n| !self.is_self(network, n)),
         );
-        c.comic.title(self.name_of(buffer), nicks, 0.0);
+        c.comic.title(self.title_of(buffer), nicks, 0.0);
         self.drain_comic(buffer);
     }
 
@@ -969,7 +1067,7 @@ impl App {
         if self.kind_of(buffer) == Some(BufferKind::Channel) {
             self.title_panel(buffer);
         }
-        let name = self.name_of(buffer);
+        let name = self.title_of(buffer);
         for line in self.session.lines(buffer, 3000) {
             if let Some(text) = line_words(line.clone(), name.clone(), language()) {
                 self.comic_line(buffer, &line, &text);
@@ -1041,6 +1139,24 @@ impl App {
 
     // ------------------------------------------------------------ The Lounge
 
+    fn on_matrix(self: &Rc<Self>, id: &str, e: MatrixEvent) {
+        match e {
+            // logged in, or the tokens renewed: keep the session, forget the password
+            MatrixEvent::Session { session, .. } => {
+                self.settings.edit_network(id, |n| {
+                    n.insert("session".into(), session.into());
+                    n.insert("password".into(), "".into());
+                });
+            }
+            MatrixEvent::LoginFailed { message } => {
+                eprintln!("[{id}] Matrix login: {message}");
+                let (me, id2) = (self.clone(), id.to_string());
+                glib::idle_add_local_once(move || crate::dialogs::lounge_login(&me, &id2));
+            }
+            MatrixEvent::Error { message } => eprintln!("[{id}] Matrix: {message}"),
+        }
+    }
+
     fn on_lounge(self: &Rc<Self>, id: &str, e: LoungeEvent) {
         let (text, error) = match e {
             LoungeEvent::Token { token } => {
@@ -1085,6 +1201,7 @@ impl App {
         let Some(Backend::Lounge(a)) = self.backends.borrow().get(id).map(|b| match b {
             Backend::Lounge(a) => Backend::Lounge(a.clone()),
             Backend::Irc(n) => Backend::Irc(n.clone()),
+            Backend::Matrix(a) => Backend::Matrix(a.clone()),
         }) else {
             return;
         };
@@ -1243,7 +1360,7 @@ impl App {
         let title = if query {
             line.nick.clone()
         } else {
-            format!("{} — {}", line.nick, self.name_of(buffer))
+            format!("{} — {}", line.nick, self.title_of(buffer))
         };
         let n = gio::Notification::new(&title);
         n.set_body(Some(
@@ -1553,6 +1670,7 @@ impl App {
         let r = self.backend_of(network, |b| match b {
             Backend::Irc(n) => n.input(buffer, text.to_string()),
             Backend::Lounge(a) => a.input(buffer, text.to_string()),
+            Backend::Matrix(a) => a.input(buffer, text.to_string()),
         });
         let Some(r) = r else { return };
         match r {
@@ -1576,7 +1694,7 @@ impl App {
                     .borrow()
                     .get(&network)
                     .map(|n| n.config_id.clone())
-                    && !self.is_lounge(network)
+                    && self.is_irc(network)
                 {
                     self.settings.edit_network(&id, |n| {
                         n.insert("nick".into(), nick.into());
@@ -1594,6 +1712,7 @@ impl App {
         self.backend_of(network, |b| match b {
             Backend::Irc(n) => n.say(buffer, text.to_string(), false),
             Backend::Lounge(a) => a.say(buffer, text.to_string(), false),
+            Backend::Matrix(a) => a.say(buffer, text.to_string(), false),
         });
     }
 
@@ -1664,9 +1783,12 @@ impl App {
         self.backend_of(network, |b| match b {
             Backend::Irc(n) => n.close(buffer, None),
             Backend::Lounge(a) => a.close(buffer),
+            Backend::Matrix(a) => {
+                a.input(buffer, "/leave".into());
+            }
         });
         if kind == BufferKind::Channel
-            && !self.is_lounge(network)
+            && self.is_irc(network)
             && let Some(id) = self
                 .nets
                 .borrow()
@@ -1703,6 +1825,7 @@ impl App {
         self.backend_of(network, |b| match b {
             Backend::Irc(n) => n.set_active(Some(buffer)),
             Backend::Lounge(a) => a.open(buffer),
+            Backend::Matrix(a) => a.seen(buffer),
         });
         self.settings.set(
             "last_buffer",
@@ -1715,7 +1838,7 @@ impl App {
             .get(&buffer)
             .is_some_and(|b| b.info.kind == BufferKind::Channel && b.info.joined);
         if joined
-            && !self.is_lounge(network)
+            && self.is_irc(network)
             && let Some(id) = self
                 .nets
                 .borrow()
@@ -1761,6 +1884,10 @@ impl App {
                 None
             }
             Backend::Lounge(a) => Some(a.clone()),
+            Backend::Matrix(a) => {
+                a.connect();
+                None
+            }
         });
         if let Some(Some(a)) = lounge {
             if !a.is_logged_in() {
@@ -1778,6 +1905,10 @@ impl App {
                 false
             }
             Backend::Lounge(_) => true,
+            Backend::Matrix(a) => {
+                a.disconnect();
+                false
+            }
         });
         if lounge == Some(true)
             && let Some(s) = self.server_of(network)
@@ -1793,6 +1924,7 @@ impl App {
         self.backend_of(network, |b| match b {
             Backend::Irc(n) => n.request_bans(buffer),
             Backend::Lounge(a) => a.request_bans(buffer),
+            Backend::Matrix(_) => {}
         });
     }
 
@@ -1801,6 +1933,7 @@ impl App {
         self.backend_of(network, |b| match b {
             Backend::Irc(n) => n.lookup_host(nick.to_string()),
             Backend::Lounge(a) => a.lookup_host(network, nick.to_string()),
+            Backend::Matrix(_) => {}
         });
     }
 
@@ -1808,8 +1941,8 @@ impl App {
         let Some(network) = self.network_of(buffer) else {
             return;
         };
-        if self.is_lounge(network) {
-            if !text.is_empty() {
+        if self.is_lounge(network) || self.is_matrix(network) {
+            if !text.is_empty() || self.is_matrix(network) {
                 self.send_input(buffer, &format!("/topic {text}"));
             }
         } else {
@@ -1877,6 +2010,8 @@ impl App {
     pub fn remove_network_now(&self, config_id: &str) {
         self.stop_backend(config_id);
         self.settings.remove_network(config_id);
+        // a Matrix account's keys and cache go with it
+        let _ = std::fs::remove_dir_all(Self::matrix_store(config_id));
     }
 
     pub fn config_id_of(&self, network: u64) -> Option<String> {
@@ -1953,10 +2088,23 @@ impl App {
                 .values()
                 .filter(|b| b.info.network == n.info.id && b.info.kind != BufferKind::Server)
                 .collect();
+            // Matrix: by group (spaces, then loose rooms, then private conversations)
             rest.sort_by_key(|b| {
+                let group = match b.info.group.as_str() {
+                    "" => (0, String::new()),
+                    "rooms" => (2, String::new()),
+                    "people" => (3, String::new()),
+                    space => (1, space.to_lowercase()),
+                };
+                let title = if b.info.title.is_empty() {
+                    &b.info.name
+                } else {
+                    &b.info.title
+                };
                 (
+                    group,
                     b.info.kind != BufferKind::Channel,
-                    b.info.name.to_lowercase(),
+                    title.to_lowercase(),
                 )
             });
             out.extend(rest.iter().map(|b| b.info.id));
@@ -1969,6 +2117,7 @@ impl App {
             match b {
                 Backend::Irc(n) => n.disconnect(Some("Sloppy Balloon".into()), false),
                 Backend::Lounge(a) => a.disconnect(false),
+                Backend::Matrix(a) => a.disconnect(),
             }
         }
         self.settings.save();
