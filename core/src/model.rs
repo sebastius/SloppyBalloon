@@ -75,6 +75,11 @@ pub enum LineKind {
 /// | Error | "not-connected"  | []                           |
 ///
 /// Other Info, Error and Motd lines have their text in `text`, as the server sent it.
+///
+/// Talk that could not be read (Matrix: not decrypted) has code "undecryptable" and no text.
+///
+/// Lines from backends that know them (Matrix, IRCv3) can change after they were added
+/// (edited, deleted, reactions): the app hears LineChanged with the whole line again.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Line {
     pub id: u64,
@@ -90,8 +95,41 @@ pub struct Line {
     pub history: bool,
     pub code: String,
     pub args: Vec<String>,
-    /// The IRCv3 tags of the message (account, msgid, ...).
+    /// The IRCv3 tags of the message (account, msgid, ...). Matrix: account is the
+    /// sender's user id.
     pub tags: HashMap<String, String>,
+    /// The backend's id of the message (Matrix: the event id), "" when it has none.
+    pub msgid: String,
+    /// The sender changed the text afterwards.
+    pub edited: bool,
+    /// The message was deleted: its text is gone.
+    pub deleted: bool,
+    /// The message this one answers.
+    pub reply: Option<Quote>,
+    pub reactions: Vec<Reaction>,
+    /// Answers in this message's thread (Matrix threads).
+    pub thread_replies: u32,
+}
+
+/// The message a line answers, shortened.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Quote {
+    pub msgid: String,
+    pub nick: String,
+    /// The sender's account (Matrix: user id), "" when not known.
+    pub account: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Reaction {
+    /// The emoji (or text) reacted with.
+    pub key: String,
+    pub count: u32,
+    /// We are one of them.
+    pub own: bool,
+    /// Who reacted, by name.
+    pub nicks: Vec<String>,
 }
 
 impl Line {
@@ -108,6 +146,12 @@ impl Line {
             code: String::new(),
             args: Vec::new(),
             tags: HashMap::new(),
+            msgid: String::new(),
+            edited: false,
+            deleted: false,
+            reply: None,
+            reactions: Vec::new(),
+            thread_replies: 0,
         }
     }
     pub fn event(kind: LineKind, nick: &str, args: Vec<String>) -> Line {
@@ -222,6 +266,14 @@ pub struct BufferInfo {
     /// Unread lines and highlights the backend counted before we came (The Lounge).
     pub unread: u32,
     pub highlights: u32,
+    /// What to call the buffer, when its name is an id (Matrix: the room's name; the name
+    /// is its room id). "": use the name.
+    pub title: String,
+    /// The group the buffer is shown in (Matrix: its space; "rooms" or "people" for rooms
+    /// and private conversations outside a space). "": none.
+    pub group: String,
+    /// End-to-end encrypted (Matrix).
+    pub encrypted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -259,6 +311,16 @@ pub enum ModelEvent {
     LineAdded {
         buffer: u64,
         line: Line,
+    },
+    /// A line changed (edited, deleted, reactions, decrypted): the whole line, same id.
+    LineChanged {
+        buffer: u64,
+        line: Line,
+    },
+    /// Who is typing in a buffer now (by name), all of them; empty: nobody.
+    Typing {
+        buffer: u64,
+        nicks: Vec<String>,
     },
     Cleared {
         buffer: u64,
@@ -342,6 +404,9 @@ pub(crate) struct Buf {
     pub muted: Option<bool>,
     pub unread: u32,
     pub highlights: u32,
+    pub title: String,
+    pub group: String,
+    pub encrypted: bool,
 }
 
 impl Buf {
@@ -357,6 +422,9 @@ impl Buf {
             muted: self.muted,
             unread: self.unread,
             highlights: self.highlights,
+            title: self.title.clone(),
+            group: self.group.clone(),
+            encrypted: self.encrypted,
         }
     }
 }
@@ -442,6 +510,9 @@ impl Edit<'_> {
                 muted: None,
                 unread: 0,
                 highlights: 0,
+                title: String::new(),
+                group: String::new(),
+                encrypted: false,
             },
         );
         let info = self.st.nets[&id].info();
@@ -535,6 +606,9 @@ impl Edit<'_> {
             muted: None,
             unread: 0,
             highlights: 0,
+            title: String::new(),
+            group: String::new(),
+            encrypted: false,
         };
         self.events
             .push(ModelEvent::BufferAdded { buffer: b.info() });
@@ -642,6 +716,35 @@ impl Edit<'_> {
         }
         self.events
             .push(ModelEvent::LineAdded { buffer: buf, line });
+    }
+
+    /// Change a line that is there; the app hears LineChanged. false: no such line.
+    pub fn change_line(&mut self, buf: u64, id: u64, f: impl FnOnce(&mut Line)) -> bool {
+        let Some(b) = self.st.bufs.get_mut(&buf) else {
+            return false;
+        };
+        let Some(line) = b.lines.iter_mut().rev().find(|l| l.id == id) else {
+            return false;
+        };
+        f(line);
+        let line = line.clone();
+        self.events
+            .push(ModelEvent::LineChanged { buffer: buf, line });
+        true
+    }
+
+    /// The title, group and encryption of a buffer (Matrix rooms).
+    pub fn set_room(&mut self, buf: u64, title: &str, group: &str, encrypted: bool) {
+        let Some(b) = self.st.bufs.get_mut(&buf) else {
+            return;
+        };
+        if b.title == title && b.group == group && b.encrypted == encrypted {
+            return;
+        }
+        b.title = title.to_string();
+        b.group = group.to_string();
+        b.encrypted = encrypted;
+        self.buf_changed(buf);
     }
 
     pub fn clear(&mut self, buf: u64) {

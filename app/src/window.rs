@@ -2726,19 +2726,19 @@ impl Members {
             row.set_child(Some(&bx));
             let mut tip = m.nick.clone();
             if let Some(h) = &m.host {
-                tip += &format!("\n{h}");
+                tip.push_str(&format!("\n{h}"));
             }
             if let Some(a) = &m.account {
-                tip += &format!("\n{}: {a}", tr("account"));
+                tip.push_str(&format!("\n{}: {a}", tr("account")));
             }
             if m.away {
-                tip += &format!("\n{}", tr("away"));
+                tip.push_str(&format!("\n{}", tr("away")));
             }
-            tip += &format!(
+            tip.push_str(&format!(
                 "\n{} {}",
                 tr("drawn as"),
                 capitalize(&app.cast.look_for(m.nick.clone()))
-            );
+            ));
             row.set_tooltip_text(Some(&tip));
             self.list.append(&row);
         }

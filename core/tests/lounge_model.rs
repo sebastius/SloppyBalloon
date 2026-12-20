@@ -212,7 +212,7 @@ fn an_account_in_the_model() {
     let mut members: Vec<String> = session
         .members(t.id)
         .into_iter()
-        .map(|m| m.prefix + &m.nick)
+        .map(|m| format!("{}{}", m.prefix, m.nick))
         .collect();
     members.sort();
     assert_eq!(members, vec!["@bob", "me"]);

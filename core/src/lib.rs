@@ -12,6 +12,7 @@ pub mod i18n;
 pub mod irc;
 pub mod lounge;
 pub mod lounge_model;
+pub mod matrix;
 pub mod model;
 pub mod proto;
 pub mod settings;

@@ -766,6 +766,8 @@ impl App {
                 }
             }
             ModelEvent::HistoryEnd { .. } => {}
+            // Matrix: edits, reactions, deletions; who is typing (shown in a later step)
+            ModelEvent::LineChanged { .. } | ModelEvent::Typing { .. } => {}
         }
     }
 
@@ -1145,6 +1147,9 @@ impl App {
                 muted: None,
                 unread: 0,
                 highlights: 0,
+                title: String::new(),
+                group: String::new(),
+                encrypted: false,
             };
             self.bufs.borrow_mut().insert(
                 server,
@@ -1912,9 +1917,9 @@ impl App {
         let mut css =
             format!(".balloon-chat {{ font-family: \"{family}\"; font-size: {size}pt; }}\n");
         if let (Some(bg), Some(fg)) = (th.bg, th.fg) {
-            css += &format!(
+            css.push_str(&format!(
                 ".balloon-chat, .balloon-chat text {{ background-color: {bg}; color: {fg}; }}\n"
-            );
+            ));
         }
         css += CSS;
         self.css.load_from_string(&css);

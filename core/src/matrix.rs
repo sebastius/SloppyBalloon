@@ -1,0 +1,1089 @@
+//! A Matrix account in the model, through matrix-rust-sdk: the account is a network, its rooms
+//! are buffers (private conversations as queries), grouped by their space.
+//!
+//! Each room's messages come from the SDK's timeline, which already folds edits, reactions,
+//! deletions and replies into the message they belong to and decrypts what it can (later
+//! too, when a key arrives). A timeline item becomes one line; when the item changes, the
+//! line changes (LineChanged).
+//!
+//! The account-level things (logging in, the session to keep) reach the app as
+//! [`MatrixEvent`]s; the session is the app's to keep safe (the keyring), as is the
+//! passphrase of the store (encryption keys and the room cache) in `store_dir`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use eyeball_im::VectorDiff;
+use futures_util::StreamExt;
+use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::config::SyncSettings;
+use matrix_sdk::room::edit::EditedContent;
+use matrix_sdk::ruma::events::room::message::{
+    MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+};
+use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
+use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
+use matrix_sdk::ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
+use matrix_sdk::store::RoomLoadSettings;
+use matrix_sdk::{Client, LoopCtrl, Room, RoomMemberships, SessionChange};
+use matrix_sdk_ui::timeline::{
+    EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, Timeline, TimelineDetails,
+    TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
+};
+use tokio::task::JoinHandle;
+// only for its "bundled" feature: the SQLite the store uses, built in
+use rusqlite as _;
+
+use crate::commands::{self, Input};
+use crate::conn::runtime;
+use crate::model::{
+    BufferKind, Line, LineKind, Member, ModelEvent, NetStatus, Quote, Reaction, Session,
+};
+use crate::proto::ISupport;
+
+/// How to reach and log in to a Matrix account.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MatrixConfig {
+    /// The server: a name (matrix.org) or a URL (https://matrix.example.org).
+    pub homeserver: String,
+    /// What the account is called in the app.
+    pub name: String,
+    /// The user to log in as (alice, or @alice:example.org), with password: only when there
+    /// is no session yet.
+    pub user: String,
+    pub password: String,
+    /// A session from an earlier login (MatrixEvent::Session), as the core gave it; "" none.
+    pub session: String,
+    /// Where the account keeps its encryption keys and cache: a folder of its own.
+    pub store_dir: String,
+    /// The passphrase the store is encrypted with; the same every time.
+    pub store_passphrase: String,
+    /// The name of this device, as others see it.
+    pub device_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum MatrixEvent {
+    /// Logged in: keep the session (and give it back in MatrixConfig.session next time).
+    /// Also when the tokens were renewed.
+    Session { session: String, user_id: String },
+    /// The server did not let us in: password wrong (or none), or the session ended.
+    LoginFailed { message: String },
+    /// Something went wrong connecting or syncing; we try again.
+    Error { message: String },
+}
+
+#[uniffi::export(with_foreign)]
+pub trait MatrixListener: Send + Sync {
+    fn on_event(&self, event: MatrixEvent);
+}
+
+/// A room we show: its buffer, its timeline and what came from it.
+struct RoomState {
+    buf: u64,
+    timeline: Option<Arc<Timeline>>,
+    /// the timeline item's unique id -> (our line id, the line as last shown)
+    lines: HashMap<String, (u64, Line)>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct State {
+    net: u64,
+    rooms: HashMap<OwnedRoomId, RoomState>,
+    by_buf: HashMap<u64, OwnedRoomId>,
+    /// rooms we were told about but are no longer in: left
+    gone: HashSet<OwnedRoomId>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+struct Inner {
+    session: Arc<Session>,
+    app: Arc<dyn MatrixListener>,
+    config: Mutex<MatrixConfig>,
+    client: Mutex<Option<Client>>,
+    state: Mutex<State>,
+}
+
+/// A Matrix account with its rooms in the session.
+#[derive(uniffi::Object)]
+pub struct MatrixAccount {
+    inner: Arc<Inner>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[uniffi::export]
+impl MatrixAccount {
+    #[uniffi::constructor]
+    pub fn new(
+        session: Arc<Session>,
+        config: MatrixConfig,
+        listener: Arc<dyn MatrixListener>,
+    ) -> Arc<Self> {
+        let name = if config.name.is_empty() {
+            config.homeserver.clone()
+        } else {
+            config.name.clone()
+        };
+        let net = session.edit(|e| e.add_network(&name, &config.user, ISupport::new()));
+        let inner = Arc::new(Inner {
+            session,
+            app: listener,
+            config: Mutex::new(config),
+            client: Mutex::new(None),
+            state: Mutex::new(State {
+                net,
+                ..State::default()
+            }),
+        });
+        Arc::new(MatrixAccount { inner })
+    }
+
+    /// The account's network in the session.
+    pub fn network(&self) -> u64 {
+        lock(&self.inner.state).net
+    }
+
+    pub fn connect(&self) {
+        self.disconnect();
+        let inner = self.inner.clone();
+        let task = runtime().spawn(async move { inner.run().await });
+        lock(&self.inner.state).tasks.push(task);
+    }
+
+    pub fn disconnect(&self) {
+        let tasks: Vec<JoinHandle<()>> = {
+            let mut st = lock(&self.inner.state);
+            let mut v = std::mem::take(&mut st.tasks);
+            for r in st.rooms.values_mut() {
+                v.append(&mut r.tasks);
+                r.timeline = None;
+            }
+            v
+        };
+        for t in tasks {
+            t.abort();
+        }
+        *lock(&self.inner.client) = None;
+        let net = self.network();
+        self.inner
+            .session
+            .edit(|e| e.set_status(net, NetStatus::Disconnected));
+    }
+
+    /// Take the account out of the session (on removing it).
+    pub fn remove(&self) {
+        self.disconnect();
+        let net = self.network();
+        self.inner.session.edit(|e| e.remove_network(net));
+    }
+
+    pub fn set_config(&self, config: MatrixConfig) {
+        let net = self.network();
+        let name = config.name.clone();
+        *lock(&self.inner.config) = config;
+        if !name.is_empty() {
+            self.inner.session.edit(|e| e.set_net_name(net, &name));
+        }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        lock(&self.inner.client).is_some()
+    }
+
+    /// A line typed in buffer: a message, or one of the few commands Matrix has here.
+    pub fn input(&self, buffer: u64, text: String) -> Input {
+        if let Some((cmd, rest)) = commands::split(&text) {
+            match cmd.as_str() {
+                "me" => self.say(buffer, rest.to_string(), true),
+                "clear" => {
+                    self.inner.session.clear(buffer);
+                    return Input::Clear { buffer };
+                }
+                "appear" | "appears" | "look" | "avatar" => {
+                    return Input::Appear {
+                        buffer,
+                        character: rest.trim().to_string(),
+                    };
+                }
+                "notice" => self.inner.send(buffer, MessageType::notice_plain(rest)),
+                "join" | "j" if !rest.trim().is_empty() => {
+                    let inner = self.inner.clone();
+                    let what = rest.trim().to_string();
+                    runtime().spawn(async move { inner.join(buffer, &what).await });
+                }
+                "part" | "leave" | "close" => {
+                    let inner = self.inner.clone();
+                    runtime().spawn(async move { inner.leave(buffer).await });
+                }
+                _ => {
+                    self.inner.session.edit(|e| {
+                        e.add_line(
+                            buffer,
+                            Line::coded(LineKind::Error, "unknown-command", vec![cmd]),
+                        )
+                    });
+                }
+            }
+            return Input::Done;
+        }
+        self.say(buffer, commands::message(&text).to_string(), false);
+        Input::Done
+    }
+
+    /// Say text in buffer as a message, also when it starts with "/"; action: an emote.
+    pub fn say(&self, buffer: u64, text: String, action: bool) {
+        let text = text.replace('\n', " ");
+        let content = if action {
+            MessageType::emote_plain(text)
+        } else {
+            MessageType::text_plain(text)
+        };
+        self.inner.send(buffer, content);
+    }
+
+    /// Answer the line with msgid in buffer.
+    pub fn reply(&self, buffer: u64, msgid: String, text: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let (Some(tl), Ok(id)) = (inner.timeline(buffer), EventId::parse(&msgid)) else {
+                return;
+            };
+            let content = RoomMessageEventContentWithoutRelation::text_plain(text);
+            if let Err(e) = tl.send_reply(content, id).await {
+                inner.failed(buffer, &e.to_string());
+            }
+        });
+    }
+
+    /// Change the text of our own line with msgid.
+    pub fn edit(&self, buffer: u64, msgid: String, text: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let (Some(tl), Ok(id)) = (inner.timeline(buffer), EventId::parse(&msgid)) else {
+                return;
+            };
+            let content = EditedContent::RoomMessage(
+                RoomMessageEventContentWithoutRelation::text_plain(text),
+            );
+            if let Err(e) = tl.edit(&TimelineEventItemId::EventId(id), content).await {
+                inner.failed(buffer, &e.to_string());
+            }
+        });
+    }
+
+    /// Delete the line with msgid (ours, or anyone's with the power to).
+    pub fn delete(&self, buffer: u64, msgid: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let (Some(tl), Ok(id)) = (inner.timeline(buffer), EventId::parse(&msgid)) else {
+                return;
+            };
+            if let Err(e) = tl.redact(&TimelineEventItemId::EventId(id), None).await {
+                inner.failed(buffer, &e.to_string());
+            }
+        });
+    }
+
+    /// React to the line with msgid with key (an emoji); again: take the reaction back.
+    pub fn react(&self, buffer: u64, msgid: String, key: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let (Some(tl), Ok(id)) = (inner.timeline(buffer), EventId::parse(&msgid)) else {
+                return;
+            };
+            if let Err(e) = tl
+                .toggle_reaction(&TimelineEventItemId::EventId(id), &key)
+                .await
+            {
+                inner.failed(buffer, &e.to_string());
+            }
+        });
+    }
+
+    /// We are typing in buffer (or stopped).
+    pub fn typing(&self, buffer: u64, typing: bool) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            if let Some(room) = inner.room(buffer) {
+                let _ = room.typing_notice(typing).await;
+            }
+        });
+    }
+
+    /// The user looks at buffer: mark it read.
+    pub fn seen(&self, buffer: u64) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            if let Some(tl) = inner.timeline(buffer) {
+                let _ = tl
+                    .mark_as_read(matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType::Read)
+                    .await;
+            }
+        });
+    }
+
+    /// Older messages in buffer, before what is there.
+    pub fn more(&self, buffer: u64) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            if let Some(tl) = inner.timeline(buffer) {
+                let _ = tl.paginate_backwards(50).await;
+            }
+        });
+    }
+
+    /// Unlock the encryption keys kept on the server (key backup) with the recovery key
+    /// (or passphrase). The answer comes as an Info or Error line in the server window.
+    pub fn recover(&self, key: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let Some(client) = inner.client() else {
+                return;
+            };
+            let server = inner.server_buf();
+            match client.encryption().recovery().recover(key.trim()).await {
+                Ok(()) => inner
+                    .session
+                    .edit(|e| e.add_line(server, Line::coded(LineKind::Info, "recovered", vec![]))),
+                Err(err) => inner.session.edit(|e| {
+                    e.add_line(
+                        server,
+                        Line::coded(LineKind::Error, "recover-failed", vec![err.to_string()]),
+                    )
+                }),
+            }
+        });
+    }
+}
+
+impl Inner {
+    fn client(&self) -> Option<Client> {
+        lock(&self.client).clone()
+    }
+
+    fn net(&self) -> u64 {
+        lock(&self.state).net
+    }
+
+    fn server_buf(&self) -> u64 {
+        let net = self.net();
+        self.session
+            .read(|s| s.nets.get(&net).map(|n| n.server))
+            .unwrap_or(0)
+    }
+
+    fn room(&self, buf: u64) -> Option<Room> {
+        let id = lock(&self.state).by_buf.get(&buf).cloned()?;
+        self.client()?.get_room(&id)
+    }
+
+    fn timeline(&self, buf: u64) -> Option<Arc<Timeline>> {
+        let st = lock(&self.state);
+        let id = st.by_buf.get(&buf)?;
+        st.rooms.get(id)?.timeline.clone()
+    }
+
+    fn failed(&self, buf: u64, message: &str) {
+        self.session.edit(|e| {
+            e.add_line(
+                buf,
+                Line::coded(LineKind::Error, "matrix", vec![message.to_string()]),
+            )
+        });
+    }
+
+    fn send(self: &Arc<Self>, buf: u64, msgtype: MessageType) {
+        let inner = self.clone();
+        runtime().spawn(async move {
+            let Some(tl) = inner.timeline(buf) else {
+                inner.session.edit(|e| {
+                    e.add_line(buf, Line::coded(LineKind::Error, "not-connected", vec![]))
+                });
+                return;
+            };
+            let content = RoomMessageEventContent::new(msgtype);
+            if let Err(e) = tl.send(content.into()).await {
+                inner.failed(buf, &e.to_string());
+            }
+        });
+    }
+
+    async fn join(self: &Arc<Self>, buf: u64, what: &str) {
+        let Some(client) = self.client() else {
+            return;
+        };
+        let r = match matrix_sdk::ruma::OwnedRoomOrAliasId::try_from(what) {
+            Ok(id) => client.join_room_by_id_or_alias(&id, &[]).await.map(|_| ()),
+            Err(e) => {
+                self.failed(buf, &e.to_string());
+                return;
+            }
+        };
+        if let Err(e) = r {
+            self.failed(buf, &e.to_string());
+        }
+    }
+
+    async fn leave(self: &Arc<Self>, buf: u64) {
+        if let Some(room) = self.room(buf)
+            && let Err(e) = room.leave().await
+        {
+            self.failed(buf, &e.to_string());
+        }
+    }
+
+    fn status(&self, status: NetStatus) {
+        let net = self.net();
+        self.session.edit(|e| e.set_status(net, status));
+    }
+
+    /// Log in (or take up the session), then sync until disconnected.
+    async fn run(self: Arc<Self>) {
+        let config = lock(&self.config).clone();
+        self.status(NetStatus::Connecting {
+            host: config.homeserver.clone(),
+        });
+        let client = loop {
+            match self.login(&config).await {
+                Ok(Some(c)) => break c,
+                Ok(None) => {
+                    self.status(NetStatus::Disconnected);
+                    return;
+                }
+                Err(e) => {
+                    self.app.on_event(MatrixEvent::Error { message: e });
+                    self.status(NetStatus::WaitingToReconnect);
+                    tokio::time::sleep(Duration::from_secs(15)).await;
+                    self.status(NetStatus::Connecting {
+                        host: config.homeserver.clone(),
+                    });
+                }
+            }
+        };
+        *lock(&self.client) = Some(client.clone());
+        let me = client.user_id().map(|u| u.to_string()).unwrap_or_default();
+        let own = match client.account().get_display_name().await {
+            Ok(Some(n)) => n,
+            _ => client
+                .user_id()
+                .map(|u| u.localpart().to_string())
+                .unwrap_or_default(),
+        };
+        let net = self.net();
+        self.session.edit(|e| e.set_own_nick(net, &own));
+
+        // tokens renewed: the app keeps the new session; ended: log in again
+        let watch = {
+            let inner = Arc::downgrade(&self);
+            let client = client.clone();
+            let mut changes = client.subscribe_to_session_changes();
+            runtime().spawn(async move {
+                while let Ok(change) = changes.recv().await {
+                    let Some(inner) = inner.upgrade() else {
+                        return;
+                    };
+                    match change {
+                        SessionChange::TokensRefreshed => inner.keep_session(&client, &me),
+                        SessionChange::UnknownToken(_) => {
+                            inner.app.on_event(MatrixEvent::LoginFailed {
+                                message: "session ended".into(),
+                            });
+                        }
+                    }
+                }
+            })
+        };
+        lock(&self.state).tasks.push(watch);
+
+        self.status(NetStatus::LoggingIn);
+        // the first sync: what is there (rooms, their state), then the rooms in the model
+        let settings = SyncSettings::default().timeout(Duration::from_secs(30));
+        loop {
+            match client.sync_once(SyncSettings::default()).await {
+                Ok(_) => break,
+                Err(e) => {
+                    self.app.on_event(MatrixEvent::Error {
+                        message: e.to_string(),
+                    });
+                    self.status(NetStatus::WaitingToReconnect);
+                    tokio::time::sleep(Duration::from_secs(15)).await;
+                }
+            }
+        }
+        self.status(NetStatus::Connected);
+        self.rooms(&client).await;
+        let weak = Arc::downgrade(&self);
+        let c = client.clone();
+        let _ = client
+            .sync_with_result_callback(settings, move |r| {
+                let weak = weak.clone();
+                let c = c.clone();
+                async move {
+                    let Some(inner) = weak.upgrade() else {
+                        return Ok(LoopCtrl::Break);
+                    };
+                    match r {
+                        Ok(_) => {
+                            inner.status(NetStatus::Connected);
+                            inner.rooms(&c).await;
+                        }
+                        Err(e) => {
+                            inner.app.on_event(MatrixEvent::Error {
+                                message: e.to_string(),
+                            });
+                            inner.status(NetStatus::WaitingToReconnect);
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                    }
+                    Ok(LoopCtrl::Continue)
+                }
+            })
+            .await;
+    }
+
+    /// A client logged in, with the session or else the password; None: no way in (the app
+    /// heard LoginFailed). Err: try again later.
+    async fn login(&self, config: &MatrixConfig) -> Result<Option<Client>, String> {
+        let passphrase = Some(config.store_passphrase.as_str()).filter(|p| !p.is_empty());
+        let client = Client::builder()
+            .server_name_or_homeserver_url(&config.homeserver)
+            .sqlite_store(&config.store_dir, passphrase)
+            .handle_refresh_tokens()
+            .build()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !config.session.is_empty() {
+            match serde_json::from_str::<MatrixSession>(&config.session) {
+                Ok(s) => {
+                    client
+                        .matrix_auth()
+                        .restore_session(s, RoomLoadSettings::default())
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    return Ok(Some(client));
+                }
+                Err(_) if config.password.is_empty() => {
+                    self.app.on_event(MatrixEvent::LoginFailed {
+                        message: "no session".into(),
+                    });
+                    return Ok(None);
+                }
+                Err(_) => {}
+            }
+        }
+        if config.password.is_empty() {
+            self.app.on_event(MatrixEvent::LoginFailed {
+                message: "no password".into(),
+            });
+            return Ok(None);
+        }
+        let device = if config.device_name.is_empty() {
+            "Sloppy Balloon"
+        } else {
+            &config.device_name
+        };
+        match client
+            .matrix_auth()
+            .login_username(&config.user, &config.password)
+            .initial_device_display_name(device)
+            .request_refresh_token()
+            .send()
+            .await
+        {
+            Ok(r) => {
+                self.keep_session(&client, r.user_id.as_ref());
+                Ok(Some(client))
+            }
+            Err(e) => {
+                let forbidden = e
+                    .as_client_api_error()
+                    .is_some_and(|c| c.status_code.as_u16() == 403);
+                if forbidden {
+                    self.app.on_event(MatrixEvent::LoginFailed {
+                        message: e.to_string(),
+                    });
+                    Ok(None)
+                } else {
+                    Err(e.to_string())
+                }
+            }
+        }
+    }
+
+    fn keep_session(&self, client: &Client, user_id: &str) {
+        if let Some(s) = client.matrix_auth().session()
+            && let Ok(json) = serde_json::to_string(&s)
+        {
+            lock(&self.config).session = json.clone();
+            self.app.on_event(MatrixEvent::Session {
+                session: json,
+                user_id: user_id.to_string(),
+            });
+        }
+    }
+
+    /// The rooms as they are now: new ones get a buffer and a timeline, names and topics
+    /// follow, rooms we left are left.
+    async fn rooms(self: &Arc<Self>, client: &Client) {
+        let joined = client.joined_rooms();
+        // which space each room is in, by name
+        let mut space_of: HashMap<OwnedRoomId, String> = HashMap::new();
+        for space in joined.iter().filter(|r| r.is_space()) {
+            let name = space
+                .display_name()
+                .await
+                .map(|n| n.to_string())
+                .unwrap_or_else(|_| space.room_id().to_string());
+            if let Ok(children) = space
+                .get_state_events_static::<SpaceChildEventContent>()
+                .await
+            {
+                for raw in children {
+                    if let Ok(ev) = raw.deserialize()
+                        && let Ok(id) = RoomId::parse(ev.state_key())
+                    {
+                        space_of.entry(id).or_insert_with(|| name.clone());
+                    }
+                }
+            }
+        }
+        let net = self.net();
+        let mut now: HashSet<OwnedRoomId> = HashSet::new();
+        for room in joined.iter().filter(|r| !r.is_space()) {
+            let id = room.room_id().to_owned();
+            now.insert(id.clone());
+            let direct = room.is_direct().await.unwrap_or(false);
+            let title = room
+                .display_name()
+                .await
+                .map(|n| n.to_string())
+                .unwrap_or_else(|_| id.to_string());
+            let group = match space_of.get(&id) {
+                Some(s) => s.clone(),
+                None if direct => "people".to_string(),
+                None => "rooms".to_string(),
+            };
+            let encrypted = room.encryption_state().is_encrypted();
+            let topic = room.topic().unwrap_or_default();
+            let known = lock(&self.state).rooms.get(&id).map(|r| r.buf);
+            let buf = match known {
+                Some(b) => b,
+                None => {
+                    let kind = if direct {
+                        BufferKind::Query
+                    } else {
+                        BufferKind::Channel
+                    };
+                    let buf = self.session.edit(|e| {
+                        let b = e.buffer(net, id.as_str(), kind);
+                        e.set_room(b, &title, &group, encrypted);
+                        e.set_joined(b, true);
+                        b
+                    });
+                    {
+                        let mut st = lock(&self.state);
+                        st.gone.remove(&id);
+                        st.by_buf.insert(buf, id.clone());
+                        st.rooms.insert(
+                            id.clone(),
+                            RoomState {
+                                buf,
+                                timeline: None,
+                                lines: HashMap::new(),
+                                tasks: Vec::new(),
+                            },
+                        );
+                    }
+                    self.start_room(room.clone(), buf);
+                    buf
+                }
+            };
+            let needs_timeline = lock(&self.state)
+                .rooms
+                .get(&id)
+                .is_some_and(|r| r.tasks.is_empty());
+            if needs_timeline {
+                self.start_room(room.clone(), buf);
+            }
+            self.session.edit(|e| {
+                e.set_room(buf, &title, &group, encrypted);
+                let old = e.st.bufs.get(&buf).map(|b| b.topic.clone());
+                if old.as_deref() != Some(topic.as_str()) {
+                    e.set_topic(buf, &topic, None);
+                }
+            });
+        }
+        // rooms we are no longer in
+        let left: Vec<(OwnedRoomId, u64)> = {
+            let st = lock(&self.state);
+            st.rooms
+                .iter()
+                .filter(|(id, _)| !now.contains(*id) && !st.gone.contains(*id))
+                .map(|(id, r)| (id.clone(), r.buf))
+                .collect()
+        };
+        for (id, buf) in left {
+            {
+                let mut st = lock(&self.state);
+                st.gone.insert(id.clone());
+                if let Some(r) = st.rooms.get_mut(&id) {
+                    for t in r.tasks.drain(..) {
+                        t.abort();
+                    }
+                    r.timeline = None;
+                }
+            }
+            self.session.edit(|e| {
+                e.set_joined(buf, false);
+                e.clear_members(buf);
+                e.members_reset(buf);
+            });
+        }
+    }
+
+    /// A room's timeline, members and typing, kept up to date by tasks of its own.
+    fn start_room(self: &Arc<Self>, room: Room, buf: u64) {
+        let inner = self.clone();
+        let r = room.clone();
+        let timeline = runtime().spawn(async move { inner.follow(r, buf).await });
+        let inner = Arc::downgrade(self);
+        let typing = runtime().spawn(async move {
+            let (_guard, mut rx) = room.subscribe_to_typing_notifications();
+            while let Ok(users) = rx.recv().await {
+                let Some(inner) = inner.upgrade() else {
+                    return;
+                };
+                let mut nicks = Vec::new();
+                for u in users {
+                    nicks.push(name_of(&room, &u).await);
+                }
+                inner
+                    .session
+                    .edit(|e| e.emit(ModelEvent::Typing { buffer: buf, nicks }));
+            }
+        });
+        let mut st = lock(&self.state);
+        if let Some(rs) = st.rooms.values_mut().find(|r| r.buf == buf) {
+            rs.tasks.push(timeline);
+            rs.tasks.push(typing);
+        }
+    }
+
+    async fn follow(self: Arc<Self>, room: Room, buf: u64) {
+        let tl = match room
+            .timeline_builder()
+            .with_focus(TimelineFocus::Live {
+                hide_threaded_events: true,
+            })
+            .build()
+            .await
+        {
+            Ok(t) => Arc::new(t),
+            Err(e) => {
+                self.failed(buf, &e.to_string());
+                return;
+            }
+        };
+        {
+            let mut st = lock(&self.state);
+            if let Some(rs) = st.rooms.values_mut().find(|r| r.buf == buf) {
+                rs.timeline = Some(tl.clone());
+            }
+        }
+        self.members(&room, buf).await;
+        // some history to start with
+        let _ = tl.paginate_backwards(40).await;
+        let (items, mut stream) = tl.subscribe().await;
+        let me = room.own_user_id().to_owned();
+        self.session
+            .edit(|e| e.emit(ModelEvent::HistoryBegin { buffer: buf }));
+        for item in items.iter() {
+            self.show(&room, buf, item, &me, true);
+        }
+        self.session
+            .edit(|e| e.emit(ModelEvent::HistoryEnd { buffer: buf }));
+        while let Some(diffs) = stream.next().await {
+            let mut members_changed = false;
+            for diff in diffs {
+                let items: Vec<Arc<TimelineItem>> = match diff {
+                    VectorDiff::Append { values } => values.into_iter().collect(),
+                    VectorDiff::Reset { values } => values.into_iter().collect(),
+                    VectorDiff::PushBack { value }
+                    | VectorDiff::PushFront { value }
+                    | VectorDiff::Insert { value, .. }
+                    | VectorDiff::Set { value, .. } => vec![value],
+                    _ => Vec::new(),
+                };
+                for item in items {
+                    if item.as_event().is_some_and(|e| {
+                        matches!(
+                            e.content(),
+                            TimelineItemContent::MembershipChange(_)
+                                | TimelineItemContent::ProfileChange(_)
+                        )
+                    }) {
+                        members_changed = true;
+                    }
+                    self.show(&room, buf, &item, &me, false);
+                }
+            }
+            if members_changed {
+                self.members(&room, buf).await;
+            }
+        }
+    }
+
+    /// A timeline item as a line: added if new, changed if it was there.
+    fn show(&self, room: &Room, buf: u64, item: &TimelineItem, me: &UserId, history: bool) {
+        let Some(ev) = item.as_event() else {
+            return;
+        };
+        let Some(mut line) = line_of(ev, me) else {
+            return;
+        };
+        line.history = history;
+        let uid = item.unique_id().0.clone();
+        let rid = room.room_id().to_owned();
+        let known = {
+            let st = lock(&self.state);
+            st.rooms.get(&rid).and_then(|r| r.lines.get(&uid).cloned())
+        };
+        match known {
+            Some((id, old)) => {
+                let mut cmp = line.clone();
+                cmp.id = old.id;
+                cmp.history = old.history;
+                cmp.time = old.time;
+                if cmp == old {
+                    return;
+                }
+                let mut new = None;
+                self.session.edit(|e| {
+                    e.change_line(buf, id, |l| {
+                        let (lid, hist) = (l.id, l.history);
+                        *l = cmp.clone();
+                        l.id = lid;
+                        l.history = hist;
+                        new = Some(l.clone());
+                    });
+                });
+                if let Some(n) = new
+                    && let Some(r) = lock(&self.state).rooms.get_mut(&rid)
+                {
+                    r.lines.insert(uid, (id, n));
+                }
+            }
+            None => {
+                let added = self.session.edit(|e| {
+                    e.add_line(buf, line);
+                    e.st.bufs.get(&buf).and_then(|b| b.lines.back().cloned())
+                });
+                if let Some(l) = added
+                    && let Some(r) = lock(&self.state).rooms.get_mut(&rid)
+                {
+                    r.lines.insert(uid, (l.id, l));
+                }
+            }
+        }
+    }
+
+    async fn members(&self, room: &Room, buf: u64) {
+        let Ok(members) = room.members(RoomMemberships::JOIN).await else {
+            return;
+        };
+        let list: Vec<Member> = members
+            .iter()
+            .map(|m| {
+                let nick = if m.name_ambiguous() {
+                    format!("{} ({})", m.name(), m.user_id())
+                } else {
+                    m.name().to_string()
+                };
+                let prefix = match m.power_level() {
+                    UserPowerLevel::Infinite => "~",
+                    UserPowerLevel::Int(p) if i64::from(p) >= 100 => "@",
+                    UserPowerLevel::Int(p) if i64::from(p) >= 50 => "%",
+                    UserPowerLevel::Int(p) if i64::from(p) > 0 => "+",
+                    _ => "",
+                };
+                Member {
+                    nick,
+                    prefix: prefix.to_string(),
+                    away: false,
+                    account: Some(m.user_id().to_string()),
+                    host: None,
+                }
+            })
+            .collect();
+        self.session.edit(|e| {
+            e.clear_members(buf);
+            for m in list {
+                e.upsert_member(buf, m, false);
+            }
+            e.members_reset(buf);
+        });
+    }
+}
+
+/// What someone is called in room.
+async fn name_of(room: &Room, user: &OwnedUserId) -> String {
+    match room.get_member_no_sync(user).await {
+        Ok(Some(m)) => m.name().to_string(),
+        _ => user.localpart().to_string(),
+    }
+}
+
+fn profile_name(
+    details: &TimelineDetails<matrix_sdk_ui::timeline::Profile>,
+    user: &UserId,
+) -> String {
+    match details {
+        TimelineDetails::Ready(p) => p
+            .display_name
+            .clone()
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| user.localpart().to_string()),
+        _ => user.localpart().to_string(),
+    }
+}
+
+/// The text of a message, for a quote.
+fn body_of(content: &TimelineItemContent) -> String {
+    match content {
+        TimelineItemContent::MsgLike(m) => match &m.kind {
+            MsgLikeKind::Message(msg) => msg.body().to_string(),
+            MsgLikeKind::Sticker(s) => s.content().body.clone(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
+/// A timeline event as a line; None: nothing we show.
+fn line_of(ev: &EventTimelineItem, me: &UserId) -> Option<Line> {
+    let sender = ev.sender();
+    let nick = profile_name(ev.sender_profile(), sender);
+    let time = u64::from(ev.timestamp().0) as f64 / 1000.0;
+    let mut line = match ev.content() {
+        TimelineItemContent::MsgLike(m) => {
+            let mut l = match &m.kind {
+                MsgLikeKind::Message(msg) => {
+                    let (kind, text, code) = match msg.msgtype() {
+                        MessageType::Emote(e) => (LineKind::Action, e.body.clone(), ""),
+                        MessageType::Notice(n) => (LineKind::Notice, n.body.clone(), ""),
+                        MessageType::Text(t) => (LineKind::Privmsg, t.body.clone(), ""),
+                        MessageType::Image(_)
+                        | MessageType::File(_)
+                        | MessageType::Video(_)
+                        | MessageType::Audio(_) => {
+                            (LineKind::Privmsg, msg.body().to_string(), "media")
+                        }
+                        other => (LineKind::Privmsg, other.body().to_string(), ""),
+                    };
+                    let mut l = Line::new(kind, &nick, &text);
+                    l.code = code.to_string();
+                    l.edited = msg.is_edited();
+                    l
+                }
+                MsgLikeKind::Sticker(s) => Line::new(LineKind::Privmsg, &nick, &s.content().body),
+                MsgLikeKind::Redacted => {
+                    let mut l = Line::new(LineKind::Privmsg, &nick, "");
+                    l.deleted = true;
+                    l
+                }
+                MsgLikeKind::UnableToDecrypt(_) => {
+                    let mut l = Line::new(LineKind::Privmsg, &nick, "");
+                    l.code = "undecryptable".into();
+                    l
+                }
+                _ => return None,
+            };
+            if let Some(r) = &m.in_reply_to {
+                l.reply = Some(match &r.event {
+                    TimelineDetails::Ready(e) => Quote {
+                        msgid: r.event_id.to_string(),
+                        nick: profile_name(&e.sender_profile, &e.sender),
+                        account: e.sender.to_string(),
+                        text: body_of(&e.content),
+                    },
+                    _ => Quote {
+                        msgid: r.event_id.to_string(),
+                        nick: String::new(),
+                        account: String::new(),
+                        text: String::new(),
+                    },
+                });
+            }
+            if let Some(t) = &m.thread_summary {
+                l.thread_replies = t.num_replies;
+            }
+            l
+        }
+        TimelineItemContent::MembershipChange(c) => {
+            let who = c
+                .display_name()
+                .unwrap_or_else(|| c.user_id().localpart().to_string());
+            match c.change()? {
+                MembershipChange::Joined | MembershipChange::InvitationAccepted => {
+                    Line::event(LineKind::Join, &who, vec![c.user_id().to_string()])
+                }
+                MembershipChange::Left => Line::event(LineKind::Part, &who, vec![String::new()]),
+                MembershipChange::Kicked
+                | MembershipChange::KickedAndBanned
+                | MembershipChange::Banned => {
+                    Line::event(LineKind::Kick, &nick, vec![who, String::new()])
+                }
+                MembershipChange::Invited => Line::event(LineKind::Invite, &nick, vec![who]),
+                _ => return None,
+            }
+        }
+        TimelineItemContent::ProfileChange(p) => {
+            let change = p.displayname_change()?;
+            let old = change
+                .old
+                .clone()
+                .unwrap_or_else(|| p.user_id().localpart().to_string());
+            let new = change
+                .new
+                .clone()
+                .unwrap_or_else(|| p.user_id().localpart().to_string());
+            Line::event(LineKind::Nick, &old, vec![new])
+        }
+        TimelineItemContent::OtherState(s) => match s.content() {
+            matrix_sdk_ui::timeline::AnyOtherStateEventContentChange::RoomTopic(t) => {
+                let topic = match t {
+                    matrix_sdk::ruma::events::StateEventContentChange::Original {
+                        content, ..
+                    } => content.topic.clone(),
+                    _ => String::new(),
+                };
+                let mut l = Line::event(LineKind::Topic, &nick, vec![topic]);
+                l.code = "set".into();
+                l
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    line.time = time;
+    line.own = sender == me;
+    line.highlight = ev.is_highlighted();
+    line.msgid = ev.event_id().map(|e| e.to_string()).unwrap_or_default();
+    line.tags.insert("account".into(), sender.to_string());
+    line.reactions = ev
+        .reactions()
+        .iter()
+        .map(|(key, by)| Reaction {
+            key: key.clone(),
+            count: by.len() as u32,
+            own: by.contains_key(me),
+            nicks: by.keys().map(|u| u.localpart().to_string()).collect(),
+        })
+        .collect();
+    Some(line)
+}
