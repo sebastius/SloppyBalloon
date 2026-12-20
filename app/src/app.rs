@@ -1241,12 +1241,50 @@ impl App {
                         .add_toast(adw::Toast::new(&tr("Log in in your browser to go on")));
                 }
             }
-            MatrixEvent::Security { recovery, verified } => crate::keys::security_changed(
-                self,
-                id,
-                crate::keys::Security { recovery, verified },
-            ),
+            MatrixEvent::Security { recovery, verified } => {
+                // the first news after connecting: our character into our profile
+                if !self.security.borrow().contains_key(id)
+                    && let Some(Backend::Matrix(a)) = self.backends.borrow().get(id)
+                {
+                    a.set_character(self.settings.str("my_character"));
+                }
+                crate::keys::security_changed(
+                    self,
+                    id,
+                    crate::keys::Security { recovery, verified },
+                );
+            }
             MatrixEvent::RecoveryKey { key } => crate::keys::show_key(self, &key),
+            MatrixEvent::Appears {
+                nick, character, ..
+            } => {
+                let mine = self
+                    .nets
+                    .borrow()
+                    .values()
+                    .any(|n| n.config_id == id && n.info.nick == nick);
+                if !mine
+                    && self.art.names().contains(&character)
+                    && let Some(got) = self.cast.set_look(nick.clone(), character)
+                {
+                    self.relook(&nick, &got);
+                }
+            }
+            MatrixEvent::CharacterSaved { saved } => {
+                // the server keeps no such field: say it in the room shown instead
+                if !saved
+                    && let Some(b) = self.window().and_then(|w| w.current())
+                    && self
+                        .network_of(b)
+                        .and_then(|n| self.config_id_of(n))
+                        .as_deref()
+                        == Some(id)
+                    && self.kind_of(b) != Some(BufferKind::Server)
+                {
+                    let name = self.settings.str("my_character");
+                    self.say(b, &format!("# Appears as {}.", name.to_uppercase()));
+                }
+            }
             MatrixEvent::Verification {
                 flow,
                 user,
@@ -1701,6 +1739,12 @@ impl App {
         for nick in nicks {
             if let Some(got) = self.cast.set_look(nick.clone(), name.to_string()) {
                 self.relook(&nick, &got);
+            }
+        }
+        // Matrix keeps it in the profile
+        for b in self.backends.borrow().values() {
+            if let Backend::Matrix(a) = b {
+                a.set_character(name.to_string());
             }
         }
         let announce = announce.unwrap_or_else(|| self.settings.bool("announce_character"));

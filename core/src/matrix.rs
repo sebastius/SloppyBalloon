@@ -35,6 +35,7 @@ use matrix_sdk::ruma::events::room::message::{
 };
 use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
+use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk::store::RoomLoadSettings;
@@ -94,6 +95,15 @@ pub enum MatrixEvent {
     Security { recovery: String, verified: bool },
     /// Recovery was set up: the key to write down (asked for on a new device).
     RecoveryKey { key: String },
+    /// Someone's character, from their profile: nick (as in the lines) appears as character.
+    Appears {
+        user_id: String,
+        nick: String,
+        character: String,
+    },
+    /// Our character went into our profile (saved), or could not (the server keeps no such
+    /// field: say it in the room instead).
+    CharacterSaved { saved: bool },
     /// A device being verified (flow: its id for verify_*). state: "requested" (another
     /// device asks: accept or cancel), "waiting" (for the other device), "emojis" (compare
     /// them: confirm or mismatch), "done" or "cancelled" (reason says why).
@@ -140,6 +150,8 @@ struct State {
     tasks: Vec<JoinHandle<()>>,
     /// threads shown, by their buffer
     threads: HashMap<u64, ThreadState>,
+    /// the people whose character we asked their profile for
+    looked_up: HashSet<OwnedUserId>,
     /// verifications going on, by flow id
     requests: HashMap<String, VerificationRequest>,
     sas: HashMap<String, SasVerification>,
@@ -162,6 +174,8 @@ pub struct MatrixAccount {
 /// How the app calls itself to the server when logging in in the browser.
 const APP_NAME: &str = "Sloppy Balloon";
 const HOME_PAGE: &str = "https://sebastius.github.io/SloppyBalloon/";
+/// The profile field with the character someone appears as.
+const CHARACTER_FIELD: &str = "io.github.sebastius.balloon.character";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -218,6 +232,8 @@ impl MatrixAccount {
                 v.append(&mut t.tasks);
                 t.timeline = None;
             }
+            // characters may have changed by the next time
+            st.looked_up.clear();
             v
         };
         for t in tasks {
@@ -503,6 +519,23 @@ impl MatrixAccount {
         }
     }
 
+    /// Keep our character in our profile, for the others to see (CharacterSaved says how
+    /// it went).
+    pub fn set_character(&self, character: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let Some(client) = inner.client() else {
+                return;
+            };
+            let saved = match ProfileFieldValue::new(CHARACTER_FIELD, serde_json::json!(character))
+            {
+                Ok(v) => client.account().set_profile_field(v).await.is_ok(),
+                Err(_) => false,
+            };
+            inner.app.on_event(MatrixEvent::CharacterSaved { saved });
+        });
+    }
+
     /// Show the thread of the message msgid (in buffer) in a buffer of its own: its id.
     pub fn open_thread(&self, buffer: u64, msgid: String) -> Option<u64> {
         let inner = &self.inner;
@@ -577,6 +610,32 @@ impl MatrixAccount {
 impl Inner {
     fn client(&self) -> Option<Client> {
         lock(&self.client).clone()
+    }
+
+    /// Ask someone's profile for their character, once: Appears when they have one.
+    fn look_up(&self, user: &UserId, nick: &str) {
+        if !lock(&self.state).looked_up.insert(user.to_owned()) {
+            return;
+        }
+        let Some(client) = self.client() else {
+            return;
+        };
+        let (user, nick, app) = (user.to_owned(), nick.to_string(), self.app.clone());
+        runtime().spawn(async move {
+            let field = ProfileFieldName::from(CHARACTER_FIELD);
+            if let Ok(Some(v)) = client
+                .account()
+                .fetch_profile_field_of(user.clone(), field)
+                .await
+                && let Some(character) = v.value().as_str().filter(|c| !c.is_empty())
+            {
+                app.on_event(MatrixEvent::Appears {
+                    user_id: user.to_string(),
+                    nick,
+                    character: character.to_string(),
+                });
+            }
+        });
     }
 
     /// Tell the app how the account's keys are.
@@ -1399,6 +1458,12 @@ impl Inner {
             return;
         };
         line.history = history;
+        if matches!(
+            line.kind,
+            LineKind::Privmsg | LineKind::Action | LineKind::Notice
+        ) {
+            self.look_up(ev.sender(), &line.nick);
+        }
         let uid = item.unique_id().0.clone();
         let rid = room.room_id().to_owned();
         // what buf showed of each item: a thread's own, or the room's

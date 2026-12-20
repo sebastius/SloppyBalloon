@@ -38,6 +38,48 @@ fn wait(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
     panic!("waited in vain for {what}");
 }
 
+/// Give a bot a character in its profile (on Continuwuity, where the bots log in with a
+/// password).
+fn bot_character(url: &str, bot: &str, character: &str) {
+    let curl = |args: &[&str]| -> serde_json::Value {
+        let out = std::process::Command::new("curl")
+            .arg("-s")
+            .args(args)
+            .output()
+            .expect("curl");
+        serde_json::from_slice(&out.stdout).unwrap_or_default()
+    };
+    let login = curl(&[
+        "-XPOST",
+        &format!("{url}/_matrix/client/v3/login"),
+        "-d",
+        &serde_json::json!({
+            "type": "m.login.password",
+            "identifier": {"type": "m.id.user", "user": bot},
+            "password": "botpassword",
+        })
+        .to_string(),
+    ]);
+    let token = login["access_token"].as_str().expect("a token").to_string();
+    let user = login["user_id"].as_str().expect("a user").to_string();
+    let auth = format!("Authorization: Bearer {token}");
+    let field = "io.github.sebastius.balloon.character";
+    curl(&[
+        "-XPUT",
+        "-H",
+        &auth,
+        &format!("{url}/_matrix/client/v3/profile/{user}/{field}"),
+        "-d",
+        &serde_json::json!({ field: character }).to_string(),
+    ]);
+    curl(&[
+        "-XPOST",
+        "-H",
+        &auth,
+        &format!("{url}/_matrix/client/v3/logout"),
+    ]);
+}
+
 fn server(url: &str) {
     let heard = Arc::new(Heard::default());
     let session = Session::new(heard.clone());
@@ -184,6 +226,38 @@ fn server(url: &str) {
         !session.buffers(net).iter().any(|b| b.id == thread)
     });
 
+    // our character in our profile
+    account.set_character("tux".into());
+    let mut saved = None;
+    wait("the character saved (or not)", 30, || {
+        saved = heard.account.lock().unwrap().iter().find_map(|e| match e {
+            MatrixEvent::CharacterSaved { saved } => Some(*saved),
+            _ => None,
+        });
+        saved.is_some()
+    });
+    println!("{url}: character in the profile: {}", saved.unwrap());
+    let appears: Vec<(String, String)> = heard
+        .account
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            MatrixEvent::Appears {
+                nick, character, ..
+            } => Some((nick.clone(), character.clone())),
+            _ => None,
+        })
+        .collect();
+    println!("{url}: appearing as: {appears:?}");
+    if url.ends_with(":18448") {
+        assert!(
+            appears
+                .iter()
+                .any(|(n, c)| n.starts_with("Alice") && c == "anna")
+        );
+    }
+
     let changed = heard
         .model
         .lock()
@@ -204,6 +278,7 @@ fn server(url: &str) {
 #[test]
 #[ignore = "needs testenv/up.sh"]
 fn continuwuity() {
+    bot_character("http://127.0.0.1:18448", "alice", "anna");
     server("http://127.0.0.1:18448");
 }
 
