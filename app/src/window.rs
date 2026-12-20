@@ -2991,6 +2991,12 @@ pub fn test_hook(app: &Rc<App>) {
         if let Ok(f) = std::env::var("SLOPPY_BALLOON_UPLOAD") {
             dialogs::test_upload(&w, &f);
         }
+        // SLOPPY_BALLOON_OFFER=file: the dialog that asks before uploading (nothing is sent)
+        if let Ok(f) = std::env::var("SLOPPY_BALLOON_OFFER")
+            && let Ok(data) = std::fs::read(&f)
+        {
+            dialogs::offer_upload(&w, &f, "image/jpeg", data, None);
+        }
         // actions to run, e.g. app.preferences or win.bans
         if let Ok(acts) = std::env::var("SLOPPY_BALLOON_ACTION") {
             for a in acts.split(',').filter(|a| !a.is_empty()) {

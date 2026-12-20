@@ -6,6 +6,7 @@
 pub mod comic;
 pub mod commands;
 pub mod conn;
+pub mod exif;
 pub mod format;
 pub mod http;
 pub mod i18n;

@@ -1265,3 +1265,9 @@ msgstr "Aanmelden in browser"
 
 msgid "Log in in your browser to go on"
 msgstr "Meld je aan in je browser om verder te gaan"
+
+msgid "Remove the location where the photo was taken"
+msgstr "Locatie waar de foto is genomen verwijderen"
+
+msgid "This photo contains the GPS position where it was taken."
+msgstr "Deze foto bevat de GPS-positie van waar hij is genomen."

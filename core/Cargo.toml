@@ -24,6 +24,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 matrix-sdk = "0.21.0"
 matrix-sdk-ui = "0.21.0"
 url = "2.5.9"
+crc32fast = "1.5.6"
 # Matrix keeps its store in SQLite: built in, as Windows and iOS have no system SQLite to link
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 regex = "1.13.2"

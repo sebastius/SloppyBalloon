@@ -1878,13 +1878,30 @@ pub fn offer_upload(
             &[("size", &size), ("dest", &dest)],
         ))
         .build();
+    let extra = gtk::Box::new(gtk::Orientation::Vertical, 12);
     if ctype.starts_with("image/")
         && let Ok(tex) = gdk::Texture::from_bytes(&glib::Bytes::from(&data))
     {
         let pic = gtk::Picture::for_paintable(&tex);
         pic.set_can_shrink(true);
         pic.set_size_request(-1, 180);
-        d.set_extra_child(Some(&pic));
+        extra.append(&pic);
+    }
+    // a photo that says where it was taken: take that out, unless asked not to
+    let strip = balloon_core::exif::has_location(data.clone()).then(|| {
+        let c = gtk::CheckButton::builder()
+            .label(tr("Remove the location where the photo was taken"))
+            .active(true)
+            .halign(gtk::Align::Center)
+            .build();
+        c.set_tooltip_text(Some(&tr(
+            "This photo contains the GPS position where it was taken.",
+        )));
+        extra.append(&c);
+        c
+    });
+    if extra.first_child().is_some() {
+        d.set_extra_child(Some(&extra));
     }
     d.add_responses(&[("cancel", &tr("Cancel")), ("send", &tr("Upload"))]);
     d.set_response_appearance("send", adw::ResponseAppearance::Suggested);
@@ -1895,9 +1912,12 @@ pub fn offer_upload(
     let data = RefCell::new(Some(data));
     d.connect_response(None, move |_, resp| {
         if resp == "send"
-            && let Some(data) = data.borrow_mut().take()
+            && let Some(mut data) = data.borrow_mut().take()
             && let Some(app) = w2.app()
         {
+            if strip.as_ref().is_some_and(|c| c.is_active()) {
+                data = balloon_core::exif::without_location(data);
+            }
             let busy = adw::Toast::builder()
                 .title(esc(&trf("Uploading {name}…", &[("name", &name)])))
                 .timeout(0)
