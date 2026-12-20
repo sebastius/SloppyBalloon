@@ -309,6 +309,7 @@ dependencies = [
  "tokio-tungstenite",
  "unicode-general-category",
  "uniffi",
+ "url",
 ]
 
 [[package]]

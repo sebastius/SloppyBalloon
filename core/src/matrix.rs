@@ -16,7 +16,12 @@ use std::time::Duration;
 
 use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
+use matrix_sdk::authentication::AuthSession;
 use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::authentication::oauth::OAuthSession;
+use matrix_sdk::authentication::oauth::registration::{
+    ApplicationType, ClientMetadata, Localized, OAuthGrantType,
+};
 use matrix_sdk::config::SyncSettings;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::verification::{
@@ -30,14 +35,17 @@ use matrix_sdk::ruma::events::room::message::{
 };
 use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
+use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk::store::RoomLoadSettings;
+use matrix_sdk::utils::UrlOrQuery;
 use matrix_sdk::{Client, LoopCtrl, Room, RoomMemberships, SessionChange};
 use matrix_sdk_ui::timeline::{
     EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, Timeline, TimelineDetails,
     TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
 };
 use tokio::task::JoinHandle;
+use url::Url;
 // only for its "bundled" feature: the SQLite the store uses, built in
 use rusqlite as _;
 
@@ -76,6 +84,8 @@ pub enum MatrixEvent {
     Session { session: String, user_id: String },
     /// The server did not let us in: password wrong (or none), or the session ended.
     LoginFailed { message: String },
+    /// Log in in the browser: open url; the browser comes back to us when done.
+    OpenUrl { url: String },
     /// Something went wrong connecting or syncing; we try again.
     Error { message: String },
     /// The account's keys: recovery is "enabled", "disabled" (not set up), "incomplete"
@@ -137,6 +147,10 @@ struct Inner {
 pub struct MatrixAccount {
     inner: Arc<Inner>,
 }
+
+/// How the app calls itself to the server when logging in in the browser.
+const APP_NAME: &str = "Sloppy Balloon";
+const HOME_PAGE: &str = "https://sebastius.github.io/SloppyBalloon/";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -919,25 +933,33 @@ impl Inner {
             .await
             .map_err(|e| e.to_string())?;
         if !config.session.is_empty() {
-            match serde_json::from_str::<MatrixSession>(&config.session) {
-                Ok(s) => {
-                    client
-                        .matrix_auth()
-                        .restore_session(s, RoomLoadSettings::default())
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    return Ok(Some(client));
-                }
-                Err(_) if config.password.is_empty() => {
-                    self.app.on_event(MatrixEvent::LoginFailed {
-                        message: "no session".into(),
-                    });
-                    return Ok(None);
-                }
-                Err(_) => {}
+            // a session of the browser login ({"oauth": ...}), or of a password
+            let oauth = serde_json::from_str::<serde_json::Value>(&config.session)
+                .ok()
+                .and_then(|v| v.get("oauth").cloned())
+                .and_then(|o| serde_json::from_value::<OAuthSession>(o).ok());
+            if let Some(s) = oauth {
+                client
+                    .oauth()
+                    .restore_session(s, RoomLoadSettings::default())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                return Ok(Some(client));
+            }
+            if let Ok(s) = serde_json::from_str::<MatrixSession>(&config.session) {
+                client
+                    .matrix_auth()
+                    .restore_session(s, RoomLoadSettings::default())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                return Ok(Some(client));
             }
         }
         if config.password.is_empty() {
+            // no password: in the browser, when the server logs in that way
+            if client.oauth().server_metadata().await.is_ok() {
+                return self.login_browser(client).await;
+            }
             self.app.on_event(MatrixEvent::LoginFailed {
                 message: "no password".into(),
             });
@@ -976,10 +998,70 @@ impl Inner {
         }
     }
 
+    /// Log in in the browser (OAuth 2.0, as with MAS): the app opens the server's page, which
+    /// sends the browser back to a little server of ours on 127.0.0.1 with the answer.
+    async fn login_browser(&self, client: Client) -> Result<Option<Client>, String> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let redirect =
+            Url::parse(&format!("http://127.0.0.1:{port}/")).map_err(|e| e.to_string())?;
+        let mut metadata = ClientMetadata::new(
+            ApplicationType::Native,
+            vec![OAuthGrantType::AuthorizationCode {
+                redirect_uris: vec![redirect.clone()],
+            }],
+            Localized::new(
+                Url::parse(HOME_PAGE).map_err(|e| e.to_string())?,
+                std::iter::empty(),
+            ),
+        );
+        metadata.client_name = Some(Localized::new(APP_NAME.to_string(), std::iter::empty()));
+        let metadata = Raw::new(&metadata).map_err(|e| e.to_string())?;
+        let data = client
+            .oauth()
+            .login(redirect, None, Some(metadata.into()), None)
+            .build()
+            .await
+            .map_err(|e| e.to_string())?;
+        self.status(NetStatus::LoggingIn);
+        self.app.on_event(MatrixEvent::OpenUrl {
+            url: data.url.to_string(),
+        });
+        // wait for the browser (a quarter of an hour at most)
+        let answer = tokio::time::timeout(Duration::from_secs(900), redirected(&listener)).await;
+        let Ok(Ok(query)) = answer else {
+            client.oauth().abort_login(&data.state).await;
+            self.app.on_event(MatrixEvent::LoginFailed {
+                message: "browser login not finished".into(),
+            });
+            return Ok(None);
+        };
+        match client.oauth().finish_login(UrlOrQuery::Query(query)).await {
+            Ok(()) => {
+                let me = client.user_id().map(|u| u.to_string()).unwrap_or_default();
+                self.keep_session(&client, &me);
+                Ok(Some(client))
+            }
+            Err(e) => {
+                self.app.on_event(MatrixEvent::LoginFailed {
+                    message: e.to_string(),
+                });
+                Ok(None)
+            }
+        }
+    }
+
     fn keep_session(&self, client: &Client, user_id: &str) {
-        if let Some(s) = client.matrix_auth().session()
-            && let Ok(json) = serde_json::to_string(&s)
-        {
+        let json = match client.session() {
+            Some(AuthSession::Matrix(s)) => serde_json::to_string(&s).ok(),
+            Some(AuthSession::OAuth(s)) => {
+                serde_json::to_string(&serde_json::json!({ "oauth": s })).ok()
+            }
+            _ => None,
+        };
+        if let Some(json) = json {
             lock(&self.config).session = json.clone();
             self.app.on_event(MatrixEvent::Session {
                 session: json,
@@ -1325,6 +1407,55 @@ fn body_of(content: &TimelineItemContent) -> String {
             _ => String::new(),
         },
         _ => String::new(),
+    }
+}
+
+/// The browser coming back from logging in: the query of its request (code and state), after
+/// telling it that it can be closed.
+async fn redirected(listener: &tokio::net::TcpListener) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    loop {
+        let (mut sock, _) = listener.accept().await?;
+        let mut buf = vec![0u8; 8192];
+        let mut n = 0;
+        // the request line and headers
+        while n < buf.len() {
+            let got = sock.read(&mut buf[n..]).await?;
+            if got == 0 {
+                break;
+            }
+            n += got;
+            if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let head = String::from_utf8_lossy(&buf[..n]).to_string();
+        let target = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .unwrap_or("")
+            .to_string();
+        let query = target.split_once('?').map(|(_, q)| q.to_string());
+        let page = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sloppy Balloon</title></head>\
+            <body style=\"font-family: sans-serif; text-align: center; margin-top: 4em\">\
+            <h1>🎈</h1><p>Done: you can close this page and go back to Sloppy Balloon.</p></body></html>";
+        let (status, body) = if query.is_some() {
+            ("200 OK", page)
+        } else {
+            ("404 Not Found", "")
+        };
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = sock.write_all(reply.as_bytes()).await;
+        let _ = sock.shutdown().await;
+        if let Some(q) = query
+            && (q.contains("code=") || q.contains("error="))
+        {
+            return Ok(q);
+        }
     }
 }
 

@@ -1099,10 +1099,12 @@ msgstr "Server (bijv. matrix.org)"
 
 msgid ""
 "Log in to your Matrix account: its rooms, private conversations and history, "
-"encrypted ones too. After the first login only a session is kept."
+"encrypted ones too. Leave the password empty to log in in your browser, when "
+"your server works that way. After the first login only a session is kept."
 msgstr ""
 "Meld je aan bij je Matrix-account: je kamers, gesprekken en geschiedenis, "
-"ook de versleutelde. Na de eerste keer aanmelden wordt alleen een sessie "
+"ook de versleutelde. Laat het wachtwoord leeg om in je browser aan te melden, "
+"als je server zo werkt. Na de eerste keer aanmelden wordt alleen een sessie "
 "bewaard."
 
 msgid "edited"
@@ -1257,3 +1259,9 @@ msgstr "Wachten op het andere apparaat…"
 
 msgid "Encryption…"
 msgstr "Versleuteling…"
+
+msgid "Log in in browser"
+msgstr "Aanmelden in browser"
+
+msgid "Log in in your browser to go on"
+msgstr "Meld je aan in je browser om verder te gaan"

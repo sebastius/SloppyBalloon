@@ -1223,6 +1223,18 @@ impl App {
                 glib::idle_add_local_once(move || crate::dialogs::lounge_login(&me, &id2));
             }
             MatrixEvent::Error { message } => eprintln!("[{id}] Matrix: {message}"),
+            MatrixEvent::OpenUrl { url } => {
+                let win = self.window();
+                gtk::UriLauncher::new(&url).launch(
+                    win.as_ref().map(|w| &w.win),
+                    gio::Cancellable::NONE,
+                    |_| {},
+                );
+                if let Some(w) = win {
+                    w.toasts
+                        .add_toast(adw::Toast::new(&tr("Log in in your browser to go on")));
+                }
+            }
             MatrixEvent::Security { recovery, verified } => crate::keys::security_changed(
                 self,
                 id,

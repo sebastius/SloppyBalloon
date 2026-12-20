@@ -617,7 +617,11 @@ pub fn lounge_login(app: &Rc<App>, id: &str) {
         .body(body)
         .extra_child(&e)
         .build();
-    d.add_responses(&[("cancel", &tr("Cancel")), ("ok", &tr("Log in"))]);
+    d.add_responses(&[("cancel", &tr("Cancel"))]);
+    if matrix {
+        d.add_response("browser", &tr("Log in in browser"));
+    }
+    d.add_response("ok", &tr("Log in"));
     d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("ok"));
     d.set_close_response("cancel");
@@ -625,8 +629,11 @@ pub fn lounge_login(app: &Rc<App>, id: &str) {
     let (a, id) = (Rc::downgrade(app), id.to_string());
     d.connect_response(None, move |_, resp| {
         ASKING_LOGIN.with(|x| x.borrow_mut().retain(|x| *x != id));
-        let password = e.text().to_string();
-        if resp != "ok" || password.is_empty() {
+        let mut password = e.text().to_string();
+        if resp == "browser" {
+            // no password: the core logs in in the browser
+            password.clear();
+        } else if resp != "ok" || password.is_empty() {
             return;
         }
         if let Some(app) = a.upgrade()
@@ -875,7 +882,7 @@ pub fn network_dialog_then(
     let matrix = adw::PreferencesGroup::builder()
         .title("Matrix")
         .description(tr(
-            "Log in to your Matrix account: its rooms, private conversations and history, encrypted ones too. After the first login only a session is kept.",
+            "Log in to your Matrix account: its rooms, private conversations and history, encrypted ones too. Leave the password empty to log in in your browser, when your server works that way. After the first login only a session is kept.",
         ))
         .build();
     let homeserver = entry(tr("Server (e.g. matrix.org)"), sv(&c, "homeserver"));
@@ -911,18 +918,18 @@ pub fn network_dialog_then(
     page.add(&g);
 
     let validate = {
-        let (kind, url, host, nick, save, hs, mu) = (
+        let (kind, url, host, nick, save, hs) = (
             kind.clone(),
             url.clone(),
             host.clone(),
             nick.clone(),
             save.clone(),
             homeserver.clone(),
-            muser.clone(),
         );
         Rc::new(move || {
+            // (no user name: logging in in the browser)
             let ok = if kind.selected() == 2 {
-                !hs.text().trim().is_empty() && !mu.text().trim().is_empty()
+                !hs.text().trim().is_empty()
             } else if kind.selected() == 1 {
                 !url.text().trim().is_empty()
             } else {

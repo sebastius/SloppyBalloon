@@ -322,3 +322,90 @@ fn keys() {
         let _ = std::fs::remove_dir_all(&d.store);
     }
 }
+
+/// Logging in in the browser (OAuth 2.0 with MAS, before Synapse): a script plays the
+/// browser; then the session it gave logs in again without one.
+#[test]
+#[ignore = "needs testenv/up.sh"]
+fn browser_login() {
+    let url = "http://127.0.0.1:18008";
+    let heard = Arc::new(Heard::default());
+    let session = Session::new(heard.clone());
+    let store = std::env::temp_dir().join(format!("balloon-matrix-oauth-{}", std::process::id()));
+    let config = MatrixConfig {
+        homeserver: url.into(),
+        name: "browser".into(),
+        user: String::new(),
+        password: String::new(),
+        session: String::new(),
+        store_dir: store.to_string_lossy().into(),
+        store_passphrase: "test".into(),
+        device_name: "balloon browser test".into(),
+    };
+    let account = MatrixAccount::new(session.clone(), config.clone(), heard.clone());
+    account.connect();
+    let mut open = None;
+    wait("a page to open", 60, || {
+        open = heard.account.lock().unwrap().iter().find_map(|e| match e {
+            MatrixEvent::OpenUrl { url } => Some(url.clone()),
+            _ => None,
+        });
+        open.is_some()
+    });
+    let browser = std::process::Command::new("python3")
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mas_browser.py"))
+        .args([open.unwrap().as_str(), "tester", "tester"])
+        .output()
+        .expect("python3");
+    println!("{}", String::from_utf8_lossy(&browser.stdout));
+    assert!(
+        browser.status.success(),
+        "{}",
+        String::from_utf8_lossy(&browser.stderr)
+    );
+    let mut kept = None;
+    wait("the session", 60, || {
+        kept = heard.account.lock().unwrap().iter().find_map(|e| match e {
+            MatrixEvent::Session { session, user_id } => Some((session.clone(), user_id.clone())),
+            _ => None,
+        });
+        kept.is_some()
+    });
+    let (kept, user_id) = kept.unwrap();
+    assert_eq!(user_id, "@tester:balloon.test");
+    assert!(kept.contains("\"oauth\""), "{kept}");
+    let net = account.network();
+    wait("connected", 60, || {
+        session
+            .networks()
+            .iter()
+            .any(|n| n.id == net && n.status == NetStatus::Connected)
+    });
+    account.disconnect();
+
+    // again, with the session kept: no browser
+    let heard = Arc::new(Heard::default());
+    let session = Session::new(heard.clone());
+    let again = MatrixAccount::new(
+        session.clone(),
+        MatrixConfig {
+            session: kept,
+            ..config
+        },
+        heard.clone(),
+    );
+    again.connect();
+    let net = again.network();
+    wait("connected again", 60, || {
+        session
+            .networks()
+            .iter()
+            .any(|n| n.id == net && n.status == NetStatus::Connected)
+    });
+    assert!(!heard.account.lock().unwrap().iter().any(|e| matches!(
+        e,
+        MatrixEvent::OpenUrl { .. } | MatrixEvent::LoginFailed { .. }
+    )));
+    again.disconnect();
+    let _ = std::fs::remove_dir_all(store);
+}
