@@ -1116,3 +1116,12 @@ msgstr "Bericht verwijderd"
 
 msgid "This message could not be decrypted"
 msgstr "Dit bericht kon niet worden ontsleuteld"
+
+msgid "{nick} is typing"
+msgstr "{nick} typt"
+
+msgid "{a} and {b} are typing"
+msgstr "{a} en {b} typen"
+
+msgid "Several people are typing"
+msgstr "Een paar mensen typen"

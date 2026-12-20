@@ -770,8 +770,9 @@ impl Inner {
                     return;
                 };
                 let mut nicks = Vec::new();
-                for u in users {
-                    nicks.push(name_of(&room, &u).await);
+                let me = room.own_user_id().to_owned();
+                for u in users.iter().filter(|u| **u != me) {
+                    nicks.push(name_of(&room, u).await);
                 }
                 inner
                     .session

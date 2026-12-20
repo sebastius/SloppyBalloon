@@ -41,6 +41,9 @@ const MAX_MENTIONS: usize = 200;
 const STATUS_IDS: u64 = 1 << 60;
 
 const CSS: &str = "
+.balloon-typing-cloud { border: 1px solid alpha(currentColor, 0.45); border-radius: 99px;
+                        padding: 0 6px; margin-left: -6px; font-weight: bold;
+                        background-color: @view_bg_color; }
 .balloon-badge { background-color: alpha(currentColor, 0.15); border-radius: 99px; padding: 0 7px;
                  font-size: smaller; font-weight: bold; min-width: 12px; }
 .balloon-badge.highlight { background-color: @accent_bg_color; color: @accent_fg_color; }
@@ -169,6 +172,8 @@ pub struct App {
     pending_names: RefCell<Vec<(String, String)>>,
     started: Cell<bool>,
     css: gtk::CssProvider,
+    /// who is typing, per buffer
+    pub typing: RefCell<HashMap<u64, Vec<String>>>,
     pub art: Arc<ArtLibrary>,
     pub cast: Arc<Cast>,
     pub renderers: Renderers,
@@ -224,6 +229,7 @@ impl App {
             pending_names: RefCell::new(Vec::new()),
             started: Cell::new(false),
             css: gtk::CssProvider::new(),
+            typing: RefCell::new(HashMap::new()),
             art,
             cast,
             renderers: Renderers::default(),
@@ -890,7 +896,14 @@ impl App {
                 }
                 self.drain_comic(buffer);
             }
-            ModelEvent::Typing { .. } => {}
+            ModelEvent::Typing { buffer, nicks } => {
+                if let Some(w) = &win
+                    && w.current() == Some(buffer)
+                {
+                    w.show_typing(&nicks);
+                }
+                self.typing.borrow_mut().insert(buffer, nicks);
+            }
         }
     }
 
@@ -1865,6 +1878,18 @@ impl App {
     }
 
     /// The user looks at buffer now.
+    /// We type in buffer, or stopped (Matrix tells the others).
+    pub fn typing(&self, buffer: u64, typing: bool) {
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        self.backend_of(network, |b| {
+            if let Backend::Matrix(a) = b {
+                a.typing(buffer, typing);
+            }
+        });
+    }
+
     pub fn opened(&self, buffer: u64) {
         let Some(network) = self.network_of(buffer) else {
             return;

@@ -91,6 +91,10 @@ pub struct Window {
     stack: gtk::Stack,
     input_box: gtk::Box,
     entry: gtk::Entry,
+    typing: gtk::Box,
+    typing_rev: gtk::Revealer,
+    /// we told the current buffer that we type
+    typing_sent: Cell<bool>,
     nick_btn: gtk::Button,
     me_portrait: Portrait,
     members: Members,
@@ -408,10 +412,23 @@ impl Window {
             .sync_create()
             .build();
 
+        // who is typing: their little portraits, each thinking "…"
+        let typing = gtk::Box::builder()
+            .spacing(4)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(3)
+            .margin_bottom(3)
+            .build();
+        let typing_rev = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideUp)
+            .child(&typing)
+            .build();
         let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
         main.append(&banner);
         main.append(&topic_rev);
         main.append(&split);
+        main.append(&typing_rev);
         let tv = adw::ToolbarView::new();
         tv.add_top_bar(&hb);
         tv.set_content(Some(&main));
@@ -468,6 +485,9 @@ impl Window {
             stack,
             input_box,
             entry,
+            typing,
+            typing_rev,
+            typing_sent: Cell::new(false),
             nick_btn,
             me_portrait,
             members,
@@ -564,10 +584,11 @@ impl Window {
         });
         let me = Rc::downgrade(self);
         self.entry.connect_changed(move |_| {
-            if let Some(me) = me.upgrade()
-                && !me.completing_now.get()
-            {
-                me.completing.borrow_mut().take();
+            if let Some(me) = me.upgrade() {
+                if !me.completing_now.get() {
+                    me.completing.borrow_mut().take();
+                }
+                me.tell_typing();
             }
         });
         let e = self.entry.clone();
@@ -1034,9 +1055,57 @@ impl Window {
             .insert(b, Page { stack, text, comic });
     }
 
+    /// Tell the buffer (Matrix) whether we type: text that is not a command.
+    fn tell_typing(&self) {
+        let (Some(app), Some(b)) = (self.app(), self.buffer.get()) else {
+            return;
+        };
+        let t = self.entry.text();
+        let now = !t.is_empty() && !t.starts_with('/');
+        if now || self.typing_sent.get() {
+            self.typing_sent.set(now);
+            app.typing(b, now);
+        }
+    }
+
+    /// Who is typing in the buffer shown (none: the strip goes).
+    pub fn show_typing(&self, nicks: &[String]) {
+        let Some(app) = self.app() else { return };
+        while let Some(c) = self.typing.first_child() {
+            self.typing.remove(&c);
+        }
+        for n in nicks.iter().take(4) {
+            let p = crate::comic::Portrait::new(&app, &app.cast.look_for(n.clone()), 22);
+            p.widget.set_tooltip_text(Some(n));
+            self.typing.append(&p.widget);
+            let cloud = gtk::Label::new(Some("…"));
+            cloud.add_css_class("balloon-typing-cloud");
+            cloud.set_valign(gtk::Align::Start);
+            self.typing.append(&cloud);
+        }
+        let text = match nicks {
+            [] => String::new(),
+            [a] => trf("{nick} is typing", &[("nick", a)]),
+            [a, b] => trf("{a} and {b} are typing", &[("a", a), ("b", b)]),
+            _ => tr("Several people are typing"),
+        };
+        let l = gtk::Label::new(Some(&text));
+        l.add_css_class("dim-label");
+        l.add_css_class("caption");
+        l.set_margin_start(6);
+        self.typing.append(&l);
+        self.typing_rev.set_reveal_child(!nicks.is_empty());
+    }
+
     pub fn show_buffer(&self, b: Option<u64>) {
         let Some(app) = self.app() else { return };
         let b = b.filter(|b| app.bufs.borrow().contains_key(b));
+        if self.buffer.get() != b
+            && self.typing_sent.replace(false)
+            && let Some(o) = self.buffer.get()
+        {
+            app.typing(o, false);
+        }
         let old = self.buffer.replace(b);
         // what was typed stays with its buffer
         if let Some(o) = old
@@ -1107,6 +1176,8 @@ impl Window {
             channel && app.settings.get("show_members").as_bool().unwrap_or(true),
         );
         self.members.show(&app, channel.then_some(b));
+        let typing = app.typing.borrow().get(&b).cloned().unwrap_or_default();
+        self.show_typing(&typing);
         app.opened(b);
         self.update_title();
         self.sidebar.update(&app, b);
@@ -2897,9 +2968,14 @@ pub fn test_hook(app: &Rc<App>) {
             }
         }
         let a = Rc::downgrade(&app);
-        glib::timeout_add_seconds_local_once(3, move || {
-            let Some(app) = a.upgrade() else { return };
-            let Some(w) = app.window() else { return };
+        let tries = Cell::new(0);
+        glib::timeout_add_seconds_local(3, move || {
+            let Some(app) = a.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let Some(w) = app.window() else {
+                return glib::ControlFlow::Break;
+            };
             let paintable = gtk::WidgetPaintable::new(Some(&w.win));
             let (width, height) = (w.win.width(), w.win.height());
             let snap = gtk::Snapshot::new();
@@ -2915,6 +2991,12 @@ pub fn test_hook(app: &Rc<App>) {
                     eprintln!("snapshot: {e}");
                 }
             } else {
+                // the window may not have been drawn yet: once more, a little later
+                tries.set(tries.get() + 1);
+                if tries.get() < 5 {
+                    w.win.queue_draw();
+                    return glib::ControlFlow::Continue;
+                }
                 eprintln!(
                     "snapshot: nothing to save ({width}x{height}, mapped: {})",
                     w.win.is_mapped()
@@ -2937,6 +3019,7 @@ pub fn test_hook(app: &Rc<App>) {
             }
             eprintln!("mentions: {}", app.mentions.borrow().len());
             app.gtk.quit();
+            glib::ControlFlow::Break
         });
     });
 }
