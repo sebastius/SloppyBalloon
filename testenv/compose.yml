@@ -4,6 +4,9 @@
 #   BalloonTest  Ergo (NickServ, ChanServ, SASL, history, IRCv3)  127.0.0.1:16667, TLS 16697
 #   ClassicTest  InspIRCd 4 with Anope 2 services                  127.0.0.1:26667, TLS 26697
 #   The Lounge   user tester / tester, on both networks            http://127.0.0.1:19000
+#   Matrix       Synapse (balloon.test, logins through MAS)        http://127.0.0.1:18008
+#                Continuwuity (classic.test)                        http://127.0.0.1:18448
+#                tester / tester on both, with bots
 #
 # Only on 127.0.0.1, and with made-up passwords: not for a real server.
 
@@ -88,7 +91,103 @@ services:
       - anope
     restart: unless-stopped
 
+  # --- Matrix ---------------------------------------------------------------------------
+  # Synapse, as on a real server behind a proxy that sends the logins to MAS.
+  matrix-init:
+    image: docker.io/matrixdotorg/synapse:latest
+    entrypoint: ["python", "/conf/init.py"]
+    user: "0:0"
+    volumes:
+      - ./matrix:/conf:ro,Z
+      - matrix-secrets:/secrets
+      - synapse-data:/data
+    restart: "no"
+
+  mas-db:
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      POSTGRES_USER: mas
+      POSTGRES_PASSWORD: mas
+      POSTGRES_DB: mas
+    volumes:
+      - mas-db:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  mas:
+    image: ghcr.io/element-hq/matrix-authentication-service:latest
+    command: ["server", "-c", "/conf/mas.yaml", "-c", "/secrets/mas-secrets.yaml"]
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./matrix:/conf:ro,Z
+      - matrix-secrets:/secrets:ro
+    # matrix-init makes its keys first; until then it restarts
+    depends_on:
+      - mas-db
+    restart: unless-stopped
+
+  synapse:
+    image: docker.io/matrixdotorg/synapse:latest
+    environment:
+      SYNAPSE_CONFIG_PATH: /conf/homeserver.yaml
+      UID: "0"
+      GID: "0"
+    volumes:
+      - ./matrix:/conf:ro,Z
+      - synapse-data:/data
+    depends_on:
+      - mas
+    restart: unless-stopped
+
+  synapse-front:
+    image: docker.io/library/caddy:2-alpine
+    ports:
+      - "127.0.0.1:18008:8008"
+    volumes:
+      - ./matrix/Caddyfile:/etc/caddy/Caddyfile:ro,Z
+    depends_on:
+      - synapse
+      - mas
+    restart: unless-stopped
+
+  continuwuity:
+    image: forgejo.ellis.link/continuwuation/continuwuity:latest
+    environment:
+      CONTINUWUITY_SERVER_NAME: classic.test
+      CONTINUWUITY_DATABASE_PATH: /var/lib/continuwuity
+      CONTINUWUITY_ADDRESS: '["0.0.0.0"]'
+      CONTINUWUITY_PORT: "6167"
+      CONTINUWUITY_ALLOW_REGISTRATION: "true"
+      CONTINUWUITY_REGISTRATION_TOKEN: balloontest
+      CONTINUWUITY_ALLOW_FEDERATION: "false"
+      CONTINUWUITY_TRUSTED_SERVERS: "[]"
+      # the first account, so that the registration token above works (fails harmlessly later)
+      CONTINUWUITY_ADMIN_EXECUTE: '["users create-user admin adminpassword"]'
+      CONTINUWUITY_ADMIN_EXECUTE_ERRORS_IGNORE: "true"
+    ports:
+      - "127.0.0.1:18448:6167"
+    volumes:
+      - continuwuity-data:/var/lib/continuwuity
+    restart: unless-stopped
+
+  matrix-bots:
+    image: docker.io/library/python:3-alpine
+    command: ["python3", "-u", "/bots/matrix_bots.py"]
+    environment:
+      MATRIX_SERVERS: "synapse=http://synapse-front:8008 continuwuity=http://continuwuity:6167"
+      MATRIX_PACE: "6"
+    volumes:
+      - ./bots:/bots:ro,Z
+    depends_on:
+      - synapse-front
+      - continuwuity
+    restart: unless-stopped
+
 volumes:
   ergo-data:
   anope-data:
   lounge-data:
+  matrix-secrets:
+  mas-db:
+  synapse-data:
+  continuwuity-data:

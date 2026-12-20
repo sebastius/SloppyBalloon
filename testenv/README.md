@@ -14,6 +14,8 @@ with docker compose).
 | BalloonTest: Ergo | `127.0.0.1:16667`, TLS `16697` | NickServ, ChanServ, SASL, history, IRCv3 built in |
 | ClassicTest: InspIRCd 4 + Anope 2 | `127.0.0.1:26667`, TLS `26697` | the classic combination, with OperServ, BotServ, ... |
 | The Lounge 4 | `http://127.0.0.1:19000` | user `tester`, password `tester`, on both networks |
+| Matrix: Synapse | `http://127.0.0.1:18008` | server `balloon.test`; logins (password and browser) through MAS at `http://127.0.0.1:18080` |
+| Matrix: Continuwuity | `http://127.0.0.1:18448` | server `classic.test`; password logins, registration token `balloontest` |
 
 The TLS certificates are made up on the spot: turn off "check the certificate" for them.
 The servers' operator is `admin` / `testoper`. Everything listens on 127.0.0.1 only, and every
@@ -41,3 +43,12 @@ Talk to them in a channel or in private:
 
 A bot whose name you mention answers you. The settings (networks, number of bots, pace) are in
 `compose.yml`, under `bots`.
+
+## The Matrix bots
+
+On both Matrix servers the same six bots, and the account `tester` / `tester`, are in a space
+*Balloon Test* with the rooms `#test`, `#comics` and `#lobby`; alice also has a private
+conversation with tester. Besides talk, actions and notices they use what Matrix has and IRC
+hasn't: edits, replies, reactions, deleted messages, threads, typing, formatted text, display
+names. Say `!help` in a room; `testenv/up.sh logs matrix-bots` follows them. The pace is
+`MATRIX_PACE` in `compose.yml`.

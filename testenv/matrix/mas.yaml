@@ -1,0 +1,58 @@
+# The Matrix Authentication Service for Synapse: password and browser (OAuth 2.0) logins.
+# Its keys are made at the first start (init.py), into the matrix-secrets volume.
+http:
+  listeners:
+    - name: web
+      resources:
+        - name: discovery
+        - name: human
+        - name: oauth
+        - name: compat
+        - name: graphql
+        - name: assets
+        - name: adminapi
+      binds:
+        - address: "[::]:8080"
+  public_base: http://127.0.0.1:18080/
+  issuer: http://127.0.0.1:18080/
+database:
+  uri: postgresql://mas:mas@mas-db/mas
+email:
+  from: '"Balloon test" <root@localhost>'
+  reply_to: '"Balloon test" <root@localhost>'
+  transport: blackhole
+passwords:
+  enabled: true
+  minimum_complexity: 0
+  schemes:
+    - version: 1
+      algorithm: argon2id
+account:
+  password_registration_enabled: true
+  password_registration_email_required: false
+matrix:
+  kind: synapse
+  homeserver: balloon.test
+  endpoint: http://synapse:8008/
+  secret: test-mas-shared-secret
+# the bots make their accounts through the admin API with this client
+clients:
+  - client_id: 01JB00000000000000000000BT
+    client_auth_method: client_secret_basic
+    client_secret: test-bots-secret
+policy:
+  data:
+    admin_clients:
+      - 01JB00000000000000000000BT
+# the bots log in often
+rate_limiting:
+  login:
+    per_ip:
+      burst: 1000
+      per_second: 1000
+    per_account:
+      burst: 1000
+      per_second: 1000
+  registration:
+    burst: 1000
+    per_second: 1000

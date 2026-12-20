@@ -1,0 +1,6 @@
+# In front of Synapse, as on a real server: the login endpoints go to MAS.
+:8008 {
+	@mas path_regexp ^/_matrix/client/(r0|v3|unstable)/(login|logout|refresh)
+	reverse_proxy @mas mas:8080
+	reverse_proxy synapse:8008
+}
