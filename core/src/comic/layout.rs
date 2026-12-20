@@ -173,10 +173,16 @@ impl Layout<'_> {
 
     pub fn stack_h(&self, b: &Balloon) -> f64 {
         let lh = self.fonts.for_kind(&b.kind).line_h;
-        if b.kind == "caption" || b.kind == "action" {
-            b.lines.len() as f64 * lh + 6.0
+        // an answer's quote: a small line above its text
+        let quote = if b.quote.is_empty() {
+            0.0
         } else {
-            b.lines.len() as f64 * lh + 2.0 * BAL_PAD_Y
+            self.fonts.small.line_h
+        };
+        if b.kind == "caption" || b.kind == "action" {
+            b.lines.len() as f64 * lh + 6.0 + quote
+        } else {
+            b.lines.len() as f64 * lh + 2.0 * BAL_PAD_Y + quote
         }
     }
 

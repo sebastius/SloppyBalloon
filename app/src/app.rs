@@ -865,7 +865,32 @@ impl App {
             }
             ModelEvent::HistoryEnd { .. } => {}
             // Matrix: edits, reactions, deletions; who is typing (shown in a later step)
-            ModelEvent::LineChanged { .. } | ModelEvent::Typing { .. } => {}
+            ModelEvent::LineChanged { buffer, line } => {
+                if let Some(w) = &win {
+                    w.line_changed(buffer, &line);
+                }
+                if let Some(c) = self.comics.borrow().get(&buffer).cloned() {
+                    let text = if line.code == "undecryptable" {
+                        line_words(line.clone(), String::new(), language()).unwrap_or_default()
+                    } else {
+                        line.text.clone()
+                    };
+                    c.comic.update(
+                        line.id.to_string(),
+                        text,
+                        line.edited,
+                        line.deleted,
+                        stickers(&line),
+                        line.reply
+                            .as_ref()
+                            .filter(|q| !q.text.is_empty())
+                            .map(quote_of)
+                            .unwrap_or_default(),
+                    );
+                }
+                self.drain_comic(buffer);
+            }
+            ModelEvent::Typing { .. } => {}
         }
     }
 
@@ -945,13 +970,39 @@ impl App {
                         }
                     }
                 } else {
-                    comic.say(
+                    // a deleted or undecryptable message still gets its balloon, scribbled
+                    // out or saying so; the balloons know their line (by id) to change later
+                    let said = if line.deleted {
+                        "xxxxxxxxxxxx".to_string()
+                    } else if line.code == "undecryptable" {
+                        text.to_string()
+                    } else {
+                        line.text.clone()
+                    };
+                    let (to, quote) = match line.reply.as_ref().filter(|q| !q.text.is_empty()) {
+                        Some(q) => (q.nick.clone(), quote_of(q)),
+                        None => (String::new(), String::new()),
+                    };
+                    comic.say_line(
                         line.nick.clone(),
-                        line.text.clone(),
+                        said,
                         line.kind == LineKind::Action,
                         when,
                         line.highlight,
+                        line.id.to_string(),
+                        to,
+                        quote,
                     );
+                    if line.edited || line.deleted || !line.reactions.is_empty() {
+                        comic.update(
+                            line.id.to_string(),
+                            line.text.clone(),
+                            line.edited,
+                            line.deleted,
+                            stickers(line),
+                            String::new(),
+                        );
+                    }
                     self.drain_comic(buffer);
                     if line.highlight
                         && let Some(p) = c.panels.borrow().last()
@@ -2157,4 +2208,31 @@ fn list(v: &Value) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(String::from)
         .collect()
+}
+
+/// A message's reactions as the comic's stickers: "🎈 2", or "👍" for one.
+fn stickers(line: &Line) -> Vec<String> {
+    line.reactions
+        .iter()
+        .map(|r| {
+            if r.count > 1 {
+                format!("{} {}", r.key, r.count)
+            } else {
+                r.key.clone()
+            }
+        })
+        .collect()
+}
+
+/// What an answer quotes, in short: "alice: who left the…".
+fn quote_of(q: &balloon_core::model::Quote) -> String {
+    let t = strip(q.text.clone())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if q.nick.is_empty() {
+        t
+    } else {
+        format!("{}: {t}", q.nick)
+    }
 }

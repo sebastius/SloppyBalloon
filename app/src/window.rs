@@ -2218,6 +2218,13 @@ impl Window {
         }
     }
 
+    pub fn line_changed(&self, b: u64, line: &Line) {
+        let text = self.pages.borrow().get(&b).map(|p| p.text.clone());
+        if let Some(t) = text {
+            t.change_line(line);
+        }
+    }
+
     pub fn panel_changed(&self, b: u64, new: bool) {
         let comic = self.pages.borrow().get(&b).and_then(|p| p.comic.clone());
         if let Some(c) = comic {

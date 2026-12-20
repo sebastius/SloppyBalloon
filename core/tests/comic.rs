@@ -200,3 +200,122 @@ fn drawing() {
         assert_eq!(p.bgra.len(), 48 * 48 * 4);
     }
 }
+
+/// Matrix: a message changes after it was drawn (edited, deleted, reactions), and answers.
+#[test]
+fn changing_balloons() {
+    use balloon_core::comic::draw::{ComicRenderer, ComicTheme, ComicWords};
+    let (c, heard) = comic();
+    c.say_line(
+        "alice".into(),
+        "who left the printer on?".into(),
+        false,
+        1.0,
+        false,
+        "$a".into(),
+        String::new(),
+        String::new(),
+    );
+    c.say_line(
+        "bob".into(),
+        "not me, honest".into(),
+        false,
+        2.0,
+        false,
+        "$b".into(),
+        "alice".into(),
+        "alice: who left the printer on?".into(),
+    );
+    c.say_line(
+        "bob".into(),
+        "this one goes away".into(),
+        false,
+        3.0,
+        false,
+        "$c".into(),
+        String::new(),
+        String::new(),
+    );
+    let p = c.panels();
+    assert_eq!(p[0].balloons[1].quote, "alice: who left the printer on?");
+    // bob turns to alice when answering her
+    heard.0.lock().unwrap().clear();
+    c.update(
+        "$a".into(),
+        "who left the 3D printer on?".into(),
+        true,
+        false,
+        vec!["🎈 2".into(), "👍".into()],
+        String::new(),
+    );
+    c.update(
+        "$c".into(),
+        String::new(),
+        false,
+        true,
+        Vec::new(),
+        String::new(),
+    );
+    c.update(
+        "$x".into(),
+        "nothing".into(),
+        false,
+        false,
+        Vec::new(),
+        String::new(),
+    );
+    let p = c.panels();
+    let of = |id: &str| {
+        p.iter()
+            .flat_map(|p| p.balloons.iter())
+            .find(|b| b.msgid == id)
+            .unwrap()
+            .clone()
+    };
+    let a = of("$a");
+    assert_eq!(a.lines.join(" "), "WHO LEFT THE 3D PRINTER ON?");
+    assert!(a.edited);
+    assert_eq!(a.reactions, ["🎈 2", "👍"]);
+    let gone = of("$c");
+    assert!(gone.deleted && gone.lines.iter().all(String::is_empty));
+    // redrawn in place, not new panels; the unknown message changes nothing
+    assert_eq!(
+        *heard.0.lock().unwrap(),
+        [(p[0].seq, false), (p[p.len() - 1].seq, false)]
+    );
+    let art = ArtLibrary::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/art").into());
+    let r = ComicRenderer::new(
+        art,
+        "Comic Relief".into(),
+        11.0,
+        ComicTheme {
+            ink: vec![0.0; 3],
+            paper: vec![1.0; 3],
+            tag: vec![0.35; 3],
+            invert: false,
+        },
+        None,
+        true,
+        ComicWords {
+            starring: "Starring".into(),
+            shares: "{nick} shares:".into(),
+            loading: "Loading…".into(),
+            no_picture: "No picture".into(),
+        },
+    );
+    for (i, panel) in p.iter().enumerate() {
+        let d = r.panel(panel.clone(), 400, 400, None, false).unwrap();
+        if let Ok(out) = std::env::var("BALLOON_PANEL_PNG") {
+            let mut rgba = d.bgra.clone();
+            for px in rgba.chunks_mut(4) {
+                px.swap(0, 2);
+            }
+            let pm = resvg::tiny_skia::Pixmap::from_vec(
+                rgba,
+                resvg::tiny_skia::IntSize::from_wh(d.width, d.height).unwrap(),
+            )
+            .unwrap();
+            pm.save_png(format!("{out}-{i}.png")).unwrap();
+        }
+    }
+}

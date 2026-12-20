@@ -16,7 +16,7 @@ use gtk::{glib, pango};
 use regex::Regex;
 
 use crate::app::App;
-use crate::i18n::{day_label, language, trf};
+use crate::i18n::{day_label, language, tr, trf};
 use crate::theme::{TextTheme, text_theme};
 
 static URL: LazyLock<Regex> = LazyLock::new(|| {
@@ -147,6 +147,8 @@ pub struct TextPage {
     ins: RefCell<Option<gtk::TextMark>>,
     /// a mention's line id -> where it is
     hl_marks: RefCell<HashMap<u64, gtk::TextMark>>,
+    /// a line that can change (it has a message id) -> where it starts and ends
+    line_marks: RefCell<HashMap<u64, (gtk::TextMark, gtk::TextMark)>>,
 }
 
 impl TextPage {
@@ -188,6 +190,7 @@ impl TextPage {
             fold: RefCell::new(None),
             ins: RefCell::new(None),
             hl_marks: RefCell::new(HashMap::new()),
+            line_marks: RefCell::new(HashMap::new()),
         });
         page.wire();
         page.reload();
@@ -568,6 +571,7 @@ impl TextPage {
         *self.last_day.borrow_mut() = None;
         *self.fold.borrow_mut() = None;
         self.hl_marks.borrow_mut().clear();
+        self.line_marks.borrow_mut().clear();
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -675,6 +679,31 @@ impl TextPage {
                 self.tb.iter_at_line(1000).unwrap_or(self.tb.end_iter()),
             );
             self.tb.delete(&mut a, &mut b);
+            self.line_marks
+                .borrow_mut()
+                .retain(|_, (m, _)| self.tb.iter_at_mark(m).offset() > 0);
+        }
+    }
+
+    /// A line changed (edited, deleted, reactions): written again where it is.
+    pub fn change_line(&self, line: &Line) {
+        let Some((start, end)) = self.line_marks.borrow().get(&line.id).cloned() else {
+            return;
+        };
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let Some(text) = line_words(line.clone(), app.title_of(self.buffer), language()) else {
+            return;
+        };
+        let (mut a, mut b) = (self.tb.iter_at_mark(&start), self.tb.iter_at_mark(&end));
+        self.tb.delete(&mut a, &mut b);
+        let at = self.tb.iter_at_mark(&start);
+        *self.ins.borrow_mut() = Some(self.tb.create_mark(None, &at, false));
+        self.write(line, &text);
+        self.tb.move_mark(&end, &self.here());
+        if let Some(m) = self.ins.borrow_mut().take() {
+            self.tb.delete_mark(&m);
         }
     }
 
@@ -748,13 +777,19 @@ impl TextPage {
             LineKind::Privmsg => {
                 pre(&line.nick, &[&nick], 1.0, true, false);
                 pre("  ", &[], 1.0, false, false);
-                self.insert_text(text, &[]);
+                self.reply_of(line);
+                if line.deleted || line.code == "undecryptable" {
+                    self.insert(text, &[&self.named("event")]);
+                } else {
+                    self.insert_text(text, &[]);
+                }
             }
             LineKind::Action => {
                 let act = self.named("action");
                 pre("• ", &[&act], 1.0, false, true);
                 pre(&line.nick, &[&nick, &act], 1.0, true, true);
                 pre(" ", &[&act], 1.0, false, true);
+                self.reply_of(line);
                 self.insert_text(text, &[&act]);
             }
             LineKind::Notice => {
@@ -764,6 +799,7 @@ impl TextPage {
                     pre(&line.nick, &[&nick, &n], 1.0, true, true);
                 }
                 pre("-  ", &[&n], 1.0, false, true);
+                self.reply_of(line);
                 self.insert_text(text, &[&n]);
             }
             LineKind::Error => {
@@ -780,8 +816,24 @@ impl TextPage {
                 self.insert_text(text, &[&ev]);
             }
         }
+        self.marks_of(line);
         let w = self.width(&parts);
         let (a, b) = (self.tb.iter_at_offset(start), self.here());
+        if !line.msgid.is_empty() || line.kind == LineKind::Privmsg && line.own {
+            let mut m = self.line_marks.borrow_mut();
+            if let Some((ms, me)) = m.get(&line.id) {
+                self.tb.move_mark(ms, &a);
+                self.tb.move_mark(me, &b);
+            } else {
+                m.insert(
+                    line.id,
+                    (
+                        self.tb.create_mark(None, &a, true),
+                        self.tb.create_mark(None, &b, true),
+                    ),
+                );
+            }
+        }
         self.tb.apply_tag(&self.indent_tag(w, true), &a, &b);
         if line.highlight {
             self.tb.apply_tag(&self.named("hl"), &a, &b);
@@ -790,6 +842,52 @@ impl TextPage {
                 .insert(line.id, self.tb.create_mark(None, &a, true));
         }
         w
+    }
+
+    /// An answer starts with what it answers: "↪ alice: who left the…".
+    fn reply_of(&self, line: &Line) {
+        let Some(q) = line.reply.as_ref().filter(|q| !q.text.is_empty()) else {
+            return;
+        };
+        let mut t: String = strip(q.text.clone())
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if t.chars().count() > 50 {
+            t = t.chars().take(49).collect::<String>() + "…";
+        }
+        let who = if q.nick.is_empty() {
+            String::new()
+        } else {
+            format!("{}: ", q.nick)
+        };
+        self.insert(&format!("↪ {who}{t}  "), &[&self.named("event")]);
+    }
+
+    /// After a message: that it was edited, and its reactions.
+    fn marks_of(&self, line: &Line) {
+        if line.edited && !line.deleted {
+            self.insert(&format!(" ({})", tr("edited")), &[&self.named("time")]);
+        }
+        if !line.reactions.is_empty() && !line.deleted {
+            let r: Vec<String> = line
+                .reactions
+                .iter()
+                .map(|r| {
+                    if r.count > 1 {
+                        format!("{} {}", r.key, r.count)
+                    } else {
+                        r.key.clone()
+                    }
+                })
+                .collect();
+            self.insert(&format!("   {}", r.join("  ")), &[&self.named("event")]);
+        }
+        if line.thread_replies > 0 {
+            let n = line.thread_replies.to_string();
+            self.insert("   💬 ", &[&self.named("event")]);
+            self.insert(&trf("{n} in thread", &[("n", &n)]), &[&self.named("link")]);
+        }
     }
 
     // ------------------------------------------------------------ previews

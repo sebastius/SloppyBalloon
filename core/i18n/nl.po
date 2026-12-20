@@ -1080,3 +1080,39 @@ msgstr "Sloppy Balloon is niet aangemeld als {user} op {url}. Vul één keer je 
 
 msgid "The password for {user} on {url} was not accepted. Try again?"
 msgstr "Het wachtwoord voor {user} op {url} werd niet geaccepteerd. Opnieuw proberen?"
+
+# Matrix
+msgid "Rooms"
+msgstr "Kamers"
+
+msgid "Conversations"
+msgstr "Gesprekken"
+
+msgid "Matrix account"
+msgstr "Matrix-account"
+
+msgid "Log in to Matrix"
+msgstr "Aanmelden bij Matrix"
+
+msgid "Server (e.g. matrix.org)"
+msgstr "Server (bijv. matrix.org)"
+
+msgid ""
+"Log in to your Matrix account: its rooms, private conversations and history, "
+"encrypted ones too. After the first login only a session is kept."
+msgstr ""
+"Meld je aan bij je Matrix-account: je kamers, gesprekken en geschiedenis, "
+"ook de versleutelde. Na de eerste keer aanmelden wordt alleen een sessie "
+"bewaard."
+
+msgid "edited"
+msgstr "bewerkt"
+
+msgid "{n} in thread"
+msgstr "{n} in draadje"
+
+msgid "Message deleted"
+msgstr "Bericht verwijderd"
+
+msgid "This message could not be decrypted"
+msgstr "Dit bericht kon niet worden ontsleuteld"

@@ -45,6 +45,34 @@ pub struct Balloon {
     pub links: Vec<Link>,
     /// it mentions you
     pub hl: bool,
+    /// the message it says (Matrix: its event id), "" when not known
+    pub msgid: String,
+    /// the message it answers, shortened ("ALICE: WHO LEFT…"), lettered small above it
+    pub quote: String,
+    /// changed afterwards: a small mark
+    pub edited: bool,
+    /// deleted: its text is gone, the balloon scribbled out
+    pub deleted: bool,
+    /// the reactions to it, as stickers ("🎈2")
+    pub reactions: Vec<String>,
+}
+
+impl Balloon {
+    fn new(kind: &str, actor: i32, lines: Vec<String>, w: f64, links: Vec<Link>, hl: bool) -> Self {
+        Balloon {
+            kind: kind.into(),
+            actor,
+            lines,
+            w,
+            links,
+            hl,
+            msgid: String::new(),
+            quote: String::new(),
+            edited: false,
+            deleted: false,
+            reactions: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -258,6 +286,10 @@ struct State {
     fonts: Arc<Fonts>,
     extra: bool,
     lang: Lang,
+    /// the message being placed: (msgid, quote) for its balloons
+    tag: Option<(String, String)>,
+    /// msgid -> the text its balloons say now
+    said: HashMap<String, String>,
 }
 
 #[derive(uniffi::Object)]
@@ -294,6 +326,8 @@ impl Comic {
                 fonts: Arc::new(Fonts::family(&font, size)),
                 extra: extra_rules,
                 lang: Lang::Nl,
+                tag: None,
+                said: HashMap::new(),
             }),
         })
     }
@@ -379,75 +413,147 @@ impl Comic {
 
     /// Someone says something (action: /me; hl: it mentions you).
     pub fn say(&self, nick: String, raw: String, action: bool, when: f64, hl: bool) {
-        let cleaned = text::clean(&raw);
-        let (t, mode) = text::strip_cc_prefix(&cleaned);
-        if t.is_empty() {
-            return;
+        self.say_line(
+            nick,
+            raw,
+            action,
+            when,
+            hl,
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+    }
+
+    /// say, for a message with an id (msgid) that may change later (update), answering
+    /// reply_to (a nick: the speaker turns to them) with quote (shown small above it).
+    #[allow(clippy::too_many_arguments)]
+    pub fn say_line(
+        &self,
+        nick: String,
+        raw: String,
+        action: bool,
+        when: f64,
+        hl: bool,
+        msgid: String,
+        reply_to: String,
+        quote: String,
+    ) {
+        if !msgid.is_empty() {
+            let mut st = self.st();
+            st.said.insert(msgid.clone(), raw.clone());
+            st.tag = Some((msgid, quote));
         }
-        // links are lettered as short labels: kept out of the capitals and the rules
-        let found = text::find_urls(t);
-        let mut t = t.to_string();
-        for (i, (a, b, _)) in found.iter().enumerate().rev() {
-            t = format!("{}\x00{i}\x00{}", &t[..*a], &t[*b..]);
+        self.say_text(nick, raw, action, when, hl, &reply_to);
+        self.st().tag = None;
+    }
+
+    /// A message changed: new text (edited), deleted, other reactions, or the message it
+    /// answers came in (quote); its balloons are drawn again (on_panel, not new).
+    pub fn update(
+        &self,
+        msgid: String,
+        raw: String,
+        edited: bool,
+        deleted: bool,
+        reactions: Vec<String>,
+        quote: String,
+    ) {
+        if msgid.is_empty() {
+            return;
         }
         let mut st = self.st();
-        let extra = st.extra;
-        let listener = self.listener.clone();
-        let is_member = move |n: &str| listener.is_member(n.to_string());
-        let mut m = text::analyze(
-            &placeholder().replace_all(&t, " "),
-            &nick,
-            &is_member,
-            extra,
-        );
-        m.hl = hl;
-        let mut action = action;
-        match mode {
-            Some(2) => m.kind = "whisper",
-            Some(3) => m.kind = "think",
-            Some(4) => m.kind = "shout",
-            Some(5) => action = true,
-            _ => {}
-        }
-        if action {
-            m.kind = "action";
-            t = format!("{nick} {t}");
-        } else if m.kind == "think" && mode != Some(3) {
-            let c: Vec<char> = t.chars().collect();
-            t = c[1..c.len() - 1]
-                .iter()
-                .collect::<String>()
-                .trim()
-                .to_string();
-        }
-        let mut t = t.to_uppercase(); // Comic Chat letters every balloon in capitals
-        st.lang = hyph::guess_lang(&placeholder().replace_all(&t, " "));
-        let mut links = Vec::new();
-        for (i, (_, _, url)) in found.iter().enumerate() {
-            let label = text::link_label(url);
-            t = t.replacen(&format!("\x00{i}\x00"), &label, 1);
-            links.push(Link {
-                label,
-                url: url.clone(),
-            });
-        }
-        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
-        if t.is_empty() {
+        let at: Vec<(usize, usize)> = st
+            .panels
+            .iter()
+            .enumerate()
+            .flat_map(|(pi, p)| {
+                p.balloons
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.msgid == msgid)
+                    .map(move |(bi, _)| (pi, bi))
+            })
+            .collect();
+        let Some(&(p0, b0)) = at.first() else {
             return;
-        }
-        let fonts = st.fonts.clone();
-        let style = fonts.for_kind(m.kind);
-        let max_w = if m.kind == "action" {
-            g::PW - 2.0 * g::BORDER - 12.0
-        } else {
-            g::TEXT_MAX_W
         };
-        let mut wr = Wrapper::new(style, st.lang);
-        wr.keep = links.iter().map(|l| l.label.clone()).collect();
-        let lines = wr.wrap(&t, max_w);
-        for chunk in lines.chunks(g::MAX_LINES) {
-            let w = wr.widest(chunk);
-            st = self.place(st, &nick, &m, chunk.to_vec(), w, when, &links);
+        let new_text = st.said.get(&msgid) != Some(&raw);
+        let mut touched: Vec<usize> = Vec::new();
+        if deleted {
+            for &(pi, bi) in &at {
+                let b = &mut st.panels[pi].balloons[bi];
+                if !b.deleted {
+                    b.deleted = true;
+                    b.edited = false;
+                    b.links.clear();
+                    b.reactions.clear();
+                    for l in b.lines.iter_mut() {
+                        l.clear();
+                    }
+                    touched.push(pi);
+                }
+            }
+        } else {
+            if new_text && !raw.is_empty() {
+                // the new text in the first balloon, the rest of the message's balloons go
+                let kind = st.panels[p0].balloons[b0].kind.clone();
+                let actor = st.panels[p0].balloons[b0].actor;
+                let nick = usize::try_from(actor)
+                    .ok()
+                    .and_then(|a| st.panels[p0].actors.get(a))
+                    .map(|a| a.nick.clone())
+                    .unwrap_or_default();
+                let (lines, w, links) = self.letter_text(&st, &nick, &raw, &kind);
+                if !lines.is_empty() {
+                    let b = &mut st.panels[p0].balloons[b0];
+                    b.lines = lines;
+                    b.w = w;
+                    b.links = links;
+                    for &(pi, bi) in at[1..].iter().rev() {
+                        st.panels[pi].balloons.remove(bi);
+                        touched.push(pi);
+                    }
+                }
+                st.said.insert(msgid.clone(), raw);
+            }
+            for &(pi, bi) in &at {
+                if let Some(b) = st.panels[pi].balloons.get_mut(bi)
+                    && b.msgid == msgid
+                    && b.edited != edited
+                {
+                    b.edited = edited;
+                }
+            }
+            // the reactions on the message's last balloon
+            let (pl, bl) = *at.last().unwrap_or(&(p0, b0));
+            let (pl, bl) = if st.panels[pl]
+                .balloons
+                .get(bl)
+                .is_some_and(|b| b.msgid == msgid)
+            {
+                (pl, bl)
+            } else {
+                (p0, b0)
+            };
+            st.panels[pl].balloons[bl].reactions = reactions;
+            if !quote.is_empty() {
+                st.panels[p0].balloons[b0].quote = quote;
+            }
+            touched.push(p0);
+            touched.push(pl);
+        }
+        touched.sort_unstable();
+        touched.dedup();
+        let mut out = Vec::new();
+        for pi in touched {
+            let p = &mut st.panels[pi];
+            p.rev += 1;
+            out.push(p.clone());
+        }
+        drop(st);
+        for p in out {
+            self.listener.on_panel(p, false);
         }
     }
 
@@ -500,14 +606,14 @@ impl Comic {
             }
             if p.balloons.len() < g::MAX_BALLOONS {
                 let mut tmp = p.clone();
-                tmp.balloons.push(Balloon {
-                    kind: "caption".into(),
-                    actor: -1,
-                    lines: lines.clone(),
-                    w: widest,
-                    links: Vec::new(),
-                    hl: false,
-                });
+                tmp.balloons.push(Balloon::new(
+                    "caption",
+                    -1,
+                    lines.clone(),
+                    widest,
+                    Vec::new(),
+                    false,
+                ));
                 if lay.fits(&tmp) {
                     *st.panels.last_mut().unwrap() = tmp;
                     self.changed(st, false);
@@ -516,14 +622,14 @@ impl Comic {
             }
         }
         let p = st.new_panel(when);
-        p.balloons.push(Balloon {
-            kind: "caption".into(),
-            actor: -1,
+        p.balloons.push(Balloon::new(
+            "caption",
+            -1,
             lines,
-            w: widest,
-            links: Vec::new(),
-            hl: false,
-        });
+            widest,
+            Vec::new(),
+            false,
+        ));
         self.changed(st, true);
     }
 }
@@ -543,6 +649,141 @@ impl State {
 }
 
 impl Comic {
+    /// The lettering of a changed message: its lines, the widest, its links.
+    fn letter_text(
+        &self,
+        st: &State,
+        nick: &str,
+        raw: &str,
+        kind: &str,
+    ) -> (Vec<String>, f64, Vec<Link>) {
+        let cleaned = text::clean(raw);
+        let (t, _) = text::strip_cc_prefix(&cleaned);
+        let found = text::find_urls(t);
+        let mut t = t.to_string();
+        for (i, (a, b, _)) in found.iter().enumerate().rev() {
+            t = format!("{}\x00{i}\x00{}", &t[..*a], &t[*b..]);
+        }
+        if kind == "action" {
+            t = format!("{nick} {t}");
+        }
+        let mut t = t.to_uppercase();
+        let mut links = Vec::new();
+        for (i, (_, _, url)) in found.iter().enumerate() {
+            let label = text::link_label(url);
+            t = t.replacen(&format!("\x00{i}\x00"), &label, 1);
+            links.push(Link {
+                label,
+                url: url.clone(),
+            });
+        }
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if t.is_empty() {
+            return (Vec::new(), 0.0, Vec::new());
+        }
+        let fonts = st.fonts.clone();
+        let style = fonts.for_kind(kind);
+        let max_w = if kind == "action" {
+            g::PW - 2.0 * g::BORDER - 12.0
+        } else {
+            g::TEXT_MAX_W
+        };
+        let mut wr = Wrapper::new(style, hyph::guess_lang(&t));
+        wr.keep = links.iter().map(|l| l.label.clone()).collect();
+        let mut lines = wr.wrap(&t, max_w);
+        if lines.len() > g::MAX_LINES {
+            lines.truncate(g::MAX_LINES);
+            if let Some(last) = lines.last_mut() {
+                last.push('…');
+            }
+        }
+        let w = wr.widest(&lines);
+        (lines, w, links)
+    }
+
+    fn say_text(
+        &self,
+        nick: String,
+        raw: String,
+        action: bool,
+        when: f64,
+        hl: bool,
+        reply_to: &str,
+    ) {
+        let cleaned = text::clean(&raw);
+        let (t, mode) = text::strip_cc_prefix(&cleaned);
+        if t.is_empty() {
+            return;
+        }
+        // links are lettered as short labels: kept out of the capitals and the rules
+        let found = text::find_urls(t);
+        let mut t = t.to_string();
+        for (i, (a, b, _)) in found.iter().enumerate().rev() {
+            t = format!("{}\x00{i}\x00{}", &t[..*a], &t[*b..]);
+        }
+        let mut st = self.st();
+        let extra = st.extra;
+        let listener = self.listener.clone();
+        let is_member = move |n: &str| listener.is_member(n.to_string());
+        // an answer: as if said to the one answered ("bob: ..."), the speaker turns to them
+        let plain = placeholder().replace_all(&t, " ").to_string();
+        let addressed = if reply_to.is_empty() || reply_to == nick {
+            plain
+        } else {
+            format!("{reply_to}: {plain}")
+        };
+        let mut m = text::analyze(&addressed, &nick, &is_member, extra);
+        m.hl = hl;
+        let mut action = action;
+        match mode {
+            Some(2) => m.kind = "whisper",
+            Some(3) => m.kind = "think",
+            Some(4) => m.kind = "shout",
+            Some(5) => action = true,
+            _ => {}
+        }
+        if action {
+            m.kind = "action";
+            t = format!("{nick} {t}");
+        } else if m.kind == "think" && mode != Some(3) {
+            let c: Vec<char> = t.chars().collect();
+            t = c[1..c.len() - 1]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_string();
+        }
+        let mut t = t.to_uppercase(); // Comic Chat letters every balloon in capitals
+        st.lang = hyph::guess_lang(&placeholder().replace_all(&t, " "));
+        let mut links = Vec::new();
+        for (i, (_, _, url)) in found.iter().enumerate() {
+            let label = text::link_label(url);
+            t = t.replacen(&format!("\x00{i}\x00"), &label, 1);
+            links.push(Link {
+                label,
+                url: url.clone(),
+            });
+        }
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if t.is_empty() {
+            return;
+        }
+        let fonts = st.fonts.clone();
+        let style = fonts.for_kind(m.kind);
+        let max_w = if m.kind == "action" {
+            g::PW - 2.0 * g::BORDER - 12.0
+        } else {
+            g::TEXT_MAX_W
+        };
+        let mut wr = Wrapper::new(style, st.lang);
+        wr.keep = links.iter().map(|l| l.label.clone()).collect();
+        let lines = wr.wrap(&t, max_w);
+        for chunk in lines.chunks(g::MAX_LINES) {
+            let w = wr.widest(chunk);
+            st = self.place(st, &nick, &m, chunk.to_vec(), w, when, &links);
+        }
+    }
+
     fn st(&self) -> std::sync::MutexGuard<'_, State> {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -586,7 +827,15 @@ impl Comic {
         Some(listener)
     }
 
-    fn put(p: &mut Panel, a: usize, m: &Mood, lines: Vec<String>, w: f64, links: &[Link]) {
+    fn put(
+        p: &mut Panel,
+        a: usize,
+        m: &Mood,
+        lines: Vec<String>,
+        w: f64,
+        links: &[Link],
+        tag: Option<&(String, String)>,
+    ) {
         let ac = &mut p.actors[a];
         ac.emo = m.emo.into();
         ac.gest = m.gest.into();
@@ -598,14 +847,12 @@ impl Comic {
             .filter(|l| lines.iter().any(|t| t.contains(&l.label)))
             .cloned()
             .collect();
-        p.balloons.push(Balloon {
-            kind: m.kind.into(),
-            actor: a as i32,
-            lines,
-            w,
-            links,
-            hl: m.hl,
-        });
+        let mut b = Balloon::new(m.kind, a as i32, lines, w, links, m.hl);
+        if let Some((msgid, quote)) = tag {
+            b.msgid = msgid.clone();
+            b.quote = quote.clone();
+        }
+        p.balloons.push(b);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -619,6 +866,7 @@ impl Comic {
         when: f64,
         links: &[Link],
     ) -> std::sync::MutexGuard<'a, State> {
+        let tag = st.tag.clone();
         let fonts = st.fonts.clone();
         let lay = Layout {
             fonts: &fonts,
@@ -659,7 +907,7 @@ impl Comic {
                     let Some(ta) = self.slot(&mut tmp, nick) else {
                         break;
                     };
-                    Self::put(&mut tmp, ta, m, lines, tw, links);
+                    Self::put(&mut tmp, ta, m, lines, tw, links, tag.as_ref());
                     if lay.fits(&tmp) {
                         *st.panels.last_mut().unwrap() = tmp;
                         self.changed(st, false);
@@ -671,7 +919,7 @@ impl Comic {
         let actor = self.actor(nick);
         let p = st.new_panel(when);
         p.actors = vec![actor];
-        Self::put(p, 0, m, chunk, w, links);
+        Self::put(p, 0, m, chunk, w, links, tag.as_ref());
         self.changed(st, true);
         self.st()
     }

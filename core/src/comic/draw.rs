@@ -89,6 +89,15 @@ fn color(c: Rgb, a: f64) -> Color {
     Color::from_rgba(c.0 as f32, c.1 as f32, c.2 as f32, a as f32).unwrap_or(Color::BLACK)
 }
 
+/// a between b and c (t: 0 is b, 1 is c).
+fn mix(b: Rgb, c: Rgb, t: f64) -> Rgb {
+    (
+        b.0 + (c.0 - b.0) * t,
+        b.1 + (c.1 - b.1) * t,
+        b.2 + (c.2 - b.2) * t,
+    )
+}
+
 fn paint(c: Rgb) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color(color(c, 1.0));
@@ -446,6 +455,28 @@ impl Renderer {
     fn lines(&self, cv: &mut Canvas, b: &Balloon, x: f64, y: f64, w: f64, centred: bool) {
         let st = self.fonts.for_kind(&b.kind).clone();
         let mut y = y;
+        if !b.quote.is_empty() {
+            // the message answered, small and grey, cut to the balloon's width
+            let sm = self.fonts.small.clone();
+            let room = w - 8.0;
+            let mut q = b.quote.clone();
+            if sm.width(&q) > room {
+                let mut c: Vec<char> = q.chars().collect();
+                while !c.is_empty() && sm.width(&(c.iter().collect::<String>() + "…")) > room {
+                    c.pop();
+                }
+                q = c.iter().collect::<String>() + "…";
+            }
+            let qx = if centred {
+                x + (w - sm.width(&q)) / 2.0
+            } else {
+                x + 6.0
+            };
+            let grey = mix(self.ink, self.paper, 0.55);
+            self.letter(cv, &sm, &q, qx, y, grey);
+            y += sm.line_h;
+        }
+        let first = y;
         for t in &b.lines {
             let tw = st.width(t);
             let lx = if centred { x + (w - tw) / 2.0 } else { x + 6.0 };
@@ -472,6 +503,63 @@ impl Renderer {
             }
             y += st.line_h;
         }
+        if b.deleted {
+            // scribbled out: a zigzag over each line
+            let mut rnd = Rng::of(b.lines.len() as u64, b.w as usize, 11);
+            let (x0, x1) = if centred {
+                (x + (w - b.w) / 2.0, x + (w + b.w) / 2.0)
+            } else {
+                (x + 6.0, x + 6.0 + b.w)
+            };
+            let mut yy = first;
+            for _ in &b.lines {
+                let mut pts = Vec::new();
+                let mut xx = x0;
+                let mut up = true;
+                while xx < x1 {
+                    let j = rnd.draw() * 1.5;
+                    pts.push((
+                        xx,
+                        if up {
+                            yy + 2.0 + j
+                        } else {
+                            yy + st.line_h - 2.0 - j
+                        },
+                    ));
+                    xx += 3.0 + rnd.draw() * 2.0;
+                    up = !up;
+                }
+                pts.push((x1, yy + st.line_h / 2.0));
+                cv.stroke(poly(&pts, false), self.ink, &stroke(1.1));
+                yy += st.line_h;
+            }
+        }
+    }
+
+    /// The marks on a balloon: '*' when edited, reactions as stickers on its edge.
+    fn marks(&self, cv: &mut Canvas, b: &Balloon, o: &BPos) {
+        let sm = self.fonts.small.clone();
+        if b.edited && !b.deleted {
+            self.letter(cv, &sm, "*", o.x + o.w - 7.0, o.y + 1.0, self.ink);
+        }
+        if b.reactions.is_empty() || b.deleted {
+            return;
+        }
+        let h = sm.line_h + 1.0;
+        let widths: Vec<f64> = b.reactions.iter().map(|r| sm.width(r) + 6.0).collect();
+        let total: f64 = widths.iter().sum::<f64>() + 2.0 * (widths.len() as f64 - 1.0);
+        let mut x = clamp(
+            o.x + o.w - total + 4.0,
+            g::BORDER + 1.0,
+            g::PW - g::BORDER - 1.0 - total,
+        );
+        let y = o.y + o.h - h / 2.0;
+        for (r, w) in b.reactions.iter().zip(widths) {
+            cv.fill(rounded_rect(x, y, w, h, h / 2.0), self.paper);
+            cv.stroke(rounded_rect(x, y, w, h, h / 2.0), self.ink, &stroke(0.6));
+            self.letter(cv, &sm, r, x + 3.0, y + 0.5, self.ink);
+            x += w + 2.0;
+        }
     }
 
     /// CBWoodringNormal::CreateBalloonSpline: corners of the text lines pushed out by a random
@@ -479,12 +567,20 @@ impl Renderer {
     #[allow(clippy::needless_range_loop)]
     fn outline(&self, b: &Balloon, o: &BPos, rnd: &mut Rng) -> Vec<(f64, f64)> {
         let st = self.fonts.for_kind(&b.kind);
-        let lh = st.line_h;
-        let n = b.lines.len();
         let cx = o.x + o.w / 2.0;
-        let (mut l, mut r) = (Vec::new(), Vec::new());
+        // the rows inside: (width, height); an answer's quote is a small first row, and a
+        // scribbled-out balloon keeps its width
+        let mut rows: Vec<(f64, f64)> = Vec::new();
+        if !b.quote.is_empty() {
+            let sm = &self.fonts.small;
+            rows.push(((sm.width(&b.quote)).min(o.w - 8.0), sm.line_h));
+        }
         for t in &b.lines {
-            let w = st.width(t);
+            rows.push((if b.deleted { b.w } else { st.width(t) }, st.line_h));
+        }
+        let n = rows.len();
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        for (w, _) in &rows {
             l.push(cx - w / 2.0 - 7.0 - rnd.draw() * 1.5);
             r.push(cx + w / 2.0 + 7.0 + rnd.draw() * 1.5);
         }
@@ -500,29 +596,20 @@ impl Renderer {
             }
         }
         let ty = o.y + g::BAL_PAD_Y;
-        let (top, bot) = (ty - 4.5, ty + n as f64 * lh + 3.5);
+        // where each row starts, and the end of the last
+        let mut at = vec![ty];
+        for (_, h) in &rows {
+            at.push(at[at.len() - 1] + h);
+        }
+        let (top, bot) = (ty - 4.5, at[n] + 3.5);
         let mut ctrl = Vec::new();
         for i in 0..n {
-            ctrl.push((l2[i], if i == 0 { top } else { ty + i as f64 * lh }));
-            ctrl.push((
-                l2[i],
-                if i == n - 1 {
-                    bot
-                } else {
-                    ty + (i + 1) as f64 * lh
-                },
-            ));
+            ctrl.push((l2[i], if i == 0 { top } else { at[i] }));
+            ctrl.push((l2[i], if i == n - 1 { bot } else { at[i + 1] }));
         }
         for i in (0..n).rev() {
-            ctrl.push((
-                r2[i],
-                if i == n - 1 {
-                    bot
-                } else {
-                    ty + (i + 1) as f64 * lh
-                },
-            ));
-            ctrl.push((r2[i], if i == 0 { top } else { ty + i as f64 * lh }));
+            ctrl.push((r2[i], if i == n - 1 { bot } else { at[i + 1] }));
+            ctrl.push((r2[i], if i == 0 { top } else { at[i] }));
         }
         let mut full = Vec::new();
         let k = ctrl.len();
@@ -1021,6 +1108,7 @@ impl Renderer {
         for (i, b) in p.balloons.iter().enumerate() {
             if let Some(o) = pos.get(i) {
                 self.balloon(cv, p, b, i, o);
+                self.marks(cv, b, o);
             }
         }
         if self.name_tags {

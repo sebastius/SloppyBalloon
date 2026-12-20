@@ -67,6 +67,10 @@ pub fn line_words(line: Line, buffer_name: String, language: String) -> Option<S
     );
     use LineKind as K;
     Some(match line.kind {
+        K::Privmsg if line.deleted => tr(lang, "Message deleted", &[]),
+        K::Privmsg if code == "undecryptable" => {
+            tr(lang, "This message could not be decrypted", &[])
+        }
         K::Privmsg | K::Action | K::Notice | K::Motd => return Some(line.text),
         K::Info | K::Error if code.is_empty() => return Some(line.text),
         K::Join if line.own => tr(lang, "You joined {c}", &[("c", arg(a, 0))]),

@@ -815,6 +815,7 @@ impl Inner {
             .edit(|e| e.emit(ModelEvent::HistoryBegin { buffer: buf }));
         for item in items.iter() {
             self.show(&room, buf, item, &me, true);
+            fetch_reply(&tl, item);
         }
         self.session
             .edit(|e| e.emit(ModelEvent::HistoryEnd { buffer: buf }));
@@ -841,6 +842,7 @@ impl Inner {
                         members_changed = true;
                     }
                     self.show(&room, buf, &item, &me, false);
+                    fetch_reply(&tl, &item);
                 }
             }
             if members_changed {
@@ -973,6 +975,30 @@ fn body_of(content: &TimelineItemContent) -> String {
         },
         _ => String::new(),
     }
+}
+
+/// An answer whose quoted message is not known yet: ask for it (the item changes when it
+/// comes).
+fn fetch_reply(tl: &Arc<Timeline>, item: &TimelineItem) {
+    let Some(ev) = item.as_event() else {
+        return;
+    };
+    let TimelineItemContent::MsgLike(m) = ev.content() else {
+        return;
+    };
+    let Some(r) = &m.in_reply_to else {
+        return;
+    };
+    if !matches!(r.event, TimelineDetails::Unavailable) {
+        return;
+    }
+    let Some(id) = ev.event_id().map(ToOwned::to_owned) else {
+        return;
+    };
+    let tl = tl.clone();
+    runtime().spawn(async move {
+        let _ = tl.fetch_details_for_event(&id).await;
+    });
 }
 
 /// A timeline event as a line; None: nothing we show.
