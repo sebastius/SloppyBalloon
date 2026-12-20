@@ -9,7 +9,7 @@ fn data(name: &str) -> Vec<u8> {
 
 #[test]
 fn locations() {
-    for name in ["gps.jpg", "gps.png", "gps.webp", "gps-xmp.jpg"] {
+    for name in ["gps.jpg", "gps.png", "gps.webp", "gps.avif", "gps-xmp.jpg"] {
         let d = data(name);
         assert!(has_location(d.clone()), "{name} has a location");
         let clean = without_location(d.clone());

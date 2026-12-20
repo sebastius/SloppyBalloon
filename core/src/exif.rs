@@ -1,6 +1,6 @@
 //! Where a photo was taken: the GPS position some cameras and phones write into a picture
-//! (EXIF, and XMP). Found in JPEG, PNG and WebP, and taken out before a picture is uploaded,
-//! leaving the rest (the picture itself, its orientation) as it was.
+//! (EXIF, and XMP). Found in JPEG, PNG, WebP and HEIF (HEIC, AVIF), and taken out before a
+//! picture is uploaded, leaving the rest (the picture itself, its orientation) as it was.
 
 /// The picture says where it was taken.
 #[uniffi::export]
@@ -10,7 +10,7 @@ pub fn has_location(data: Vec<u8>) -> bool {
 }
 
 /// The picture without the place it was taken (unchanged when it has none, or when it is
-/// not a JPEG, PNG or WebP).
+/// not a JPEG, PNG, WebP or HEIF).
 #[uniffi::export]
 pub fn without_location(data: Vec<u8>) -> Vec<u8> {
     let mut d = data;
@@ -26,6 +26,8 @@ fn location(d: &mut Vec<u8>, strip: bool) -> bool {
         png(d, strip)
     } else if d.len() >= 12 && &d[..4] == b"RIFF" && &d[8..12] == b"WEBP" {
         webp(d, strip)
+    } else if d.len() >= 12 && &d[4..8] == b"ftyp" {
+        heif(d, strip)
     } else {
         false
     }
@@ -156,6 +158,204 @@ fn webp(d: &mut Vec<u8>, strip: bool) -> bool {
     found
 }
 
+/// The boxes in d[from..to]: (type, start of the content, end).
+fn boxes(d: &[u8], from: usize, to: usize) -> Vec<([u8; 4], usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = from;
+    while i + 8 <= to {
+        let size = u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]) as usize;
+        let kind = [d[i + 4], d[i + 5], d[i + 6], d[i + 7]];
+        let (head, size) = match size {
+            0 => (8, to - i),
+            1 if i + 16 <= to => {
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&d[i + 8..i + 16]);
+                (16, u64::from_be_bytes(b) as usize)
+            }
+            1 => break,
+            n => (8, n),
+        };
+        if size < head || i + size > to {
+            break;
+        }
+        out.push((kind, i + head, i + size));
+        i += size;
+    }
+    out
+}
+
+/// A big-endian number of n bytes (0 to 8) at d[at..].
+fn be(d: &[u8], at: usize, n: usize) -> Option<usize> {
+    let b = d.get(at..at + n)?;
+    Some(b.iter().fold(0usize, |v, x| (v << 8) | *x as usize))
+}
+
+/// HEIF (HEIC from phones, AVIF): the EXIF and XMP are items of the meta box, kept where
+/// its iloc box says (in mdat, or in idat). Changed in place, their sizes unchanged.
+fn heif(d: &mut [u8], strip: bool) -> bool {
+    let top = boxes(d, 0, d.len());
+    let Some(&(_, ms, me)) = top.iter().find(|b| &b.0 == b"meta") else {
+        return false;
+    };
+    // meta is a full box: version and flags first
+    let inner = boxes(d, ms + 4, me);
+    let idat = inner.iter().find(|b| &b.0 == b"idat").map(|b| b.1);
+    // the items: id -> whether it is EXIF or XMP
+    let mut exif_items = Vec::new();
+    let mut xmp_items = Vec::new();
+    if let Some(&(_, is, ie)) = inner.iter().find(|b| &b.0 == b"iinf") {
+        let v = d[is];
+        let first = is + 4 + if v == 0 { 2 } else { 4 };
+        for (kind, s, e) in boxes(d, first, ie) {
+            if &kind != b"infe" || s + 4 > e {
+                continue;
+            }
+            let v = d[s];
+            if v < 2 {
+                continue;
+            }
+            let idn = if v == 2 { 2 } else { 4 };
+            let Some(id) = be(d, s + 4, idn) else {
+                continue;
+            };
+            let t = s + 4 + idn + 2;
+            match d.get(t..t + 4) {
+                Some(b"Exif") => exif_items.push(id),
+                Some(b"mime") => {
+                    let ct = &d[(t + 4).min(e)..e];
+                    if ct.starts_with(b"application/rdf+xml") {
+                        xmp_items.push(id);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if exif_items.is_empty() && xmp_items.is_empty() {
+        return false;
+    }
+    // where the items are: id -> (start, end) in d
+    let mut places: Vec<(usize, usize, usize)> = Vec::new();
+    if let Some(&(_, ls, le)) = inner.iter().find(|b| &b.0 == b"iloc") {
+        let v = d[ls];
+        let mut p = ls + 4;
+        let (Some(a), Some(b)) = (be(d, p, 1), be(d, p + 1, 1)) else {
+            return false;
+        };
+        let (off_n, len_n, base_n) = (a >> 4, a & 15, b >> 4);
+        let idx_n = if v >= 1 { b & 15 } else { 0 };
+        p += 2;
+        let count_n = if v < 2 { 2 } else { 4 };
+        let Some(count) = be(d, p, count_n) else {
+            return false;
+        };
+        p += count_n;
+        for _ in 0..count {
+            if p > le {
+                break;
+            }
+            let Some(id) = be(d, p, count_n) else { break };
+            p += count_n;
+            let mut method = 0;
+            if v >= 1 {
+                method = be(d, p, 2).unwrap_or(0) & 15;
+                p += 2;
+            }
+            p += 2; // data reference index
+            let base = be(d, p, base_n).unwrap_or(0);
+            p += base_n;
+            let Some(extents) = be(d, p, 2) else { break };
+            p += 2;
+            for _ in 0..extents {
+                p += idx_n;
+                let off = be(d, p, off_n).unwrap_or(0);
+                p += off_n;
+                let len = be(d, p, len_n).unwrap_or(0);
+                p += len_n;
+                let start = match method {
+                    0 => Some(base + off),
+                    1 => idat.map(|i| i + base + off),
+                    _ => None,
+                };
+                if let Some(start) = start
+                    && start + len <= d.len()
+                {
+                    // a length of 0: to the end of the file
+                    let end = if len == 0 { d.len() } else { start + len };
+                    places.push((id, start, end));
+                }
+            }
+        }
+    }
+    let mut found = false;
+    for &(id, start, end) in &places {
+        if exif_items.contains(&id) {
+            // first where the TIFF starts, after an "Exif\0\0" most of the time
+            let Some(skip) = be(d, start, 4) else {
+                continue;
+            };
+            let t = start + 4 + skip;
+            if t < end {
+                found |= tiff(&mut d[t..end], strip);
+            }
+        } else if xmp_items.contains(&id) && xmp_has_gps(&d[start..end]) {
+            found = true;
+            if strip {
+                blank_xmp_gps(&mut d[start..end]);
+            }
+        }
+    }
+    found
+}
+
+/// In XMP that cannot change size: the GPS properties (exif:GPS...="..." attributes and
+/// <exif:GPS...>...</exif:GPS...> elements) become spaces, which leaves valid XML.
+fn blank_xmp_gps(x: &mut [u8]) {
+    let mut i = 0;
+    while let Some(k) = find(&x[i..], b"GPS") {
+        let at = i + k;
+        // the start of the name (its prefix): back to a space or '<'
+        let mut s = at;
+        while s > 0 && !matches!(x[s - 1], b' ' | b'\t' | b'\n' | b'\r' | b'<') {
+            s -= 1;
+        }
+        let element = s > 0 && x[s - 1] == b'<';
+        let name_end = (at..x.len())
+            .find(|&j| !(x[j].is_ascii_alphanumeric() || matches!(x[j], b':' | b'_' | b'-' | b'.')))
+            .unwrap_or(x.len());
+        let name = x[s..name_end].to_vec();
+        let end = if element {
+            // to the end of </name>
+            let mut close = b"</".to_vec();
+            close.extend_from_slice(&name);
+            close.push(b'>');
+            find(&x[name_end..], &close).map(|c| name_end + c + close.len())
+        } else {
+            // name="value" or name='value'
+            let mut j = name_end;
+            while j < x.len() && matches!(x[j], b' ' | b'=') {
+                j += 1;
+            }
+            match x.get(j) {
+                Some(&q @ (b'"' | b'\'')) => find(&x[j + 1..], &[q]).map(|c| j + 1 + c + 1),
+                _ => None,
+            }
+        };
+        let s = if element { s - 1 } else { s };
+        match end {
+            Some(e) => {
+                x[s..e].fill(b' ');
+                i = e;
+            }
+            None => i = at + 3,
+        }
+    }
+}
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).position(|w| w == n)
+}
+
 /// EXIF's TIFF structure: is there a GPS position, and (strip) take it out in place, its
 /// size unchanged: the GPS directory and its values zeroed, its entry gone from the first
 /// directory.
@@ -248,4 +448,28 @@ fn tiff(t: &mut [u8], strip: bool) -> bool {
     };
     t[ifd0..ifd0 + 2].copy_from_slice(&bytes);
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xmp_blanked() {
+        let mut x = br#"<rdf:Description exif:GPSLatitude="52,5N" tiff:Make="Cam" exif:GPSLongitude='4,18E'><exif:GPSAltitude>12</exif:GPSAltitude><tiff:Model>X</tiff:Model></rdf:Description>"#.to_vec();
+        let n = x.len();
+        blank_xmp_gps(&mut x);
+        let t = String::from_utf8(x).unwrap();
+        assert_eq!(t.len(), n);
+        assert!(!t.contains("GPS"), "{t}");
+        assert!(
+            t.contains(r#"tiff:Make="Cam""#) && t.contains("<tiff:Model>X</tiff:Model>"),
+            "{t}"
+        );
+        let squeezed = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            squeezed,
+            r#"<rdf:Description tiff:Make="Cam" > <tiff:Model>X</tiff:Model></rdf:Description>"#
+        );
+    }
 }
