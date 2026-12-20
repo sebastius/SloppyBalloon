@@ -18,7 +18,13 @@ use eyeball_im::VectorDiff;
 use futures_util::StreamExt;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::config::SyncSettings;
+use matrix_sdk::encryption::recovery::RecoveryState;
+use matrix_sdk::encryption::verification::{
+    SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState,
+};
+use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings, VerificationState};
 use matrix_sdk::room::edit::EditedContent;
+use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::ruma::events::room::message::{
     MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
 };
@@ -72,6 +78,23 @@ pub enum MatrixEvent {
     LoginFailed { message: String },
     /// Something went wrong connecting or syncing; we try again.
     Error { message: String },
+    /// The account's keys: recovery is "enabled", "disabled" (not set up), "incomplete"
+    /// (set up, but this device lacks the keys: ask for the recovery key) or "unknown";
+    /// verified: this device is trusted by the account.
+    Security { recovery: String, verified: bool },
+    /// Recovery was set up: the key to write down (asked for on a new device).
+    RecoveryKey { key: String },
+    /// A device being verified (flow: its id for verify_*). state: "requested" (another
+    /// device asks: accept or cancel), "waiting" (for the other device), "emojis" (compare
+    /// them: confirm or mismatch), "done" or "cancelled" (reason says why).
+    Verification {
+        flow: String,
+        user: String,
+        device: String,
+        state: String,
+        emojis: Vec<String>,
+        reason: String,
+    },
 }
 
 #[uniffi::export(with_foreign)]
@@ -96,6 +119,9 @@ struct State {
     /// rooms we were told about but are no longer in: left
     gone: HashSet<OwnedRoomId>,
     tasks: Vec<JoinHandle<()>>,
+    /// verifications going on, by flow id
+    requests: HashMap<String, VerificationRequest>,
+    sas: HashMap<String, SasVerification>,
 }
 
 struct Inner {
@@ -368,6 +394,97 @@ impl MatrixAccount {
                     )
                 }),
             }
+            inner.security(&client);
+        });
+    }
+
+    /// Set up recovery (key backup and secret storage): the key comes as RecoveryKey.
+    pub fn enable_recovery(&self) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let Some(client) = inner.client() else {
+                return;
+            };
+            match client.encryption().recovery().enable().await {
+                Ok(key) => inner.app.on_event(MatrixEvent::RecoveryKey { key }),
+                Err(e) => inner.app.on_event(MatrixEvent::Error {
+                    message: e.to_string(),
+                }),
+            }
+            inner.security(&client);
+        });
+    }
+
+    /// Verify this device with another of the account's devices (they get asked).
+    pub fn verify_self(&self) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let Some(client) = inner.client() else {
+                return;
+            };
+            let Some(me) = client.user_id().map(ToOwned::to_owned) else {
+                return;
+            };
+            let req = match client.encryption().get_user_identity(&me).await {
+                Ok(Some(id)) => id.request_verification().await.map_err(|e| e.to_string()),
+                Ok(None) => Err("no-identity".to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            match req {
+                Ok(req) => inner.follow_request(req),
+                Err(reason) => inner.app.on_event(MatrixEvent::Verification {
+                    flow: String::new(),
+                    user: me.to_string(),
+                    device: String::new(),
+                    state: "cancelled".into(),
+                    emojis: Vec::new(),
+                    reason,
+                }),
+            }
+        });
+    }
+
+    /// Go along with a verification another device asked for.
+    pub fn verify_accept(&self, flow: String) {
+        let req = lock(&self.inner.state).requests.get(&flow).cloned();
+        if let Some(req) = req {
+            runtime().spawn(async move {
+                let _ = req.accept().await;
+            });
+        }
+    }
+
+    /// The emojis are the same on both devices: trust it.
+    pub fn verify_confirm(&self, flow: String) {
+        let sas = lock(&self.inner.state).sas.get(&flow).cloned();
+        if let Some(sas) = sas {
+            runtime().spawn(async move {
+                let _ = sas.confirm().await;
+            });
+        }
+    }
+
+    /// The emojis differ: stop, trusting nothing.
+    pub fn verify_mismatch(&self, flow: String) {
+        let sas = lock(&self.inner.state).sas.get(&flow).cloned();
+        if let Some(sas) = sas {
+            runtime().spawn(async move {
+                let _ = sas.mismatch().await;
+            });
+        }
+    }
+
+    pub fn verify_cancel(&self, flow: String) {
+        let (req, sas) = {
+            let st = lock(&self.inner.state);
+            (st.requests.get(&flow).cloned(), st.sas.get(&flow).cloned())
+        };
+        runtime().spawn(async move {
+            if let Some(sas) = sas {
+                let _ = sas.cancel().await;
+            } else if let Some(req) = req {
+                let _ = req.cancel().await;
+            }
         });
     }
 }
@@ -375,6 +492,185 @@ impl MatrixAccount {
 impl Inner {
     fn client(&self) -> Option<Client> {
         lock(&self.client).clone()
+    }
+
+    /// Tell the app how the account's keys are.
+    fn security(&self, client: &Client) {
+        let e = client.encryption();
+        let recovery = match e.recovery().state() {
+            RecoveryState::Enabled => "enabled",
+            RecoveryState::Disabled => "disabled",
+            RecoveryState::Incomplete => "incomplete",
+            RecoveryState::Unknown => "unknown",
+        };
+        let verified = matches!(e.verification_state().get(), VerificationState::Verified);
+        self.app.on_event(MatrixEvent::Security {
+            recovery: recovery.into(),
+            verified,
+        });
+    }
+
+    fn verification(
+        &self,
+        flow: &str,
+        user: &str,
+        device: &str,
+        state: &str,
+        emojis: Vec<String>,
+        reason: &str,
+    ) {
+        self.app.on_event(MatrixEvent::Verification {
+            flow: flow.into(),
+            user: user.into(),
+            device: device.into(),
+            state: state.into(),
+            emojis,
+            reason: reason.into(),
+        });
+    }
+
+    /// Follow a verification request to its end, telling the app each step.
+    fn follow_request(self: &Arc<Self>, req: VerificationRequest) {
+        let flow = req.flow_id().to_string();
+        lock(&self.state).requests.insert(flow.clone(), req.clone());
+        let weak = Arc::downgrade(self);
+        runtime().spawn(async move {
+            let user = req.other_user_id().to_string();
+            let mut changes = req.changes();
+            let mut state = req.state();
+            loop {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                match &state {
+                    VerificationRequestState::Created { .. } => {
+                        inner.verification(&flow, &user, "", "waiting", Vec::new(), "");
+                    }
+                    VerificationRequestState::Requested {
+                        other_device_data, ..
+                    } => {
+                        let device = other_device_data
+                            .display_name()
+                            .unwrap_or(other_device_data.device_id().as_str())
+                            .to_string();
+                        inner.verification(&flow, &user, &device, "requested", Vec::new(), "");
+                    }
+                    VerificationRequestState::Ready { .. } => {
+                        inner.verification(&flow, &user, "", "waiting", Vec::new(), "");
+                        // who asked starts the comparing
+                        if req.we_started()
+                            && let Ok(Some(sas)) = req.start_sas().await
+                        {
+                            inner.follow_sas(sas, flow.clone());
+                            return;
+                        }
+                    }
+                    VerificationRequestState::Transitioned { verification } => {
+                        if let Verification::SasV1(sas) = verification {
+                            inner.follow_sas(sas.clone(), flow.clone());
+                        } else {
+                            let _ = req.cancel().await;
+                        }
+                        return;
+                    }
+                    VerificationRequestState::Done => {
+                        inner.verification(&flow, &user, "", "done", Vec::new(), "");
+                        lock(&inner.state).requests.remove(&flow);
+                        return;
+                    }
+                    VerificationRequestState::Cancelled(info) => {
+                        inner.verification(
+                            &flow,
+                            &user,
+                            "",
+                            "cancelled",
+                            Vec::new(),
+                            info.reason(),
+                        );
+                        lock(&inner.state).requests.remove(&flow);
+                        return;
+                    }
+                }
+                drop(inner);
+                match changes.next().await {
+                    Some(s) => state = s,
+                    None => return,
+                }
+            }
+        });
+    }
+
+    /// Comparing emojis: accept their start, show the emojis, then done or cancelled.
+    fn follow_sas(self: &Arc<Self>, sas: SasVerification, flow: String) {
+        lock(&self.state).sas.insert(flow.clone(), sas.clone());
+        let weak = Arc::downgrade(self);
+        runtime().spawn(async move {
+            let user = sas.other_user_id().to_string();
+            let device = sas
+                .other_device()
+                .display_name()
+                .unwrap_or(sas.other_device().device_id().as_str())
+                .to_string();
+            let mut changes = sas.changes();
+            let mut state = sas.state();
+            loop {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                match &state {
+                    SasState::Started { .. } if !sas.we_started() => {
+                        let _ = sas.accept().await;
+                    }
+                    SasState::KeysExchanged { .. } => {
+                        let emojis = match sas.emoji() {
+                            Some(e) => e
+                                .iter()
+                                .map(|e| format!("{} {}", e.symbol, e.description))
+                                .collect(),
+                            None => sas
+                                .decimals()
+                                .map(|(a, b, c)| vec![format!("{a} {b} {c}")])
+                                .unwrap_or_default(),
+                        };
+                        inner.verification(&flow, &user, &device, "emojis", emojis, "");
+                    }
+                    SasState::Confirmed => {
+                        inner.verification(&flow, &user, &device, "waiting", Vec::new(), "");
+                    }
+                    SasState::Done { .. } => {
+                        inner.verification(&flow, &user, &device, "done", Vec::new(), "");
+                        let mut st = lock(&inner.state);
+                        st.sas.remove(&flow);
+                        st.requests.remove(&flow);
+                        drop(st);
+                        if let Some(c) = inner.client() {
+                            inner.security(&c);
+                        }
+                        return;
+                    }
+                    SasState::Cancelled(info) => {
+                        inner.verification(
+                            &flow,
+                            &user,
+                            &device,
+                            "cancelled",
+                            Vec::new(),
+                            info.reason(),
+                        );
+                        let mut st = lock(&inner.state);
+                        st.sas.remove(&flow);
+                        st.requests.remove(&flow);
+                        return;
+                    }
+                    _ => {}
+                }
+                drop(inner);
+                match changes.next().await {
+                    Some(s) => state = s,
+                    None => return,
+                }
+            }
+        });
     }
 
     fn net(&self) -> u64 {
@@ -511,6 +807,50 @@ impl Inner {
         };
         lock(&self.state).tasks.push(watch);
 
+        // the keys: tell the app how they are, and when that changes
+        let recovery = {
+            let inner = Arc::downgrade(&self);
+            let c = client.clone();
+            let mut states = c.encryption().recovery().state_stream();
+            runtime().spawn(async move {
+                while states.next().await.is_some() {
+                    let Some(inner) = inner.upgrade() else {
+                        return;
+                    };
+                    inner.security(&c);
+                }
+            })
+        };
+        let verified = {
+            let inner = Arc::downgrade(&self);
+            let c = client.clone();
+            let mut states = c.encryption().verification_state();
+            runtime().spawn(async move {
+                while states.next().await.is_some() {
+                    let Some(inner) = inner.upgrade() else {
+                        return;
+                    };
+                    inner.security(&c);
+                }
+            })
+        };
+        lock(&self.state).tasks.extend([recovery, verified]);
+        // another device asks to verify
+        let weak = Arc::downgrade(&self);
+        client.add_event_handler(move |ev: ToDeviceKeyVerificationRequestEvent, c: Client| {
+            let weak = weak.clone();
+            async move {
+                if let Some(req) = c
+                    .encryption()
+                    .get_verification_request(&ev.sender, &ev.content.transaction_id)
+                    .await
+                    && let Some(inner) = weak.upgrade()
+                {
+                    inner.follow_request(req);
+                }
+            }
+        });
+
         self.status(NetStatus::LoggingIn);
         // the first sync: what is there (rooms, their state), then the rooms in the model
         let settings = SyncSettings::default().timeout(Duration::from_secs(30));
@@ -528,6 +868,11 @@ impl Inner {
         }
         self.status(NetStatus::Connected);
         self.rooms(&client).await;
+        client
+            .encryption()
+            .wait_for_e2ee_initialization_tasks()
+            .await;
+        self.security(&client);
         let weak = Arc::downgrade(&self);
         let c = client.clone();
         let _ = client
@@ -564,6 +909,11 @@ impl Inner {
         let client = Client::builder()
             .server_name_or_homeserver_url(&config.homeserver)
             .sqlite_store(&config.store_dir, passphrase)
+            .with_encryption_settings(EncryptionSettings {
+                auto_enable_cross_signing: true,
+                backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
+                auto_enable_backups: true,
+            })
             .handle_refresh_tokens()
             .build()
             .await

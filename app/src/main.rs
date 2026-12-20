@@ -7,6 +7,7 @@ mod app;
 mod comic;
 mod dialogs;
 mod i18n;
+mod keys;
 mod preview;
 mod settings;
 mod textview;

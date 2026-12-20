@@ -1125,3 +1125,135 @@ msgstr "{a} en {b} typen"
 
 msgid "Several people are typing"
 msgstr "Een paar mensen typen"
+
+msgid "Unknown command: /{c}"
+msgstr "Onbekend commando: /{c}"
+
+msgid "Your encrypted messages are unlocked"
+msgstr "Je versleutelde berichten zijn ontgrendeld"
+
+msgid "That recovery key did not work: {why}"
+msgstr "Die herstelsleutel werkte niet: {why}"
+
+msgid "Unlock your encrypted messages"
+msgstr "Ontgrendel je versleutelde berichten"
+
+msgid ""
+"To read encrypted messages on {name} here too, enter your recovery key or "
+"verify this device with one where you are logged in already."
+msgstr ""
+"Om versleutelde berichten op {name} ook hier te lezen: voer je herstelsleutel "
+"in, of verifieer dit apparaat met een apparaat waar je al bent aangemeld."
+
+msgid "Later"
+msgstr "Later"
+
+msgid "Use another device"
+msgstr "Ander apparaat gebruiken"
+
+msgid "Enter recovery key"
+msgstr "Herstelsleutel invoeren"
+
+msgid ""
+"The recovery key you wrote down when you set up recovery (also called "
+"security key)."
+msgstr ""
+"De herstelsleutel die je bewaarde toen je herstel instelde (ook wel "
+"beveiligingssleutel genoemd)."
+
+msgid "Unlock"
+msgstr "Ontgrendelen"
+
+msgid "Your recovery key"
+msgstr "Je herstelsleutel"
+
+msgid ""
+"Keep it somewhere safe, such as a password manager. With it you can read "
+"your encrypted messages on a new device; without it, and without another "
+"device, they are lost."
+msgstr ""
+"Bewaar hem op een veilige plek, zoals een wachtwoordbeheerder. Daarmee lees "
+"je je versleutelde berichten op een nieuw apparaat; zonder deze sleutel en "
+"zonder ander apparaat zijn ze verloren."
+
+msgid "Copy"
+msgstr "Kopiëren"
+
+msgid "I have kept it"
+msgstr "Ik heb hem bewaard"
+
+msgid "Recovery is set up: your encrypted messages are backed up."
+msgstr "Herstel is ingesteld: er is een reservekopie van je versleutelde berichten."
+
+msgid "Recovery is set up, but this device does not have the keys yet."
+msgstr "Herstel is ingesteld, maar dit apparaat heeft de sleutels nog niet."
+
+msgid "Recovery is not set up: encrypted messages are only on your devices."
+msgstr "Herstel is niet ingesteld: versleutelde berichten staan alleen op je apparaten."
+
+msgid "The state of your keys is not known yet."
+msgstr "Hoe het met je sleutels zit is nog niet bekend."
+
+msgid "This device is verified."
+msgstr "Dit apparaat is geverifieerd."
+
+msgid "This device is not verified."
+msgstr "Dit apparaat is niet geverifieerd."
+
+msgid "Encryption on {name}"
+msgstr "Versleuteling op {name}"
+
+msgid "Set up recovery"
+msgstr "Herstel instellen"
+
+msgid "The device is verified"
+msgstr "Het apparaat is geverifieerd"
+
+msgid ""
+"There is no other device to verify with yet: log in elsewhere first, or set "
+"up recovery."
+msgstr ""
+"Er is nog geen ander apparaat om mee te verifiëren: meld je eerst ergens "
+"anders aan, of stel herstel in."
+
+msgid "Verification stopped"
+msgstr "Verificatie gestopt"
+
+msgid "Verification stopped: {why}"
+msgstr "Verificatie gestopt: {why}"
+
+msgid "Verify a device?"
+msgstr "Een apparaat verifiëren?"
+
+msgid "{user} wants to verify."
+msgstr "{user} wil verifiëren."
+
+msgid "“{device}” of {user} wants to verify with this device."
+msgstr "„{device}” van {user} wil met dit apparaat verifiëren."
+
+msgid "Not now"
+msgstr "Niet nu"
+
+msgid "Verify"
+msgstr "Verifiëren"
+
+msgid "Compare the emojis"
+msgstr "Vergelijk de emoji's"
+
+msgid "Do the same emojis show on the other device, in the same order?"
+msgstr "Staan dezelfde emoji's op het andere apparaat, in dezelfde volgorde?"
+
+msgid "They differ"
+msgstr "Ze verschillen"
+
+msgid "They match"
+msgstr "Ze komen overeen"
+
+msgid "Verifying"
+msgstr "Verifiëren"
+
+msgid "Waiting for the other device…"
+msgstr "Wachten op het andere apparaat…"
+
+msgid "Encryption…"
+msgstr "Versleuteling…"

@@ -163,3 +163,162 @@ fn continuwuity() {
 fn synapse() {
     server("http://127.0.0.1:18008");
 }
+
+/// A new user on Continuwuity (with the test setup's registration token).
+fn register(url: &str, user: &str, password: &str) {
+    let post = |body: &serde_json::Value| -> serde_json::Value {
+        let out = std::process::Command::new("curl")
+            .args(["-s", "-XPOST", &format!("{url}/_matrix/client/v3/register")])
+            .args([
+                "-H",
+                "Content-Type: application/json",
+                "-d",
+                &body.to_string(),
+            ])
+            .output()
+            .expect("curl");
+        serde_json::from_slice(&out.stdout).expect("a JSON answer")
+    };
+    let first = post(&serde_json::json!({"username": user, "password": password}));
+    let session = first["session"]
+        .as_str()
+        .expect("a UIAA session")
+        .to_string();
+    let done = post(&serde_json::json!({
+        "username": user,
+        "password": password,
+        "auth": {"type": "m.login.registration_token", "token": "balloontest", "session": session},
+    }));
+    assert!(done["user_id"].is_string(), "{done}");
+}
+
+/// One device of an account: its session and what it heard.
+struct Device {
+    account: Arc<MatrixAccount>,
+    heard: Arc<Heard>,
+    store: std::path::PathBuf,
+}
+
+impl Device {
+    fn new(url: &str, user: &str, name: &str) -> Device {
+        let heard = Arc::new(Heard::default());
+        let session = Session::new(heard.clone());
+        let store =
+            std::env::temp_dir().join(format!("balloon-matrix-keys-{}-{name}", std::process::id()));
+        let account = MatrixAccount::new(
+            session,
+            MatrixConfig {
+                homeserver: url.into(),
+                name: name.into(),
+                user: user.into(),
+                password: "secret-test".into(),
+                session: String::new(),
+                store_dir: store.to_string_lossy().into(),
+                store_passphrase: "test".into(),
+                device_name: name.into(),
+            },
+            heard.clone(),
+        );
+        account.connect();
+        Device {
+            account,
+            heard,
+            store,
+        }
+    }
+
+    /// The first event f picks, waiting for it.
+    fn wait_for<T>(&self, what: &str, mut f: impl FnMut(&MatrixEvent) -> Option<T>) -> T {
+        let mut got = None;
+        wait(what, 60, || {
+            got = self.heard.account.lock().unwrap().iter().find_map(&mut f);
+            got.is_some()
+        });
+        got.unwrap()
+    }
+
+    fn security(&self) -> (String, bool) {
+        self.heard
+            .account
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                MatrixEvent::Security { recovery, verified } => Some((recovery.clone(), *verified)),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    fn verification(&self, state: &str) -> (String, Vec<String>) {
+        self.wait_for(&format!("verification {state}"), |e| match e {
+            MatrixEvent::Verification {
+                flow,
+                state: s,
+                emojis,
+                ..
+            } if s == state => Some((flow.clone(), emojis.clone())),
+            MatrixEvent::Verification {
+                state: s, reason, ..
+            } if s == "cancelled" => panic!("verification cancelled: {reason}"),
+            _ => None,
+        })
+    }
+}
+
+/// The keys: one device sets up recovery, a second verifies itself with the first by
+/// emojis, a third unlocks with the recovery key.
+#[test]
+#[ignore = "needs testenv/up.sh"]
+fn keys() {
+    let url = "http://127.0.0.1:18448";
+    let user = format!("keys{}", std::process::id());
+    register(url, &user, "secret-test");
+    let first = Device::new(url, &user, "first");
+    wait("the first device's keys", 60, || {
+        first.security().0 == "disabled"
+    });
+    first.account.enable_recovery();
+    let key = first.wait_for("the recovery key", |e| match e {
+        MatrixEvent::RecoveryKey { key } => Some(key.clone()),
+        _ => None,
+    });
+    wait("recovery set up", 60, || {
+        first.security() == ("enabled".into(), true)
+    });
+    println!("recovery key: {} words", key.split_whitespace().count());
+
+    let second = Device::new(url, &user, "second");
+    wait("the second device's keys", 60, || {
+        second.security() == ("incomplete".into(), false)
+    });
+    // the first device must know the second before it hears its request (it ignores
+    // requests from devices it does not know): it learns of it with a sync or two
+    std::thread::sleep(Duration::from_secs(8));
+    second.account.verify_self();
+    let (flow, _) = first.verification("requested");
+    first.account.verify_accept(flow);
+    let (f1, e1) = first.verification("emojis");
+    let (f2, e2) = second.verification("emojis");
+    assert_eq!(e1.len(), 7);
+    assert_eq!(e1, e2, "both devices show the same emojis");
+    first.account.verify_confirm(f1);
+    second.account.verify_confirm(f2);
+    first.verification("done");
+    second.verification("done");
+    wait("the second device verified", 60, || second.security().1);
+
+    let third = Device::new(url, &user, "third");
+    wait("the third device's keys", 60, || {
+        third.security().0 == "incomplete"
+    });
+    third.account.recover(key);
+    wait("unlocked with the key", 60, || {
+        third.security() == ("enabled".into(), true)
+    });
+    for d in [first, second, third] {
+        d.account.disconnect();
+        let _ = std::fs::remove_dir_all(&d.store);
+    }
+}

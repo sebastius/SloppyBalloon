@@ -956,6 +956,15 @@ impl Window {
             }),
         );
         add(
+            "keys",
+            &[],
+            target(|_, a, b| {
+                if let Some(id) = a.network_of(b).and_then(|n| a.config_id_of(n)) {
+                    crate::keys::keys_dialog(a, &id);
+                }
+            }),
+        );
+        add(
             "remove-network",
             &[],
             target(|_, a, b| {
@@ -1942,6 +1951,9 @@ impl Window {
             net.append(Some(&tr("Connect")), Some("win.connect"));
         }
         net.append(Some(&tr("Edit network…")), Some("win.edit-network"));
+        if app.is_matrix(network) {
+            net.append(Some(&tr("Encryption…")), Some("win.keys"));
+        }
         net.append(Some(&tr("Remove network")), Some("win.remove-network"));
         m.append_section(Some(&app.net_name(network)), &net);
         m

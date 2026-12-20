@@ -152,6 +152,13 @@ pub fn line_words(line: Line, buffer_name: String, language: String) -> Option<S
                 &[],
             ),
             "not-connected" => tr(lang, "Not connected", &[]),
+            "unknown-command" => tr(lang, "Unknown command: /{c}", &[("c", arg(a, 0))]),
+            "recovered" => tr(lang, "Your encrypted messages are unlocked", &[]),
+            "recover-failed" => tr(
+                lang,
+                "That recovery key did not work: {why}",
+                &[("why", arg(a, 0))],
+            ),
             "no-one-for-mode" => tr(lang, "Nobody to give or take that mode", &[]),
             "sent" => format!("→ {}: {}", arg(a, 0), arg(a, 1)),
             "help" => tr(

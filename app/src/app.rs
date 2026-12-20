@@ -174,6 +174,9 @@ pub struct App {
     css: gtk::CssProvider,
     /// who is typing, per buffer
     pub typing: RefCell<HashMap<u64, Vec<String>>>,
+    /// a Matrix account's keys, by its settings id; and those we asked to unlock
+    pub security: RefCell<HashMap<String, crate::keys::Security>>,
+    pub asked_keys: RefCell<std::collections::HashSet<String>>,
     pub art: Arc<ArtLibrary>,
     pub cast: Arc<Cast>,
     pub renderers: Renderers,
@@ -230,6 +233,8 @@ impl App {
             started: Cell::new(false),
             css: gtk::CssProvider::new(),
             typing: RefCell::new(HashMap::new()),
+            security: RefCell::new(HashMap::new()),
+            asked_keys: RefCell::new(std::collections::HashSet::new()),
             art,
             cast,
             renderers: Renderers::default(),
@@ -1218,6 +1223,22 @@ impl App {
                 glib::idle_add_local_once(move || crate::dialogs::lounge_login(&me, &id2));
             }
             MatrixEvent::Error { message } => eprintln!("[{id}] Matrix: {message}"),
+            MatrixEvent::Security { recovery, verified } => crate::keys::security_changed(
+                self,
+                id,
+                crate::keys::Security { recovery, verified },
+            ),
+            MatrixEvent::RecoveryKey { key } => crate::keys::show_key(self, &key),
+            MatrixEvent::Verification {
+                flow,
+                user,
+                device,
+                state,
+                emojis,
+                reason,
+            } => {
+                crate::keys::verification(self, id, &flow, &user, &device, &state, &emojis, &reason)
+            }
         }
     }
 
