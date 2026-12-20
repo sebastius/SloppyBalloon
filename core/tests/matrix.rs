@@ -135,6 +135,55 @@ fn server(url: &str) {
             .iter()
             .any(|l| l.id == mine.id && l.deleted && l.text.is_empty())
     });
+    // a thread of the bots': in a buffer of its own, where we answer too
+    let mut root = None;
+    wait("a message with a thread", 60, || {
+        root = session
+            .lines(test.id, 500)
+            .into_iter()
+            .find(|l| l.thread_replies > 0 && !l.msgid.is_empty());
+        root.is_some()
+    });
+    let root = root.unwrap();
+    let thread = account
+        .open_thread(test.id, root.msgid.clone())
+        .expect("a thread buffer");
+    assert_eq!(
+        account.open_thread(test.id, root.msgid.clone()),
+        Some(thread)
+    );
+    wait("the thread's lines", 60, || {
+        session
+            .lines(thread, 100)
+            .iter()
+            .filter(|l| !l.nick.is_empty())
+            .count()
+            >= 2
+    });
+    let info = session
+        .buffers(net)
+        .into_iter()
+        .find(|b| b.id == thread)
+        .unwrap();
+    println!("{url}: thread {:?} in {:?}", info.title, info.group);
+    assert!(info.title.starts_with("🧵"));
+    let answer = format!("in the thread {}", std::process::id());
+    account.say(thread, answer.clone(), false);
+    wait("our answer in the thread", 30, || {
+        session
+            .lines(thread, 200)
+            .iter()
+            .any(|l| l.own && l.text == answer && !l.msgid.is_empty())
+    });
+    assert!(
+        !session.lines(test.id, 500).iter().any(|l| l.text == answer),
+        "a thread's answers stay out of the room"
+    );
+    account.input(thread, "/close".into());
+    wait("the thread closed", 30, || {
+        !session.buffers(net).iter().any(|b| b.id == thread)
+    });
+
     let changed = heard
         .model
         .lock()

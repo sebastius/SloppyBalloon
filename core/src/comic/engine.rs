@@ -55,6 +55,8 @@ pub struct Balloon {
     pub deleted: bool,
     /// the reactions to it, as stickers ("🎈2")
     pub reactions: Vec<String>,
+    /// the replies in its thread, as a sticker that opens it ("💬 3")
+    pub thread: Option<Link>,
 }
 
 impl Balloon {
@@ -71,6 +73,7 @@ impl Balloon {
             edited: false,
             deleted: false,
             reactions: Vec::new(),
+            thread: None,
         }
     }
 }
@@ -448,8 +451,10 @@ impl Comic {
         self.st().tag = None;
     }
 
-    /// A message changed: new text (edited), deleted, other reactions, or the message it
-    /// answers came in (quote); its balloons are drawn again (on_panel, not new).
+    /// A message changed: new text (edited), deleted, other reactions, the message it
+    /// answers came in (quote), or replies in its thread; its balloons are drawn again
+    /// (on_panel, not new).
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &self,
         msgid: String,
@@ -458,6 +463,7 @@ impl Comic {
         deleted: bool,
         reactions: Vec<String>,
         quote: String,
+        thread: Option<Link>,
     ) {
         if msgid.is_empty() {
             return;
@@ -537,6 +543,7 @@ impl Comic {
                 (p0, b0)
             };
             st.panels[pl].balloons[bl].reactions = reactions;
+            st.panels[pl].balloons[bl].thread = thread;
             if !quote.is_empty() {
                 st.panels[p0].balloons[b0].quote = quote;
             }

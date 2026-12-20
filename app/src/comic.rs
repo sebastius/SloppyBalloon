@@ -179,6 +179,12 @@ impl ComicView {
             if let Some(me) = me.upgrade()
                 && let Some(url) = me.link_at(x, y)
             {
+                if let Some(msgid) = url.strip_prefix(crate::textview::THREAD_LINK) {
+                    if let Some(app) = me.app.upgrade() {
+                        app.open_thread(me.buffer, msgid);
+                    }
+                    return;
+                }
                 let parent = me.widget.root().and_downcast::<gtk::Window>();
                 gtk::UriLauncher::new(&url).launch(
                     parent.as_ref(),

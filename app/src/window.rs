@@ -1152,15 +1152,7 @@ impl Window {
         };
         app.seen(b);
         let kind = app.kind_of(b).unwrap_or(BufferKind::Server);
-        self.entry
-            .set_placeholder_text(Some(&if kind == BufferKind::Server {
-                trf(
-                    "Command for {name} (e.g. /join #channel)",
-                    &[("name", &app.label(b))],
-                )
-            } else {
-                trf("Message {name}", &[("name", &app.title_of(b))])
-            }));
+        self.placeholder(&app, b);
         self.input_box.set_sensitive(true);
         self.buf_menu.set_sensitive(true);
         self.page(&app, b);
@@ -1201,9 +1193,25 @@ impl Window {
         });
     }
 
+    /// What the line to type in says when empty: whom it talks to.
+    fn placeholder(&self, app: &App, b: u64) {
+        let kind = app.kind_of(b).unwrap_or(BufferKind::Server);
+        self.entry
+            .set_placeholder_text(Some(&if kind == BufferKind::Server {
+                trf(
+                    "Command for {name} (e.g. /join #channel)",
+                    &[("name", &app.label(b))],
+                )
+            } else {
+                trf("Message {name}", &[("name", &app.title_of(b))])
+            }));
+    }
+
     fn update_title(&self) {
         let Some(app) = self.app() else { return };
         let Some(b) = self.buffer.get() else { return };
+        // (a Matrix room's name can come after the room)
+        self.placeholder(&app, b);
         let Some(network) = app.network_of(b) else {
             return;
         };
@@ -2931,7 +2939,8 @@ const SHORTCUTS_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 // ---------------------------------------------------------------- testing
 
 /// For testing (SLOPPY_BALLOON_SNAPSHOT=file.png, SLOPPY_BALLOON_SHOW=#channel,
-/// SLOPPY_BALLOON_VIEW=comic|text, and SLOPPY_BALLOON_SAY=lines|to type): after a few seconds
+/// SLOPPY_BALLOON_VIEW=comic|text, SLOPPY_BALLOON_SAY=lines|to type, SLOPPY_BALLOON_THREAD=1
+/// to open a thread): after a few seconds
 /// show the channel, type, save a picture of the window and quit.
 pub fn test_hook(app: &Rc<App>) {
     let Ok(path) = std::env::var("SLOPPY_BALLOON_SNAPSHOT") else {
@@ -2969,6 +2978,15 @@ pub fn test_hook(app: &Rc<App>) {
             for line in say.split('|') {
                 app.send_input(b, line);
             }
+        }
+        // SLOPPY_BALLOON_THREAD=1: open the first thread in the buffer shown (Matrix)
+        if let (Some(b), Ok(_)) = (found, std::env::var("SLOPPY_BALLOON_THREAD"))
+            && let Some(l) = app
+                .lines(b, 1000)
+                .into_iter()
+                .find(|l| l.thread_replies > 0 && !l.msgid.is_empty())
+        {
+            app.open_thread(b, &l.msgid);
         }
         if let Ok(f) = std::env::var("SLOPPY_BALLOON_UPLOAD") {
             dialogs::test_upload(&w, &f);

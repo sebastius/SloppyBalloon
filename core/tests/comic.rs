@@ -247,6 +247,10 @@ fn changing_balloons() {
         false,
         vec!["🎈 2".into(), "👍".into()],
         String::new(),
+        Some(balloon_core::comic::engine::Link {
+            label: "💬 3".into(),
+            url: "balloon-thread:$a".into(),
+        }),
     );
     c.update(
         "$c".into(),
@@ -255,6 +259,7 @@ fn changing_balloons() {
         true,
         Vec::new(),
         String::new(),
+        None,
     );
     c.update(
         "$x".into(),
@@ -263,6 +268,7 @@ fn changing_balloons() {
         false,
         Vec::new(),
         String::new(),
+        None,
     );
     let p = c.panels();
     let of = |id: &str| {

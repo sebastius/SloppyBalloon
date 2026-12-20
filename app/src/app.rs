@@ -897,6 +897,7 @@ impl App {
                             .filter(|q| !q.text.is_empty())
                             .map(quote_of)
                             .unwrap_or_default(),
+                        thread_sticker(&line),
                     );
                 }
                 self.drain_comic(buffer);
@@ -1011,7 +1012,11 @@ impl App {
                         to,
                         quote,
                     );
-                    if line.edited || line.deleted || !line.reactions.is_empty() {
+                    if line.edited
+                        || line.deleted
+                        || !line.reactions.is_empty()
+                        || line.thread_replies > 0
+                    {
                         comic.update(
                             line.id.to_string(),
                             line.text.clone(),
@@ -1019,6 +1024,7 @@ impl App {
                             line.deleted,
                             stickers(line),
                             String::new(),
+                            thread_sticker(line),
                         );
                     }
                     self.drain_comic(buffer);
@@ -1911,6 +1917,22 @@ impl App {
     }
 
     /// The user looks at buffer now.
+    /// Show the thread of a message (Matrix) in a buffer of its own.
+    pub fn open_thread(&self, buffer: u64, msgid: &str) {
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        let opened = self
+            .backend_of(network, |b| match b {
+                Backend::Matrix(a) => a.open_thread(buffer, msgid.to_string()),
+                _ => None,
+            })
+            .flatten();
+        if let Some(b) = opened {
+            self.want_open(b);
+        }
+    }
+
     /// We type in buffer, or stopped (Matrix tells the others).
     pub fn typing(&self, buffer: u64, typing: bool) {
         let Some(network) = self.network_of(buffer) else {
@@ -2280,6 +2302,14 @@ fn stickers(line: &Line) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// The sticker of a message's thread, which opens it.
+fn thread_sticker(line: &Line) -> Option<balloon_core::comic::engine::Link> {
+    (line.thread_replies > 0 && !line.msgid.is_empty()).then(|| balloon_core::comic::engine::Link {
+        label: format!("💬 {}", line.thread_replies),
+        url: format!("{}{}", crate::textview::THREAD_LINK, line.msgid),
+    })
 }
 
 /// What an answer quotes, in short: "alice: who left the…".

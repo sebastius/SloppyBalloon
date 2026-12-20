@@ -125,6 +125,9 @@ fn fold_summary(lines: &[(Line, String)]) -> String {
     parts.join(" · ")
 }
 
+/// A link to a message's thread: this, then its id.
+pub const THREAD_LINK: &str = "balloon-thread:";
+
 pub struct TextPage {
     app: Weak<App>,
     buffer: u64,
@@ -248,6 +251,13 @@ impl TextPage {
                 return;
             }
             if let Some(url) = me.link_at(x, y) {
+                // a message's thread: shown in a buffer of its own
+                if let Some(msgid) = url.strip_prefix(THREAD_LINK) {
+                    if let Some(app) = me.app.upgrade() {
+                        app.open_thread(me.buffer, msgid);
+                    }
+                    return;
+                }
                 let parent = me.widget.root().and_downcast::<gtk::Window>();
                 gtk::UriLauncher::new(&url).launch(
                     parent.as_ref(),
@@ -886,7 +896,14 @@ impl TextPage {
         if line.thread_replies > 0 {
             let n = line.thread_replies.to_string();
             self.insert("   💬 ", &[&self.named("event")]);
-            self.insert(&trf("{n} in thread", &[("n", &n)]), &[&self.named("link")]);
+            let lt = self.tb.create_tag(None, &[]).expect("anonymous tag");
+            self.links
+                .borrow_mut()
+                .insert(lt.clone(), format!("{THREAD_LINK}{}", line.msgid));
+            self.insert(
+                &trf("{n} in thread", &[("n", &n)]),
+                &[&self.named("link"), &lt],
+            );
         }
     }
 

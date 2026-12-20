@@ -36,7 +36,7 @@ use matrix_sdk::ruma::events::room::message::{
 use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
+use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk::store::RoomLoadSettings;
 use matrix_sdk::utils::UrlOrQuery;
 use matrix_sdk::{Client, LoopCtrl, Room, RoomMemberships, SessionChange};
@@ -121,6 +121,15 @@ struct RoomState {
     tasks: Vec<JoinHandle<()>>,
 }
 
+/// A thread we show in a buffer of its own.
+struct ThreadState {
+    room: OwnedRoomId,
+    root: OwnedEventId,
+    timeline: Option<Arc<Timeline>>,
+    lines: HashMap<String, (u64, Line)>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
 #[derive(Default)]
 struct State {
     net: u64,
@@ -129,6 +138,8 @@ struct State {
     /// rooms we were told about but are no longer in: left
     gone: HashSet<OwnedRoomId>,
     tasks: Vec<JoinHandle<()>>,
+    /// threads shown, by their buffer
+    threads: HashMap<u64, ThreadState>,
     /// verifications going on, by flow id
     requests: HashMap<String, VerificationRequest>,
     sas: HashMap<String, SasVerification>,
@@ -202,6 +213,10 @@ impl MatrixAccount {
             for r in st.rooms.values_mut() {
                 v.append(&mut r.tasks);
                 r.timeline = None;
+            }
+            for t in st.threads.values_mut() {
+                v.append(&mut t.tasks);
+                t.timeline = None;
             }
             v
         };
@@ -488,6 +503,62 @@ impl MatrixAccount {
         }
     }
 
+    /// Show the thread of the message msgid (in buffer) in a buffer of its own: its id.
+    pub fn open_thread(&self, buffer: u64, msgid: String) -> Option<u64> {
+        let inner = &self.inner;
+        let root = EventId::parse(&msgid).ok()?;
+        let room = inner.room(buffer)?;
+        let rid = room.room_id().to_owned();
+        let known = lock(&inner.state)
+            .threads
+            .iter()
+            .find(|(_, t)| t.room == rid && t.root == root)
+            .map(|(b, _)| *b);
+        if known.is_some() {
+            return known;
+        }
+        let net = inner.net();
+        let buf = inner.session.edit(|e| {
+            let (group, encrypted, text) = match e.st.bufs.get(&buffer) {
+                Some(b) => (
+                    b.group.clone(),
+                    b.encrypted,
+                    b.lines
+                        .iter()
+                        .rev()
+                        .find(|l| l.msgid == msgid)
+                        .map(|l| l.text.clone())
+                        .unwrap_or_default(),
+                ),
+                None => (String::new(), false, String::new()),
+            };
+            let mut title: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if title.chars().count() > 30 {
+                title = title.chars().take(29).collect::<String>() + "…";
+            }
+            let b = e.buffer(net, &format!("{rid}/{root}"), BufferKind::Channel);
+            e.set_room(b, &format!("🧵 {title}"), &group, encrypted);
+            e.set_joined(b, true);
+            b
+        });
+        {
+            let mut st = lock(&inner.state);
+            st.by_buf.insert(buf, rid.clone());
+            st.threads.insert(
+                buf,
+                ThreadState {
+                    room: rid,
+                    root: root.clone(),
+                    timeline: None,
+                    lines: HashMap::new(),
+                    tasks: Vec::new(),
+                },
+            );
+        }
+        inner.start_thread(room, buf, root);
+        Some(buf)
+    }
+
     pub fn verify_cancel(&self, flow: String) {
         let (req, sas) = {
             let st = lock(&self.inner.state);
@@ -705,6 +776,9 @@ impl Inner {
 
     fn timeline(&self, buf: u64) -> Option<Arc<Timeline>> {
         let st = lock(&self.state);
+        if let Some(t) = st.threads.get(&buf) {
+            return t.timeline.clone();
+        }
         let id = st.by_buf.get(&buf)?;
         st.rooms.get(id)?.timeline.clone()
     }
@@ -751,6 +825,15 @@ impl Inner {
     }
 
     async fn leave(self: &Arc<Self>, buf: u64) {
+        let thread = lock(&self.state).threads.remove(&buf);
+        if let Some(t) = thread {
+            for task in t.tasks {
+                task.abort();
+            }
+            lock(&self.state).by_buf.remove(&buf);
+            self.session.edit(|e| e.remove_buffer(buf));
+            return;
+        }
         if let Some(room) = self.room(buf)
             && let Err(e) = room.leave().await
         {
@@ -1161,6 +1244,18 @@ impl Inner {
                 }
             });
         }
+        // threads shown, followed again after a reconnect
+        let idle: Vec<(u64, OwnedRoomId, OwnedEventId)> = lock(&self.state)
+            .threads
+            .iter()
+            .filter(|(_, t)| t.tasks.is_empty())
+            .map(|(b, t)| (*b, t.room.clone(), t.root.clone()))
+            .collect();
+        for (buf, rid, root) in idle {
+            if let Some(room) = client.get_room(&rid) {
+                self.start_thread(room, buf, root);
+            }
+        }
         // rooms we are no longer in
         let left: Vec<(OwnedRoomId, u64)> = {
             let st = lock(&self.state);
@@ -1189,11 +1284,20 @@ impl Inner {
         }
     }
 
+    /// A thread's timeline (and the room's members) into its buffer.
+    fn start_thread(self: &Arc<Self>, room: Room, buf: u64, root: OwnedEventId) {
+        let inner = self.clone();
+        let task = runtime().spawn(async move { inner.follow(room, buf, Some(root)).await });
+        if let Some(t) = lock(&self.state).threads.get_mut(&buf) {
+            t.tasks.push(task);
+        }
+    }
+
     /// A room's timeline, members and typing, kept up to date by tasks of its own.
     fn start_room(self: &Arc<Self>, room: Room, buf: u64) {
         let inner = self.clone();
         let r = room.clone();
-        let timeline = runtime().spawn(async move { inner.follow(r, buf).await });
+        let timeline = runtime().spawn(async move { inner.follow(r, buf, None).await });
         let inner = Arc::downgrade(self);
         let typing = runtime().spawn(async move {
             let (_guard, mut rx) = room.subscribe_to_typing_notifications();
@@ -1218,15 +1322,15 @@ impl Inner {
         }
     }
 
-    async fn follow(self: Arc<Self>, room: Room, buf: u64) {
-        let tl = match room
-            .timeline_builder()
-            .with_focus(TimelineFocus::Live {
+    /// Follow a room's timeline (without its threads), or one thread's, into buf.
+    async fn follow(self: Arc<Self>, room: Room, buf: u64, thread: Option<OwnedEventId>) {
+        let focus = match thread {
+            Some(thread_id) => TimelineFocus::Thread { thread_id },
+            None => TimelineFocus::Live {
                 hide_threaded_events: true,
-            })
-            .build()
-            .await
-        {
+            },
+        };
+        let tl = match room.timeline_builder().with_focus(focus).build().await {
             Ok(t) => Arc::new(t),
             Err(e) => {
                 self.failed(buf, &e.to_string());
@@ -1235,7 +1339,9 @@ impl Inner {
         };
         {
             let mut st = lock(&self.state);
-            if let Some(rs) = st.rooms.values_mut().find(|r| r.buf == buf) {
+            if let Some(t) = st.threads.get_mut(&buf) {
+                t.timeline = Some(tl.clone());
+            } else if let Some(rs) = st.rooms.values_mut().find(|r| r.buf == buf) {
                 rs.timeline = Some(tl.clone());
             }
         }
@@ -1295,9 +1401,21 @@ impl Inner {
         line.history = history;
         let uid = item.unique_id().0.clone();
         let rid = room.room_id().to_owned();
+        // what buf showed of each item: a thread's own, or the room's
+        let keep = |uid: String, v: (u64, Line)| {
+            let mut st = lock(&self.state);
+            if let Some(t) = st.threads.get_mut(&buf) {
+                t.lines.insert(uid, v);
+            } else if let Some(r) = st.rooms.get_mut(&rid) {
+                r.lines.insert(uid, v);
+            }
+        };
         let known = {
             let st = lock(&self.state);
-            st.rooms.get(&rid).and_then(|r| r.lines.get(&uid).cloned())
+            match st.threads.get(&buf) {
+                Some(t) => t.lines.get(&uid).cloned(),
+                None => st.rooms.get(&rid).and_then(|r| r.lines.get(&uid).cloned()),
+            }
         };
         match known {
             Some((id, old)) => {
@@ -1318,10 +1436,8 @@ impl Inner {
                         new = Some(l.clone());
                     });
                 });
-                if let Some(n) = new
-                    && let Some(r) = lock(&self.state).rooms.get_mut(&rid)
-                {
-                    r.lines.insert(uid, (id, n));
+                if let Some(n) = new {
+                    keep(uid, (id, n));
                 }
             }
             None => {
@@ -1329,10 +1445,8 @@ impl Inner {
                     e.add_line(buf, line);
                     e.st.bufs.get(&buf).and_then(|b| b.lines.back().cloned())
                 });
-                if let Some(l) = added
-                    && let Some(r) = lock(&self.state).rooms.get_mut(&rid)
-                {
-                    r.lines.insert(uid, (l.id, l));
+                if let Some(l) = added {
+                    keep(uid, (l.id, l));
                 }
             }
         }

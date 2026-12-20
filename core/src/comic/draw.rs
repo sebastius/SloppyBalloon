@@ -542,11 +542,17 @@ impl Renderer {
         if b.edited && !b.deleted {
             self.letter(cv, &sm, "*", o.x + o.w - 7.0, o.y + 1.0, self.ink);
         }
-        if b.reactions.is_empty() || b.deleted {
+        if (b.reactions.is_empty() && b.thread.is_none()) || b.deleted {
             return;
         }
         let h = sm.line_h + 1.0;
-        let widths: Vec<f64> = b.reactions.iter().map(|r| sm.width(r) + 6.0).collect();
+        // the reactions, then the thread's sticker (which opens it)
+        let mut stickers: Vec<(&str, Option<&str>)> =
+            b.reactions.iter().map(|r| (r.as_str(), None)).collect();
+        if let Some(t) = &b.thread {
+            stickers.push((t.label.as_str(), Some(t.url.as_str())));
+        }
+        let widths: Vec<f64> = stickers.iter().map(|(r, _)| sm.width(r) + 6.0).collect();
         let total: f64 = widths.iter().sum::<f64>() + 2.0 * (widths.len() as f64 - 1.0);
         let mut x = clamp(
             o.x + o.w - total + 4.0,
@@ -554,10 +560,19 @@ impl Renderer {
             g::PW - g::BORDER - 1.0 - total,
         );
         let y = o.y + o.h - h / 2.0;
-        for (r, w) in b.reactions.iter().zip(widths) {
+        for ((r, url), w) in stickers.into_iter().zip(widths) {
             cv.fill(rounded_rect(x, y, w, h, h / 2.0), self.paper);
             cv.stroke(rounded_rect(x, y, w, h, h / 2.0), self.ink, &stroke(0.6));
             self.letter(cv, &sm, r, x + 3.0, y + 0.5, self.ink);
+            if let Some(url) = url {
+                cv.links.push(LinkArea {
+                    x,
+                    y,
+                    w,
+                    h,
+                    url: url.to_string(),
+                });
+            }
             x += w + 2.0;
         }
     }
