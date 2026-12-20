@@ -17,7 +17,13 @@
   .button { display: inline-block; background: var(--accent); color: #fff; text-decoration: none;
             padding: 10px 22px; border-radius: 999px; font-weight: bold; margin: 8px 12px 8px 0; }
   .button.secondary { background: var(--card); color: inherit; }
-  pre { background: var(--card); padding: 12px 14px; border-radius: 10px; overflow-x: auto; font-size: .9em; }
+  pre { background: var(--card); padding: 12px 14px; border-radius: 10px; overflow-x: auto; font-size: .9em; margin: 0; }
+  .command { display: flex; gap: 8px; align-items: stretch; margin: 1em 0; }
+  .command pre { flex: 1; }
+  .copy { font: inherit; font-size: .9em; font-weight: bold; border: 0; border-radius: 10px; padding: 0 16px;
+          background: var(--card); color: inherit; cursor: pointer; }
+  .copy:hover { background: rgba(127,127,127,.2); }
+  .copy.done { background: var(--accent); color: #fff; }
   .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 28px; }
   .shots img { width: 100%; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.18); }
   .note { background: var(--card); padding: 12px 16px; border-radius: 10px; font-size: .95em; }
@@ -32,7 +38,8 @@
     <div>
       <h1>Sloppy Balloon</h1>
       <p class="lead">An IRC client for GNOME that can show every channel as a comic strip, the way
-        Microsoft Comic Chat did in 1996. Version @VERSION@.</p>
+        Microsoft Comic Chat did in 1996. Version @VERSION@
+        (<a href="https://github.com/sebastius/SloppyBalloon/releases/tag/v@VERSION@">what's new</a>).</p>
     </div>
   </header>
 
@@ -43,12 +50,19 @@
   <a class="button secondary" href="https://github.com/sebastius/SloppyBalloon/releases/latest">Download a bundle</a>
 
   <p>Or in a terminal:</p>
-  <pre>flatpak install --user https://sebastius.github.io/SloppyBalloon/@APP@.flatpakref</pre>
+  <div class="command">
+    <pre id="install">flatpak install --user https://sebastius.github.io/SloppyBalloon/@APP@.flatpakref</pre>
+    <button class="copy" type="button" data-copy="install">Copy</button>
+  </div>
   <p>That adds this site as a Flatpak repository called <code>sloppy-balloon</code> (signed with
     <a href="sloppy-balloon.gpg">this key</a>) and the GNOME runtime from Flathub if you don't have
     it yet. Update with <code>flatpak update</code>; remove with
     <code>flatpak uninstall @APP@</code>. There are builds for x86_64 (most PCs) and aarch64 (ARM);
     Flatpak picks the right one.</p>
+  <p>What changed in version @VERSION@ is in its
+    <a href="https://github.com/sebastius/SloppyBalloon/releases/tag/v@VERSION@">release notes</a>;
+    the earlier versions are in <a href="https://github.com/sebastius/SloppyBalloon/releases">all
+    releases</a>.</p>
 
   <div class="shots">
     <img src="https://raw.githubusercontent.com/sebastius/SloppyBalloon/main/docs/screenshot-comic-light.png" alt="A channel as a comic strip">
@@ -67,5 +81,25 @@
     under the MIT licence. "Microsoft" and "Comic Chat" are trademarks of Microsoft Corporation; this
     is an independent fan project, not affiliated with or endorsed by Microsoft.</footer>
 </main>
+<script>
+  for (const b of document.querySelectorAll("button.copy")) {
+    b.addEventListener("click", async () => {
+      const text = document.getElementById(b.dataset.copy).textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        // no clipboard (an old browser, or not https): select it to copy by hand
+        const r = document.createRange();
+        r.selectNodeContents(document.getElementById(b.dataset.copy));
+        getSelection().removeAllRanges();
+        getSelection().addRange(r);
+        return;
+      }
+      b.textContent = "Copied";
+      b.classList.add("done");
+      setTimeout(() => { b.textContent = "Copy"; b.classList.remove("done"); }, 2000);
+    });
+  }
+</script>
 </body>
 </html>
