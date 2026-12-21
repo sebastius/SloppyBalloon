@@ -10,6 +10,7 @@ mod i18n;
 mod keys;
 mod message;
 mod preview;
+mod rooms;
 mod settings;
 mod textview;
 mod theme;

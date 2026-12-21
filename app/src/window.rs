@@ -1032,10 +1032,25 @@ impl Window {
             }),
         );
         add(
+            "new-room",
+            &[],
+            target(|_, a, b| {
+                if let Some(id) = a.network_of(b).and_then(|n| a.config_id_of(n)) {
+                    crate::rooms::new_room_dialog(a, &id);
+                }
+            }),
+        );
+        add(
             "join",
             &[],
             target(|w, a, b| {
                 let Some(n) = a.network_of(b) else { return };
+                if a.is_matrix(n) {
+                    if let Some(id) = a.config_id_of(n) {
+                        crate::rooms::find_dialog(a, &id);
+                    }
+                    return;
+                }
                 let a2 = Rc::downgrade(a);
                 dialogs::ask(
                     &w.win,
@@ -2089,7 +2104,12 @@ impl Window {
             return m;
         };
         let net = gio::Menu::new();
-        net.append(Some(&tr("Join a channel…")), Some("win.join"));
+        if app.is_matrix(network) {
+            net.append(Some(&tr("Find a room…")), Some("win.join"));
+            net.append(Some(&tr("New room…")), Some("win.new-room"));
+        } else {
+            net.append(Some(&tr("Join a channel…")), Some("win.join"));
+        }
         if app.is_connected(network) {
             net.append(Some(&tr("Disconnect")), Some("win.disconnect"));
         } else {
@@ -3146,6 +3166,13 @@ pub fn test_hook(app: &Rc<App>) {
         }
         // SLOPPY_BALLOON_MESSAGE=menu|reply:text|edit:text|react:key|delete: act on the last
         // message in the buffer shown (edit, delete: the last one of ours)
+        // SLOPPY_BALLOON_CREATE=name: make a private, encrypted room (Matrix)
+        if let (Some(b), Ok(name)) = (found, std::env::var("SLOPPY_BALLOON_CREATE"))
+            && let Some(id) = app.network_of(b).and_then(|n| app.config_id_of(n))
+            && let Some(crate::app::Backend::Matrix(a)) = app.backends.borrow().get(&id)
+        {
+            a.create_room(name, "Made by a test".into(), false, true);
+        }
         // SLOPPY_BALLOON_INVITE=accept|decline: the invitation shown (Matrix)
         if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_INVITE")) {
             if m == "accept" {

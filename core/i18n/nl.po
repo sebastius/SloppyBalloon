@@ -1316,3 +1316,60 @@ msgstr "{nick} nodigt je uit voor {room}"
 
 msgid "You are invited. Join to see the room; close it to decline."
 msgstr "Je bent uitgenodigd. Doe mee om de kamer te zien; sluit hem om af te slaan."
+
+msgid "Find a room"
+msgstr "Kamer zoeken"
+
+msgid "Find a room…"
+msgstr "Kamer zoeken…"
+
+msgid "New room…"
+msgstr "Nieuwe kamer…"
+
+msgid "New room"
+msgstr "Nieuwe kamer"
+
+msgid "Name, topic, or an address like #room:server"
+msgstr "Naam, onderwerp, of een adres als #kamer:server"
+
+msgid "Your server"
+msgstr "Je eigen server"
+
+msgid "The server whose room directory to search, e.g. matrix.org"
+msgstr "De server in wiens kamerlijst je zoekt, bijvoorbeeld matrix.org"
+
+msgid "Searching…"
+msgstr "Zoeken…"
+
+msgid "People in the room"
+msgstr "Mensen in de kamer"
+
+msgid "Join by its address"
+msgstr "Meedoen via het adres"
+
+msgid "No rooms found"
+msgstr "Geen kamers gevonden"
+
+msgid "Try other words, or the directory of another server."
+msgstr "Probeer andere woorden, of de kamerlijst van een andere server."
+
+msgid "The directory could not be searched"
+msgstr "De kamerlijst kon niet worden doorzocht"
+
+msgid "Topic"
+msgstr "Onderwerp"
+
+msgid "Public"
+msgstr "Openbaar"
+
+msgid "In the room directory, and anyone can join. Otherwise by invitation only."
+msgstr "In de kamerlijst, en iedereen kan meedoen. Anders alleen op uitnodiging."
+
+msgid "Encrypted"
+msgstr "Versleuteld"
+
+msgid "Only the people in the room can read it. This cannot be turned off later."
+msgstr "Alleen de mensen in de kamer kunnen meelezen. Dit kan later niet meer uit."
+
+msgid "Create"
+msgstr "Maken"

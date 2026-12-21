@@ -67,6 +67,8 @@ outlines, so it stays sharp at any size and on HiDPI screens.
   comparing emoji; messages that cannot be decrypted (yet) say so.
 - Spaces in the channel list, each with its rooms; direct messages under Conversations.
 - Invitations show under Invitations, with a notification: join, or close one to decline.
+- Find a room in your server's room directory (or another server's), join one by its address,
+  or make a new one, public or by invitation, encrypted or not.
 - Edits redraw the balloon with a small `*`, deleted messages are scribbled out, replies get a
   short quote above the balloon, reactions become stickers with their counts.
 - Right-click (or long-press) a message or balloon to answer it, in a thread too, react to it,
@@ -194,6 +196,8 @@ app/                the GTK app, on the core:
   src/textview.rs   the text view;  src/comic.rs  the comic view and the character picker
   src/dialogs.rs    preferences, network editor, whois, bans, kick/ban, uploads
   src/keys.rs       Matrix encryption: recovery key and verification
+  src/message.rs    the message menu: answer, react, change, delete
+  src/rooms.rs      Matrix: find a room in a directory, make a new one
 data/               art, fonts, hyphenation patterns, icons, desktop files
 testenv/            a test setup: two IRC networks with services, The Lounge, two Matrix
                     servers and bots

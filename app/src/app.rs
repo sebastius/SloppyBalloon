@@ -792,7 +792,9 @@ impl App {
             ModelEvent::BufferChanged { buffer } => {
                 let id = buffer.id;
                 let renamed;
+                let mut retitled = false;
                 if let Some(b) = self.bufs.borrow_mut().get_mut(&id) {
+                    retitled = !b.info.title.is_empty() && b.info.title != buffer.title;
                     // also a new group or title (Matrix): the order changes
                     renamed = b.info.name != buffer.name
                         || b.info.joined != buffer.joined
@@ -808,6 +810,13 @@ impl App {
                     }
                     self.add_buf(buffer);
                     renamed = true;
+                }
+                // a room's new name: its comic's title panel too
+                if retitled && self.comics.borrow().contains_key(&id) {
+                    self.replay(id);
+                    if let Some(w) = &win {
+                        w.buffer_rewritten(id);
+                    }
                 }
                 if let Some(win) = win {
                     if renamed {
@@ -1282,6 +1291,11 @@ impl App {
                     self.relook(&nick, &got);
                 }
             }
+            MatrixEvent::RoomsFound {
+                search,
+                rooms,
+                error,
+            } => crate::rooms::found(id, &search, &rooms, &error),
             MatrixEvent::Invited {
                 buffer,
                 room,

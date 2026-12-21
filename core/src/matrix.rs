@@ -29,7 +29,12 @@ use matrix_sdk::encryption::verification::{
 };
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings, VerificationState};
 use matrix_sdk::room::edit::EditedContent;
+use matrix_sdk::ruma::api::client::directory::get_public_rooms_filtered;
+use matrix_sdk::ruma::api::client::room::{Visibility, create_room};
+use matrix_sdk::ruma::directory::Filter;
+use matrix_sdk::ruma::events::InitialStateEvent;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
+use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::room::message::{
     MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
 };
@@ -101,6 +106,12 @@ pub enum MatrixEvent {
         nick: String,
         character: String,
     },
+    /// What find_rooms found for search (error: why it found nothing).
+    RoomsFound {
+        search: String,
+        rooms: Vec<PublicRoom>,
+        error: String,
+    },
     /// We were invited to a room: its buffer (under the group "invites") shows it until we
     /// join (accept_invite) or close it (declines).
     Invited {
@@ -123,6 +134,16 @@ pub enum MatrixEvent {
         emojis: Vec<String>,
         reason: String,
     },
+}
+
+/// A room in a server's room directory.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PublicRoom {
+    /// What to join it by: its address (#room:server) if it has one, else its id.
+    pub address: String,
+    pub name: String,
+    pub topic: String,
+    pub members: u64,
 }
 
 #[uniffi::export(with_foreign)]
@@ -604,6 +625,65 @@ impl MatrixAccount {
         Some(buf)
     }
 
+    /// Look in the room directory of server ("": our own) for rooms matching search
+    /// (everything when empty): RoomsFound.
+    pub fn find_rooms(&self, search: String, server: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let found = inner.find_rooms(&search, &server).await;
+            let (rooms, error) = match found {
+                Ok(r) => (r, String::new()),
+                Err(e) => (Vec::new(), e),
+            };
+            inner.app.on_event(MatrixEvent::RoomsFound {
+                search,
+                rooms,
+                error,
+            });
+        });
+    }
+
+    /// Join a room by its address or id, and show it.
+    pub fn join_room(&self, address: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let buf = inner.server_buf();
+            inner.join(buf, &address).await
+        });
+    }
+
+    /// Make a room (public: in the directory, anyone may join; else by invitation) and
+    /// show it.
+    pub fn create_room(&self, name: String, topic: String, public: bool, encrypted: bool) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let Some(client) = inner.client() else {
+                return;
+            };
+            let mut req = create_room::v3::Request::new();
+            req.name = Some(name).filter(|n| !n.trim().is_empty());
+            req.topic = Some(topic).filter(|t| !t.trim().is_empty());
+            if public {
+                req.visibility = Visibility::Public;
+                req.preset = Some(create_room::v3::RoomPreset::PublicChat);
+            } else {
+                req.preset = Some(create_room::v3::RoomPreset::PrivateChat);
+            }
+            if encrypted {
+                let ev = InitialStateEvent::with_empty_state_key(
+                    RoomEncryptionEventContent::with_recommended_defaults(),
+                );
+                if let Ok(raw) = Raw::new(&ev) {
+                    req.initial_state.push(raw.cast_unchecked());
+                }
+            }
+            match client.create_room(req).await {
+                Ok(room) => inner.show_when_joined(room.room_id()),
+                Err(e) => inner.failed(inner.server_buf(), &e.to_string()),
+            }
+        });
+    }
+
     /// Join the room of the invitation shown in buffer.
     pub fn accept_invite(&self, buffer: u64) {
         let inner = self.inner.clone();
@@ -901,7 +981,10 @@ impl Inner {
             return;
         };
         let r = match matrix_sdk::ruma::OwnedRoomOrAliasId::try_from(what) {
-            Ok(id) => client.join_room_by_id_or_alias(&id, &[]).await.map(|_| ()),
+            Ok(id) => client
+                .join_room_by_id_or_alias(&id, &[])
+                .await
+                .map(|room| self.show_when_joined(room.room_id())),
             Err(e) => {
                 self.failed(buf, &e.to_string());
                 return;
@@ -910,6 +993,59 @@ impl Inner {
         if let Err(e) = r {
             self.failed(buf, &e.to_string());
         }
+    }
+
+    /// Show the room once it has its buffer (now, if it has one already).
+    fn show_when_joined(&self, id: &RoomId) {
+        let buf = {
+            let mut st = lock(&self.state);
+            let b = st.rooms.get(id).map(|r| r.buf);
+            if b.is_none() {
+                st.accepting.insert(id.to_owned());
+            }
+            b
+        };
+        if let Some(buffer) = buf {
+            self.session
+                .edit(|e| e.emit(ModelEvent::WantOpen { buffer }));
+        }
+    }
+
+    async fn find_rooms(&self, search: &str, server: &str) -> Result<Vec<PublicRoom>, String> {
+        let client = self.client().ok_or("not connected")?;
+        let mut req = get_public_rooms_filtered::v3::Request::new();
+        let mut filter = Filter::new();
+        filter.generic_search_term = Some(search.trim().to_string()).filter(|s| !s.is_empty());
+        req.filter = filter;
+        req.limit = Some(50u32.into());
+        if !server.trim().is_empty() {
+            req.server = Some(
+                matrix_sdk::ruma::OwnedServerName::try_from(server.trim())
+                    .map_err(|e| e.to_string())?,
+            );
+        }
+        let res = client
+            .public_rooms_filtered(req)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(res
+            .chunk
+            .into_iter()
+            .map(|r| PublicRoom {
+                address: r
+                    .canonical_alias
+                    .as_ref()
+                    .map(|a| a.to_string())
+                    .unwrap_or_else(|| r.room_id.to_string()),
+                name: r
+                    .name
+                    .clone()
+                    .or_else(|| r.canonical_alias.as_ref().map(|a| a.to_string()))
+                    .unwrap_or_else(|| r.room_id.to_string()),
+                topic: r.topic.unwrap_or_default(),
+                members: u64::from(r.num_joined_members),
+            })
+            .collect())
     }
 
     async fn leave(self: &Arc<Self>, buf: u64) {
