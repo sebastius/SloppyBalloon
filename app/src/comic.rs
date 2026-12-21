@@ -7,7 +7,9 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use adw::prelude::*;
-use balloon_core::comic::draw::{ComicRenderer, ComicTheme, ComicWords, Drawing, LinkArea};
+use balloon_core::comic::draw::{
+    ComicRenderer, ComicTheme, ComicWords, Drawing, LinkArea, MESSAGE_LINK,
+};
 use balloon_core::comic::engine::Panel;
 use gtk::{cairo, glib};
 
@@ -178,6 +180,7 @@ impl ComicView {
         click.connect_released(move |_, _n, x, y| {
             if let Some(me) = me.upgrade()
                 && let Some(url) = me.link_at(x, y)
+                && !url.starts_with(MESSAGE_LINK)
             {
                 if let Some(msgid) = url.strip_prefix(crate::textview::THREAD_LINK) {
                     if let Some(app) = me.app.upgrade() {
@@ -194,11 +197,24 @@ impl ComicView {
             }
         });
         self.area.add_controller(click);
+        let (me, me2) = (Rc::downgrade(self), Rc::downgrade(self));
+        crate::message::attach(
+            self.area.upcast_ref(),
+            move || me.upgrade()?.app.upgrade()?.window(),
+            move |x, y| {
+                let me = me2.upgrade()?;
+                let msgid = me.message_at(x, y)?;
+                Some((me.buffer, me.app.upgrade()?.line_of(me.buffer, &msgid)?))
+            },
+        );
         let motion = gtk::EventControllerMotion::new();
         let me = Rc::downgrade(self);
         motion.connect_motion(move |_, x, y| {
             if let Some(me) = me.upgrade() {
-                let c = if me.link_at(x, y).is_some() {
+                let c = if me
+                    .link_at(x, y)
+                    .is_some_and(|u| !u.starts_with(MESSAGE_LINK))
+                {
                     "pointer"
                 } else {
                     "default"
@@ -295,6 +311,17 @@ impl ComicView {
 
     /// The link or picture under (x, y) in the area.
     fn link_at(&self, x: f64, y: f64) -> Option<String> {
+        self.area_at(x, y, |_| true)
+    }
+
+    /// The message whose balloon is at (x, y).
+    fn message_at(&self, x: f64, y: f64) -> Option<String> {
+        self.area_at(x, y, |u| u.starts_with(MESSAGE_LINK))
+            .map(|u| u[MESSAGE_LINK.len()..].to_string())
+    }
+
+    /// The first link area at (x, y) whose url passes want.
+    fn area_at(&self, x: f64, y: f64, want: impl Fn(&str) -> bool) -> Option<String> {
         let y = y + self.adj.value();
         let panels = self.panels();
         let panels = panels.borrow();
@@ -307,7 +334,8 @@ impl ComicView {
                 return links.get(&p.seq).and_then(|ls| {
                     ls.iter()
                         .find(|l| {
-                            l.x - 2.0 <= u
+                            want(&l.url)
+                                && l.x - 2.0 <= u
                                 && u <= l.x + l.w + 2.0
                                 && l.y - 2.0 <= v
                                 && v <= l.y + l.h + 2.0

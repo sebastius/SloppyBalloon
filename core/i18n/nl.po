@@ -1277,3 +1277,33 @@ msgstr "Anderen laten zien dat je aan het typen bent"
 
 msgid "Matrix"
 msgstr "Matrix"
+
+msgid "Answer"
+msgstr "Antwoorden"
+
+msgid "Answer in a thread"
+msgstr "Antwoorden in een thread"
+
+msgid "Copy text"
+msgstr "Tekst kopiëren"
+
+msgid "Delete…"
+msgstr "Verwijderen…"
+
+msgid "Other reaction"
+msgstr "Andere reactie"
+
+msgid "Delete this message?"
+msgstr "Dit bericht verwijderen?"
+
+msgid "It is deleted for everyone in the room."
+msgstr "Het wordt voor iedereen in de kamer verwijderd."
+
+msgid "Delete"
+msgstr "Verwijderen"
+
+msgid "Answering {nick}:"
+msgstr "Antwoord aan {nick}:"
+
+msgid "Changing your message (Escape to stop)"
+msgstr "Je bericht bewerken (Escape om te stoppen)"

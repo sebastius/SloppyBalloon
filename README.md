@@ -68,6 +68,8 @@ outlines, so it stays sharp at any size and on HiDPI screens.
 - Spaces in the channel list, each with its rooms; direct messages under Conversations.
 - Edits redraw the balloon with a small `*`, deleted messages are scribbled out, replies get a
   short quote above the balloon, reactions become stickers with their counts.
+- Right-click (or long-press) a message or balloon to answer it, in a thread too, react to it,
+  or change or delete your own.
 - Threads open as a comic of their own; the root balloon shows how many replies there are.
 - Who is typing shows under the comic (sending your own typing can be turned off).
 - The character you appear as is kept in your Matrix profile, so others see you as you chose.

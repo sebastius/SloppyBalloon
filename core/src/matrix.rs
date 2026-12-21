@@ -1411,14 +1411,20 @@ impl Inner {
         let me = room.own_user_id().to_owned();
         self.session
             .edit(|e| e.emit(ModelEvent::HistoryBegin { buffer: buf }));
+        let mut rewritten = false;
         for item in items.iter() {
-            self.show(&room, buf, item, &me, true);
+            rewritten |= self.show(&room, buf, item, &me, true);
             fetch_reply(&tl, item);
         }
-        self.session
-            .edit(|e| e.emit(ModelEvent::HistoryEnd { buffer: buf }));
+        self.session.edit(|e| {
+            e.emit(ModelEvent::HistoryEnd { buffer: buf });
+            if rewritten {
+                e.emit(ModelEvent::Rewritten { buffer: buf });
+            }
+        });
         while let Some(diffs) = stream.next().await {
             let mut members_changed = false;
+            let mut rewritten = false;
             for diff in diffs {
                 let items: Vec<Arc<TimelineItem>> = match diff {
                     VectorDiff::Append { values } => values.into_iter().collect(),
@@ -1439,9 +1445,13 @@ impl Inner {
                     }) {
                         members_changed = true;
                     }
-                    self.show(&room, buf, &item, &me, false);
+                    rewritten |= self.show(&room, buf, &item, &me, false);
                     fetch_reply(&tl, &item);
                 }
+            }
+            if rewritten {
+                self.session
+                    .edit(|e| e.emit(ModelEvent::Rewritten { buffer: buf }));
             }
             if members_changed {
                 self.members(&room, buf).await;
@@ -1449,13 +1459,14 @@ impl Inner {
         }
     }
 
-    /// A timeline item as a line: added if new, changed if it was there.
-    fn show(&self, room: &Room, buf: u64, item: &TimelineItem, me: &UserId, history: bool) {
+    /// A timeline item as a line: added if new, changed if it was there. true: it went in
+    /// between lines that were there (older history, a gap filled), not at the end.
+    fn show(&self, room: &Room, buf: u64, item: &TimelineItem, me: &UserId, history: bool) -> bool {
         let Some(ev) = item.as_event() else {
-            return;
+            return false;
         };
         let Some(mut line) = line_of(ev, me) else {
-            return;
+            return false;
         };
         line.history = history;
         if matches!(
@@ -1489,7 +1500,7 @@ impl Inner {
                 cmp.history = old.history;
                 cmp.time = old.time;
                 if cmp == old {
-                    return;
+                    return false;
                 }
                 let mut new = None;
                 self.session.edit(|e| {
@@ -1504,15 +1515,30 @@ impl Inner {
                 if let Some(n) = new {
                     keep(uid, (id, n));
                 }
+                false
             }
             None => {
-                let added = self.session.edit(|e| {
-                    e.add_line(buf, line);
-                    e.st.bufs.get(&buf).and_then(|b| b.lines.back().cloned())
+                let (added, between) = self.session.edit(|e| {
+                    let last =
+                        e.st.bufs
+                            .get(&buf)
+                            .and_then(|b| b.lines.back())
+                            .map(|l| l.time);
+                    if last.is_some_and(|t| line.time < t) {
+                        line.history = true;
+                        (e.insert_line(buf, line), true)
+                    } else {
+                        e.add_line(buf, line);
+                        (
+                            e.st.bufs.get(&buf).and_then(|b| b.lines.back().cloned()),
+                            false,
+                        )
+                    }
                 });
                 if let Some(l) = added {
                     keep(uid, (l.id, l));
                 }
+                between
             }
         }
     }

@@ -41,6 +41,8 @@ const MAX_MENTIONS: usize = 200;
 const STATUS_IDS: u64 = 1 << 60;
 
 const CSS: &str = "
+.balloon-reaction { font-size: 1.25em; min-width: 34px; padding: 2px; }
+.balloon-reacted { background: alpha(@accent_bg_color, 0.25); }
 .balloon-typing-cloud { border: 1px solid alpha(currentColor, 0.45); border-radius: 99px;
                         padding: 0 6px; margin-left: -6px; font-weight: bold;
                         background-color: @view_bg_color; }
@@ -875,6 +877,12 @@ impl App {
                 }
             }
             ModelEvent::HistoryEnd { .. } => {}
+            ModelEvent::Rewritten { buffer } => {
+                self.replay(buffer);
+                if let Some(w) = &win {
+                    w.buffer_rewritten(buffer);
+                }
+            }
             // Matrix: edits, reactions, deletions; who is typing (shown in a later step)
             ModelEvent::LineChanged { buffer, line } => {
                 if let Some(w) = &win {
@@ -1975,6 +1983,46 @@ impl App {
         if let Some(b) = opened {
             self.want_open(b);
         }
+    }
+
+    /// The Matrix account of buffer, if it is one.
+    fn matrix_of<R>(&self, buffer: u64, f: impl FnOnce(&MatrixAccount) -> R) -> Option<R> {
+        let network = self.network_of(buffer)?;
+        self.backend_of(network, |b| match b {
+            Backend::Matrix(a) => Some(f(a)),
+            _ => None,
+        })
+        .flatten()
+    }
+
+    /// The messages of buffer can be answered, changed and reacted to (Matrix).
+    pub fn acts_on_messages(&self, buffer: u64) -> bool {
+        self.matrix_of(buffer, |_| ()).is_some()
+    }
+
+    /// The line of buffer with the backend's id msgid, if it is still there.
+    pub fn line_of(&self, buffer: u64, msgid: &str) -> Option<Line> {
+        self.lines(buffer, 5000)
+            .into_iter()
+            .rev()
+            .find(|l| l.msgid == msgid)
+    }
+
+    pub fn reply(&self, buffer: u64, msgid: &str, text: &str) {
+        self.matrix_of(buffer, |a| a.reply(buffer, msgid.into(), text.into()));
+    }
+
+    pub fn edit(&self, buffer: u64, msgid: &str, text: &str) {
+        self.matrix_of(buffer, |a| a.edit(buffer, msgid.into(), text.into()));
+    }
+
+    pub fn delete(&self, buffer: u64, msgid: &str) {
+        self.matrix_of(buffer, |a| a.delete(buffer, msgid.into()));
+    }
+
+    /// React with key (an emoji), or take that reaction back.
+    pub fn react(&self, buffer: u64, msgid: &str, key: &str) {
+        self.matrix_of(buffer, |a| a.react(buffer, msgid.into(), key.into()));
     }
 
     /// We type in buffer, or stopped (Matrix tells the others).

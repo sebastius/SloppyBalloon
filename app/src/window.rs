@@ -67,6 +67,12 @@ struct Completing {
     i: usize,
 }
 
+/// What Enter does with the message line, besides sending it.
+enum Compose {
+    Reply { buffer: u64, msgid: String },
+    Edit { buffer: u64, msgid: String },
+}
+
 pub struct Window {
     app: Weak<App>,
     pub win: adw::ApplicationWindow,
@@ -95,6 +101,10 @@ pub struct Window {
     typing_rev: gtk::Revealer,
     /// we told the current buffer that we type
     typing_sent: Cell<bool>,
+    /// what the message line does now: answer or change a message
+    compose: RefCell<Option<Compose>>,
+    compose_rev: gtk::Revealer,
+    compose_label: gtk::Label,
     nick_btn: gtk::Button,
     me_portrait: Portrait,
     members: Members,
@@ -424,11 +434,37 @@ impl Window {
             .transition_type(gtk::RevealerTransitionType::SlideUp)
             .child(&typing)
             .build();
+        // answering or changing a message: which, above the message line
+        let compose_label = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(pango::EllipsizeMode::End)
+            .build();
+        let compose_close = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .css_classes(["flat", "circular"])
+            .tooltip_text(tr("Cancel"))
+            .build();
+        let compose_box = gtk::Box::builder()
+            .spacing(8)
+            .margin_start(12)
+            .margin_end(8)
+            .margin_top(2)
+            .margin_bottom(2)
+            .build();
+        compose_box.append(&gtk::Image::from_icon_name("mail-reply-sender-symbolic"));
+        compose_box.append(&compose_label);
+        compose_box.append(&compose_close);
+        let compose_rev = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideUp)
+            .child(&compose_box)
+            .build();
         let main = gtk::Box::new(gtk::Orientation::Vertical, 0);
         main.append(&banner);
         main.append(&topic_rev);
         main.append(&split);
         main.append(&typing_rev);
+        main.append(&compose_rev);
         let tv = adw::ToolbarView::new();
         tv.add_top_bar(&hb);
         tv.set_content(Some(&main));
@@ -488,6 +524,9 @@ impl Window {
             typing,
             typing_rev,
             typing_sent: Cell::new(false),
+            compose: RefCell::new(None),
+            compose_rev,
+            compose_label,
             nick_btn,
             me_portrait,
             members,
@@ -593,6 +632,19 @@ impl Window {
         });
         let e = self.entry.clone();
         send.connect_clicked(move |_| e.emit_activate());
+        if let Some(close) = self
+            .compose_rev
+            .child()
+            .and_then(|b| b.last_child())
+            .and_downcast::<gtk::Button>()
+        {
+            let me = Rc::downgrade(self);
+            close.connect_clicked(move |_| {
+                if let Some(me) = me.upgrade() {
+                    me.end_compose(true);
+                }
+            });
+        }
         let f = on(|w| w.choose_files());
         attach.connect_clicked(move |_| f());
         let keys = gtk::EventControllerKey::new();
@@ -1115,6 +1167,9 @@ impl Window {
         {
             app.typing(o, false);
         }
+        if self.buffer.get() != b {
+            self.end_compose(false);
+        }
         let old = self.buffer.replace(b);
         // what was typed stays with its buffer
         if let Some(o) = old
@@ -1328,6 +1383,51 @@ impl Window {
 
     // ------------------------------------------------------------ typing
 
+    /// Answer line: what is typed next goes to it.
+    pub fn start_reply(&self, buffer: u64, line: &Line) {
+        if self.buffer.get() != Some(buffer) {
+            return;
+        }
+        let text: String = strip(line.text.clone()).chars().take(120).collect();
+        self.compose_label.set_markup(&format!(
+            "{} <span alpha=\"70%\">{}</span>",
+            glib::markup_escape_text(&trf("Answering {nick}:", &[("nick", &line.nick)])),
+            glib::markup_escape_text(&text)
+        ));
+        *self.compose.borrow_mut() = Some(Compose::Reply {
+            buffer,
+            msgid: line.msgid.clone(),
+        });
+        self.compose_rev.set_reveal_child(true);
+        self.entry.grab_focus();
+    }
+
+    /// Change our own line: its text in the message line, Enter sends the new one.
+    pub fn start_edit(&self, buffer: u64, line: &Line) {
+        if self.buffer.get() != Some(buffer) {
+            return;
+        }
+        self.compose_label
+            .set_text(&tr("Changing your message (Escape to stop)"));
+        *self.compose.borrow_mut() = Some(Compose::Edit {
+            buffer,
+            msgid: line.msgid.clone(),
+        });
+        self.compose_rev.set_reveal_child(true);
+        self.entry.set_text(&strip(line.text.clone()));
+        self.entry.grab_focus();
+        self.entry.set_position(-1);
+    }
+
+    /// Stop answering or changing; clear: the changed text goes too.
+    fn end_compose(&self, clear: bool) {
+        let was = self.compose.borrow_mut().take();
+        self.compose_rev.set_reveal_child(false);
+        if clear && matches!(was, Some(Compose::Edit { .. })) {
+            self.entry.set_text("");
+        }
+    }
+
     fn on_enter(&self) {
         let text = self.entry.text().to_string();
         let (Some(app), Some(b)) = (self.app(), self.buffer.get()) else {
@@ -1335,6 +1435,24 @@ impl Window {
         };
         if text.trim().is_empty() {
             return;
+        }
+        let compose = self.compose.borrow_mut().take();
+        if let Some(c) = compose {
+            self.compose_rev.set_reveal_child(false);
+            let one = text.replace(['\r', '\n'], " ");
+            match c {
+                Compose::Reply { buffer, msgid } if buffer == b => {
+                    self.entry.set_text("");
+                    app.reply(b, &msgid, one.trim());
+                    return;
+                }
+                Compose::Edit { buffer, msgid } if buffer == b => {
+                    self.entry.set_text("");
+                    app.edit(b, &msgid, one.trim());
+                    return;
+                }
+                _ => {}
+            }
         }
         {
             let mut hist = self.history.borrow_mut();
@@ -1388,6 +1506,10 @@ impl Window {
             }
             gdk::Key::Tab if mods.is_empty() => {
                 self.complete();
+                true
+            }
+            gdk::Key::Escape if self.compose.borrow().is_some() => {
+                self.end_compose(true);
                 true
             }
             gdk::Key::v | gdk::Key::V if mods == gdk::ModifierType::CONTROL_MASK => {
@@ -2309,6 +2431,21 @@ impl Window {
         }
     }
 
+    /// Lines came in between others: the buffer's views made again.
+    pub fn buffer_rewritten(&self, b: u64) {
+        let page = self
+            .pages
+            .borrow()
+            .get(&b)
+            .map(|p| (p.text.clone(), p.comic.clone()));
+        if let Some((text, comic)) = page {
+            text.reload_in_place();
+            if let Some(c) = comic {
+                c.restyle();
+            }
+        }
+    }
+
     pub fn line_changed(&self, b: u64, line: &Line) {
         let text = self.pages.borrow().get(&b).map(|p| p.text.clone());
         if let Some(t) = text {
@@ -2991,6 +3128,39 @@ pub fn test_hook(app: &Rc<App>) {
         if let Ok(f) = std::env::var("SLOPPY_BALLOON_UPLOAD") {
             dialogs::test_upload(&w, &f);
         }
+        // SLOPPY_BALLOON_MESSAGE=menu|reply:text|edit:text|react:key|delete: act on the last
+        // message in the buffer shown (edit, delete: the last one of ours)
+        if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_MESSAGE")) {
+            let (what, arg) = m.split_once(':').unwrap_or((&m, ""));
+            let mine = matches!(what, "edit" | "delete");
+            if let Some(l) = app
+                .lines(b, 1000)
+                .into_iter()
+                .rev()
+                .find(|l| !l.msgid.is_empty() && !l.deleted && (l.own || !mine))
+            {
+                match what {
+                    "menu" => {
+                        let page = w.stack.visible_child().unwrap_or(w.stack.clone().upcast());
+                        let (x, y) = (page.width() as f64 / 2.0, page.height() as f64 - 40.0);
+                        crate::message::menu(&w, &page, x, y, b, l);
+                    }
+                    "reply" => {
+                        w.start_reply(b, &l);
+                        w.entry.set_text(arg);
+                        w.on_enter();
+                    }
+                    "edit" => {
+                        w.start_edit(b, &l);
+                        w.entry.set_text(arg);
+                        w.on_enter();
+                    }
+                    "react" => app.react(b, &l.msgid, arg),
+                    "delete" => app.delete(b, &l.msgid),
+                    _ => {}
+                }
+            }
+        }
         // SLOPPY_BALLOON_OFFER=file: the dialog that asks before uploading (nothing is sent)
         if let Ok(f) = std::env::var("SLOPPY_BALLOON_OFFER")
             && let Ok(data) = std::fs::read(&f)
@@ -3025,6 +3195,22 @@ pub fn test_hook(app: &Rc<App>) {
                 );
                 if let Err(e) = tex.save_to_png(&path) {
                     eprintln!("snapshot: {e}");
+                }
+                // an open message menu: a picture of its own
+                if let Some(pop) = crate::message::open_menu() {
+                    let pp = gtk::WidgetPaintable::new(Some(&pop));
+                    let (pw, ph) = (pop.width().max(1), pop.height().max(1));
+                    let snap = gtk::Snapshot::new();
+                    pp.snapshot(&snap, pw as f64, ph as f64);
+                    if let Some(node) = snap.to_node()
+                        && let Some(r) = pop.native().and_then(|n| n.renderer())
+                    {
+                        let t = r.render_texture(
+                            &node,
+                            Some(&graphene::Rect::new(0.0, 0.0, pw as f32, ph as f32)),
+                        );
+                        let _ = t.save_to_png(path.replace(".png", "-menu.png"));
+                    }
                 }
             } else {
                 // the window may not have been drawn yet: once more, a little later

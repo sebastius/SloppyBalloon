@@ -51,6 +51,10 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
+/// The link of a whole balloon: this and its message's id. Not a link to follow: a message
+/// to act on (answer, react to, change).
+pub const MESSAGE_LINK: &str = "balloon-message:";
+
 /// Where a link is in a drawn panel, in panel units (for clicks).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LinkArea {
@@ -1124,6 +1128,20 @@ impl Renderer {
             if let Some(o) = pos.get(i) {
                 self.balloon(cv, p, b, i, o);
                 self.marks(cv, b, o);
+            }
+        }
+        // whole balloons last, so the links in them come first: a message to act on
+        for (i, b) in p.balloons.iter().enumerate() {
+            if let Some(o) = pos.get(i)
+                && !b.msgid.is_empty()
+            {
+                cv.links.push(LinkArea {
+                    x: o.x,
+                    y: o.y,
+                    w: o.w,
+                    h: o.h,
+                    url: format!("{MESSAGE_LINK}{}", b.msgid),
+                });
             }
         }
         if self.name_tags {

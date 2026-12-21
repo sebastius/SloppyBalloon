@@ -8,6 +8,7 @@ mod comic;
 mod dialogs;
 mod i18n;
 mod keys;
+mod message;
 mod preview;
 mod settings;
 mod textview;

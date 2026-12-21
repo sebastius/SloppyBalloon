@@ -269,6 +269,16 @@ impl TextPage {
             }
         });
         self.view.add_controller(click);
+        // a message to answer, react to or change: right-click or long press on it
+        let (me, me2) = (Rc::downgrade(self), Rc::downgrade(self));
+        crate::message::attach(
+            self.view.upcast_ref(),
+            move || me.upgrade()?.app.upgrade()?.window(),
+            move |x, y| {
+                let me = me2.upgrade()?;
+                Some((me.buffer, me.line_at(x, y)?))
+            },
+        );
         let motion = gtk::EventControllerMotion::new();
         let me = Rc::downgrade(self);
         motion.connect_motion(move |_, x, y| {
@@ -289,6 +299,23 @@ impl TextPage {
             .iter_at_location(bx, by)
             .map(|it| it.tags())
             .unwrap_or_default()
+    }
+
+    /// The line with a message id at (x, y) of the view.
+    fn line_at(&self, x: f64, y: f64) -> Option<Line> {
+        let app = self.app.upgrade()?;
+        let (bx, by) =
+            self.view
+                .window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+        let at = self.view.iter_at_location(bx, by)?.offset();
+        let id = self.line_marks.borrow().iter().find_map(|(id, (s, e))| {
+            (self.tb.iter_at_mark(s).offset() <= at && at < self.tb.iter_at_mark(e).offset())
+                .then_some(*id)
+        })?;
+        app.lines(self.buffer, 5000)
+            .into_iter()
+            .rev()
+            .find(|l| l.id == id && !l.msgid.is_empty())
     }
 
     fn link_at(&self, x: f64, y: f64) -> Option<String> {
@@ -600,6 +627,22 @@ impl TextPage {
 
     pub fn restyle(&self) {
         self.reload();
+    }
+
+    /// Written anew with lines in between: someone reading further up stays as far from
+    /// the end as they were.
+    pub fn reload_in_place(&self) {
+        let (stick, adj) = (self.stick.get(), self.widget.vadjustment());
+        let from_end = adj.upper() - adj.value();
+        self.reload();
+        if !stick {
+            self.stick.set(false);
+            let me = self.widget.clone();
+            glib::idle_add_local_once(move || {
+                let adj = me.vadjustment();
+                adj.set_value((adj.upper() - from_end).max(0.0));
+            });
+        }
     }
 
     fn stamp(&self, t: f64) -> String {

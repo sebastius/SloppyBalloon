@@ -384,6 +384,10 @@ pub enum ModelEvent {
     WantOpen {
         buffer: u64,
     },
+    /// Lines came in between others (older messages, Matrix): show the buffer anew.
+    Rewritten {
+        buffer: u64,
+    },
 }
 
 #[uniffi::export(with_foreign)]
@@ -716,6 +720,19 @@ impl Edit<'_> {
         }
         self.events
             .push(ModelEvent::LineAdded { buffer: buf, line });
+    }
+
+    /// A line older than the last one, put in its place by time; nobody hears of it (emit
+    /// Rewritten when done). The line as kept, with its id.
+    pub fn insert_line(&mut self, buf: u64, mut line: Line) -> Option<Line> {
+        let b = self.st.bufs.get_mut(&buf)?;
+        line.id = self.ids.fetch_add(1, Ordering::Relaxed);
+        let at = b.lines.partition_point(|l| l.time <= line.time);
+        b.lines.insert(at, line.clone());
+        while b.lines.len() > MAX_LINES {
+            b.lines.pop_front();
+        }
+        Some(line)
     }
 
     /// Change a line that is there; the app hears LineChanged. false: no such line.
