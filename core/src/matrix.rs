@@ -101,6 +101,14 @@ pub enum MatrixEvent {
         nick: String,
         character: String,
     },
+    /// We were invited to a room: its buffer (under the group "invites") shows it until we
+    /// join (accept_invite) or close it (declines).
+    Invited {
+        buffer: u64,
+        room: String,
+        inviter: String,
+        direct: bool,
+    },
     /// Our character went into our profile (saved), or could not (the server keeps no such
     /// field: say it in the room instead).
     CharacterSaved { saved: bool },
@@ -152,6 +160,10 @@ struct State {
     threads: HashMap<u64, ThreadState>,
     /// the people whose character we asked their profile for
     looked_up: HashSet<OwnedUserId>,
+    /// invitations shown, with their buffer
+    invites: HashMap<OwnedRoomId, u64>,
+    /// invitations accepted here: their room is shown once joined
+    accepting: HashSet<OwnedRoomId>,
     /// verifications going on, by flow id
     requests: HashMap<String, VerificationRequest>,
     sas: HashMap<String, SasVerification>,
@@ -590,6 +602,23 @@ impl MatrixAccount {
         }
         inner.start_thread(room, buf, root);
         Some(buf)
+    }
+
+    /// Join the room of the invitation shown in buffer.
+    pub fn accept_invite(&self, buffer: u64) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let Some(room) = inner.room(buffer) else {
+                return;
+            };
+            lock(&inner.state)
+                .accepting
+                .insert(room.room_id().to_owned());
+            if let Err(e) = room.join().await {
+                lock(&inner.state).accepting.remove(room.room_id());
+                inner.failed(buffer, &e.to_string());
+            }
+        });
     }
 
     pub fn verify_cancel(&self, flow: String) {
@@ -1285,6 +1314,10 @@ impl Inner {
                         );
                     }
                     self.start_room(room.clone(), buf);
+                    if lock(&self.state).accepting.remove(&id) {
+                        self.session
+                            .edit(|e| e.emit(ModelEvent::WantOpen { buffer: buf }));
+                    }
                     buf
                 }
             };
@@ -1303,6 +1336,7 @@ impl Inner {
                 }
             });
         }
+        self.invites(client, &now).await;
         // threads shown, followed again after a reconnect
         let idle: Vec<(u64, OwnedRoomId, OwnedEventId)> = lock(&self.state)
             .threads
@@ -1543,6 +1577,77 @@ impl Inner {
         }
     }
 
+    /// The invitations as they are now: a buffer each (under "invites") with who invited
+    /// us; gone when joined (the room's own buffer then) or declined.
+    async fn invites(self: &Arc<Self>, client: &Client, joined: &HashSet<OwnedRoomId>) {
+        let net = self.net();
+        let mut now: HashSet<OwnedRoomId> = HashSet::new();
+        for room in client.invited_rooms() {
+            let id = room.room_id().to_owned();
+            now.insert(id.clone());
+            if lock(&self.state).invites.contains_key(&id) {
+                continue;
+            }
+            let title = room
+                .display_name()
+                .await
+                .map(|n| n.to_string())
+                .unwrap_or_else(|_| id.to_string());
+            let direct = room.is_direct().await.unwrap_or(false);
+            let inviter = match room.invite_details().await {
+                Ok(i) => i
+                    .inviter
+                    .map(|m| m.name().to_string())
+                    .unwrap_or_else(|| i.inviter_id.to_string()),
+                Err(_) => String::new(),
+            };
+            let kind = if direct {
+                BufferKind::Query
+            } else {
+                BufferKind::Channel
+            };
+            let buf = self.session.edit(|e| {
+                let b = e.buffer(net, id.as_str(), kind);
+                e.set_room(b, &title, "invites", false);
+                e.set_joined(b, false);
+                e.add_line(
+                    b,
+                    Line::event(LineKind::Invite, &inviter, vec![title.clone()]),
+                );
+                b
+            });
+            {
+                let mut st = lock(&self.state);
+                st.invites.insert(id.clone(), buf);
+                st.by_buf.insert(buf, id);
+            }
+            self.app.on_event(MatrixEvent::Invited {
+                buffer: buf,
+                room: title,
+                inviter,
+                direct,
+            });
+        }
+        let ended: Vec<(OwnedRoomId, u64)> = lock(&self.state)
+            .invites
+            .iter()
+            .filter(|(id, _)| !now.contains(*id))
+            .map(|(id, b)| (id.clone(), *b))
+            .collect();
+        for (id, buf) in ended {
+            {
+                let mut st = lock(&self.state);
+                st.invites.remove(&id);
+                if !joined.contains(&id) {
+                    st.by_buf.remove(&buf);
+                }
+            }
+            if !joined.contains(&id) {
+                self.session.edit(|e| e.remove_buffer(buf));
+            }
+        }
+    }
+
     async fn members(&self, room: &Room, buf: u64) {
         let Ok(members) = room.members(RoomMemberships::JOIN).await else {
             return;
@@ -1550,7 +1655,8 @@ impl Inner {
         let list: Vec<Member> = members
             .iter()
             .map(|m| {
-                let nick = if m.name_ambiguous() {
+                // we know who we are: our own name never needs the id after it
+                let nick = if m.name_ambiguous() && m.user_id() != room.own_user_id() {
                     format!("{} ({})", m.name(), m.user_id())
                 } else {
                     m.name().to_string()

@@ -1307,3 +1307,12 @@ msgstr "Antwoord aan {nick}:"
 
 msgid "Changing your message (Escape to stop)"
 msgstr "Je bericht bewerken (Escape om te stoppen)"
+
+msgid "Invitations"
+msgstr "Uitnodigingen"
+
+msgid "{nick} invites you to {room}"
+msgstr "{nick} nodigt je uit voor {room}"
+
+msgid "You are invited. Join to see the room; close it to decline."
+msgstr "Je bent uitgenodigd. Doe mee om de kamer te zien; sluit hem om af te slaan."

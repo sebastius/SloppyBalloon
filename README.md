@@ -66,6 +66,7 @@ outlines, so it stays sharp at any size and on HiDPI screens.
 - End-to-end encryption: set up or enter a recovery key, verify the app from another session by
   comparing emoji; messages that cannot be decrypted (yet) say so.
 - Spaces in the channel list, each with its rooms; direct messages under Conversations.
+- Invitations show under Invitations, with a notification: join, or close one to decline.
 - Edits redraw the balloon with a small `*`, deleted messages are scribbled out, replies get a
   short quote above the balloon, reactions become stickers with their counts.
 - Right-click (or long-press) a message or balloon to answer it, in a thread too, react to it,

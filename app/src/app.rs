@@ -793,7 +793,11 @@ impl App {
                 let id = buffer.id;
                 let renamed;
                 if let Some(b) = self.bufs.borrow_mut().get_mut(&id) {
-                    renamed = b.info.name != buffer.name || b.info.joined != buffer.joined;
+                    // also a new group or title (Matrix): the order changes
+                    renamed = b.info.name != buffer.name
+                        || b.info.joined != buffer.joined
+                        || b.info.group != buffer.group
+                        || b.info.title != buffer.title;
                     if buffer.muted == Some(true) {
                         b.unread = 0;
                     }
@@ -1276,6 +1280,40 @@ impl App {
                     && let Some(got) = self.cast.set_look(nick.clone(), character)
                 {
                     self.relook(&nick, &got);
+                }
+            }
+            MatrixEvent::Invited {
+                buffer,
+                room,
+                inviter,
+                direct,
+            } => {
+                if let Some(w) = self.window() {
+                    w.buffer_changed(buffer);
+                }
+                let active = self.window().is_some_and(|w| w.win.is_active());
+                let want = if direct {
+                    self.settings.bool("notify_queries")
+                } else {
+                    self.settings.bool("notifications")
+                };
+                if !active && want {
+                    let n = gio::Notification::new(&trf(
+                        "{nick} invites you to {room}",
+                        &[("nick", &inviter), ("room", &room)],
+                    ));
+                    let net = self
+                        .network_of(buffer)
+                        .map(|n| self.net_name(n))
+                        .unwrap_or_default();
+                    n.set_default_action_and_target_value(
+                        "app.show-buffer",
+                        Some(&format!("{net}\n{}", self.name_of(buffer)).to_variant()),
+                    );
+                    self.gtk.send_notification(
+                        Some(&format!("invite-{}", self.notification_id(buffer))),
+                        &n,
+                    );
                 }
             }
             MatrixEvent::CharacterSaved { saved } => {
@@ -1995,6 +2033,18 @@ impl App {
         .flatten()
     }
 
+    /// buffer shows an invitation (Matrix): join it, or close it to decline.
+    pub fn is_invite(&self, buffer: u64) -> bool {
+        self.bufs
+            .borrow()
+            .get(&buffer)
+            .is_some_and(|b| b.info.group == "invites")
+    }
+
+    pub fn accept_invite(&self, buffer: u64) {
+        self.matrix_of(buffer, |a| a.accept_invite(buffer));
+    }
+
     /// The messages of buffer can be answered, changed and reacted to (Matrix).
     pub fn acts_on_messages(&self, buffer: u64) -> bool {
         self.matrix_of(buffer, |_| ()).is_some()
@@ -2315,6 +2365,7 @@ impl App {
             rest.sort_by_key(|b| {
                 let group = match b.info.group.as_str() {
                     "" => (0, String::new()),
+                    "invites" => (0, String::new()),
                     "rooms" => (2, String::new()),
                     "people" => (3, String::new()),
                     space => (1, space.to_lowercase()),

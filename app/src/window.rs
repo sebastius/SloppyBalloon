@@ -665,7 +665,13 @@ impl Window {
             if let (Some(app), Some(b)) = (w.app(), w.buffer.get())
                 && let Some(n) = app.network_of(b)
             {
-                app.connect_network(n);
+                // connected: the banner is an invitation's, to join
+                if app.is_invite(b) && app.is_connected(n) {
+                    app.accept_invite(b);
+                    w.banner.set_revealed(false);
+                } else {
+                    app.connect_network(n);
+                }
             }
         });
         self.banner.connect_button_clicked(move |_| f());
@@ -1320,11 +1326,20 @@ impl Window {
         } else {
             status
         };
-        self.banner.set_title(&trf(
-            "{net}: {status}",
-            &[("net", &net_name), ("status", &status)],
-        ));
-        self.banner.set_revealed(!connected);
+        if connected && app.is_invite(b) {
+            self.banner.set_title(&tr(
+                "You are invited. Join to see the room; close it to decline.",
+            ));
+            self.banner.set_button_label(Some(&tr("Join")));
+            self.banner.set_revealed(true);
+        } else {
+            self.banner.set_title(&trf(
+                "{net}: {status}",
+                &[("net", &net_name), ("status", &status)],
+            ));
+            self.banner.set_button_label(Some(&tr("Connect")));
+            self.banner.set_revealed(!connected);
+        }
         self.me_portrait.set_look(&app.cast.self_look());
     }
 
@@ -2543,6 +2558,7 @@ impl Sidebar {
     /// The heading over a group of Matrix rooms: a space, the loose rooms or the people.
     fn heading(group: &str) -> gtk::ListBoxRow {
         let text = match group {
+            "invites" => tr("Invitations"),
             "rooms" => tr("Rooms"),
             "people" => tr("Conversations"),
             space => space.to_string(),
@@ -3130,6 +3146,14 @@ pub fn test_hook(app: &Rc<App>) {
         }
         // SLOPPY_BALLOON_MESSAGE=menu|reply:text|edit:text|react:key|delete: act on the last
         // message in the buffer shown (edit, delete: the last one of ours)
+        // SLOPPY_BALLOON_INVITE=accept|decline: the invitation shown (Matrix)
+        if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_INVITE")) {
+            if m == "accept" {
+                app.accept_invite(b);
+            } else {
+                app.close_buffer(b);
+            }
+        }
         if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_MESSAGE")) {
             let (what, arg) = m.split_once(':').unwrap_or((&m, ""));
             let mine = matches!(what, "edit" | "delete");
