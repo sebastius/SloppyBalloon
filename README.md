@@ -10,7 +10,8 @@
 A modern IRC client for the GNOME desktop that can show every channel as a **comic strip**,
 the way **Microsoft Comic Chat** (1996) did, or as an ordinary IRC text window. You can switch
 between the two at any moment with one button (Ctrl+E). Sloppy Balloon also connects to a
-**The Lounge** server, so you keep your networks, channels and history when your computer is off.
+**The Lounge** server, so you keep your networks, channels and history when your computer is off,
+and to **Matrix**, encrypted rooms included.
 
 It's the desktop sibling of the Comic Chat app for the WHY2025 badge and the
 cyd-comicchat project, and it uses the same comic engine and Microsoft's own
@@ -59,6 +60,17 @@ outlines, so it stays sharp at any size and on HiDPI screens.
 - Log in with your The Lounge user name and password once; after that only a session token is kept.
 - All networks and channels of your account, with history, unread counts and member lists.
 - Uploads go to The Lounge's own file uploader when the server has it turned on.
+
+**Matrix**
+- Log in with a password, or in the browser on servers that use Matrix Authentication Service (OIDC).
+- End-to-end encryption: set up or enter a recovery key, verify the app from another session by
+  comparing emoji; messages that cannot be decrypted (yet) say so.
+- Spaces in the channel list, each with its rooms; direct messages under Conversations.
+- Edits redraw the balloon with a small `*`, deleted messages are scribbled out, replies get a
+  short quote above the balloon, reactions become stickers with their counts.
+- Threads open as a comic of their own; the root balloon shows how many replies there are.
+- Who is typing shows under the comic (sending your own typing can be turned off).
+- The character you appear as is kept in your Matrix profile, so others see you as you chose.
 
 **Comic view**
 - All 31 Comic Chat characters; pick your own from the input bar, or with `/appear <name>`.
@@ -155,8 +167,10 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 
 ## Using it
 
-- **Add a network** with the **+** button: an IRC server, or your The Lounge account
-  (e.g. `https://lounge.example.org`).
+- **Add a network** with the **+** button: an IRC server, your The Lounge account
+  (e.g. `https://lounge.example.org`) or a Matrix account (its homeserver, e.g. `matrix.org`).
+- For Matrix, **Encryption…** in the window menu sets up or enters your recovery key and
+  verifies this session.
 - **Ctrl+E** switches the current channel between the comic and text views. The choice is
   remembered per channel; the default for new channels is in Preferences → Comic.
 - Click your character in the input bar to choose who you are in the comic.
@@ -168,7 +182,7 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 ## Project layout
 
 ```
-core/               the shared core in Rust: IRC protocol and connections, The Lounge,
+core/               the shared core in Rust: IRC protocol and connections, The Lounge, Matrix,
                     the model of networks and channels, the comic engine, previews,
                     uploads, settings and translations (see ARCHITECTURE.md)
 app/                the GTK app, on the core:
@@ -176,8 +190,10 @@ app/                the GTK app, on the core:
   src/window.rs     the main window: channel list, members, input line, menus, shortcuts
   src/textview.rs   the text view;  src/comic.rs  the comic view and the character picker
   src/dialogs.rs    preferences, network editor, whois, bans, kick/ban, uploads
+  src/keys.rs       Matrix encryption: recovery key and verification
 data/               art, fonts, hyphenation patterns, icons, desktop files
-testenv/            a test setup: two IRC networks with services, The Lounge and bots
+testenv/            a test setup: two IRC networks with services, The Lounge, two Matrix
+                    servers and bots
 tools/
   vectorize_art.py  converts the Comic Chat bitmaps to vector art (potrace)
 ```

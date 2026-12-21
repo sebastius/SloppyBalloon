@@ -1070,7 +1070,7 @@ impl Window {
             return;
         };
         let t = self.entry.text();
-        let now = !t.is_empty() && !t.starts_with('/');
+        let now = !t.is_empty() && !t.starts_with('/') && app.settings.bool("send_typing");
         if now || self.typing_sent.get() {
             self.typing_sent.set(now);
             app.typing(b, now);

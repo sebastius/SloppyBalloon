@@ -24,7 +24,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)
@@ -46,7 +46,7 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Flatpak, the GNOME SDK and Rust
         run: |
@@ -67,7 +67,7 @@ jobs:
           tar -C "$RUNNER_TEMP/out" -cf "$RUNNER_TEMP/repo-${{ matrix.arch }}.tar" repo
           mv "$RUNNER_TEMP"/out/SloppyBalloon-*.flatpak "$RUNNER_TEMP/"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: build-${{ matrix.arch }}
           path: |
@@ -81,14 +81,14 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Flatpak and ostree
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q flatpak ostree
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/builds
           merge-multiple: true
@@ -142,7 +142,7 @@ jobs:
           Install from https://sebastius.github.io/SloppyBalloon/ (updates through GNOME Software or \`flatpak update\`), or download the bundle for your computer below (x86_64 for most PCs, aarch64 for ARM) and open it with GNOME Software."
           gh release create "$GITHUB_REF_NAME" --title "Sloppy Balloon $VERSION" --notes "$notes" $bundles
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: ${{ runner.temp }}/out/site
 
@@ -154,4 +154,4 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

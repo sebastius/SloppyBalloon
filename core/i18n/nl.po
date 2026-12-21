@@ -1271,3 +1271,9 @@ msgstr "Locatie waar de foto is genomen verwijderen"
 
 msgid "This photo contains the GPS position where it was taken."
 msgstr "Deze foto bevat de GPS-positie van waar hij is genomen."
+
+msgid "Let others see when you are typing"
+msgstr "Anderen laten zien dat je aan het typen bent"
+
+msgid "Matrix"
+msgstr "Matrix"

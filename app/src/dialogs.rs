@@ -1490,6 +1490,14 @@ pub fn preferences(app: &Rc<App>) {
         Some(pc),
     ));
     page.add(&g);
+    let g = adw::PreferencesGroup::builder().title(tr("Matrix")).build();
+    g.add(&switch(
+        &tr("Let others see when you are typing"),
+        "send_typing",
+        None,
+        None,
+    ));
+    page.add(&g);
     dlg.add(&page);
 
     // ---- notifications

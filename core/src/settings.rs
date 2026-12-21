@@ -63,6 +63,7 @@ const DEFAULTS: &str = r#"{
     "litterbox_time": "24h",
     "image_previews": false,
     "link_previews": false,
+    "send_typing": true,
     "networks": [],
     "window": {"width": 1200, "height": 800, "maximized": false},
     "last_buffer": null

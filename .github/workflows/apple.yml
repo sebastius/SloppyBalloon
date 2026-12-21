@@ -15,7 +15,7 @@ jobs:
   core:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: tools/build-apple.sh --debug
       - name: The Swift bindings work
         working-directory: apple/BalloonCore
