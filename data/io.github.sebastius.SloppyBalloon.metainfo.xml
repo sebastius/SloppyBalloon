@@ -61,6 +61,18 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.6.0" date="2026-12-21">
+      <description>
+        <p>More Matrix.</p>
+        <ul>
+          <li>Right-click or long-press a message or balloon to react to it, answer it (in a thread too), or change or delete your own</li>
+          <li>Invitations show in the channel list, with a notification; join or decline them</li>
+          <li>Find a room in a server's room directory, join one by its address, or make a new one</li>
+          <li>A setting to keep your typing to yourself</li>
+          <li>Older messages that arrive late now go in their place, not at the bottom</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.5.1" date="2026-12-20">
       <description>
         <p>Photos without where they were taken.</p>
