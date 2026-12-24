@@ -236,7 +236,7 @@ struct LinesView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    if isMatrix {
+                    if isMatrix, model.bufs[buffer]?.info.kind != .server {
                         Button(tr("Load Older Messages")) { model.more(buffer) }
                             .font(.footnote)
                             .frame(maxWidth: .infinity)

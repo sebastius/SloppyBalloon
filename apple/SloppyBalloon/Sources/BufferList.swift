@@ -17,28 +17,26 @@ struct BufferList: View {
         @Bindable var model = model
         List(selection: $model.selected) {
             ForEach(sortedNets) { net in
-                Section {
-                    ForEach(buffers(of: net)) { buf in
-                        BufferRow(buf: buf, server: buf.info.kind == .server)
-                            .tag(buf.id)
-                            .contextMenu {
-                                if buf.info.kind != .server {
-                                    Button(tr("Close"), systemImage: "xmark", role: .destructive) { model.close(buf.id) }
+                // a section per group (Matrix: spaces, rooms, conversations); the network's
+                // heading over the first
+                ForEach(Array(groups(of: net).enumerated()), id: \.element.0) { i, group in
+                    Section {
+                        ForEach(group.1) { buf in
+                            BufferRow(buf: buf, server: buf.info.kind == .server)
+                                .tag(buf.id)
+                                .contextMenu {
+                                    if buf.info.kind != .server {
+                                        Button(tr("Close"), systemImage: "xmark", role: .destructive) { model.close(buf.id) }
+                                    }
                                 }
-                            }
-                    }
-                } header: {
-                    NetHeader(net: net)
-                        .contextMenu {
-                            Button(tr("Edit Network…"), systemImage: "pencil") { editing = net.configId }
-                            if model.matrix(net.configId) != nil {
-                                Button(tr("Find a Room…"), systemImage: "magnifyingglass") { findingRooms = net.configId }
-                            }
-                            if model.canListChannels(net.id) {
-                                Button(tr("Channels…"), systemImage: "list.bullet") { listingChannels = net.id }
-                            }
-                            Button(tr("Remove Network…"), systemImage: "trash", role: .destructive) { removing = net.configId }
                         }
+                    } header: {
+                        if i == 0 {
+                            NetHeader(net: net).contextMenu { netMenu(net) }
+                        } else {
+                            Text(groupName(group.0)).font(.footnote).padding(.leading, 12)
+                        }
+                    }
                 }
             }
         }
@@ -89,13 +87,55 @@ struct BufferList: View {
         model.nets.values.sorted { $0.info.id < $1.info.id }
     }
 
-    /// The server window first, then by group and name.
+    /// The server window first, then as Linux: invitations, spaces, loose rooms, private
+    /// conversations; channels before queries; by name.
     private func buffers(of net: Net) -> [Buf] {
-        model.bufs.values.filter { $0.info.network == net.id }.sorted { a, b in
+        func group(_ b: Buf) -> (Int, String) {
+            switch b.info.group {
+            case "", "invites": return (0, "")
+            case "rooms": return (2, "")
+            case "people": return (3, "")
+            case let space: return (1, space.lowercased())
+            }
+        }
+        return model.bufs.values.filter { $0.info.network == net.id }.sorted { a, b in
             if (a.info.kind == .server) != (b.info.kind == .server) { return a.info.kind == .server }
-            if a.info.group != b.info.group { return a.info.group < b.info.group }
+            let (ga, gb) = (group(a), group(b))
+            if ga != gb { return ga < gb }
+            if (a.info.kind == .channel) != (b.info.kind == .channel) { return a.info.kind == .channel }
             return a.name.lowercased() < b.name.lowercased()
         }
+    }
+
+    /// The buffers in their groups, in order; the server window in the first.
+    private func groups(of net: Net) -> [(String, [Buf])] {
+        var out: [(String, [Buf])] = []
+        for b in buffers(of: net) {
+            let g = b.info.kind == .server ? "" : b.info.group
+            if out.last?.0 == g { out[out.count - 1].1.append(b) } else { out.append((g, [b])) }
+        }
+        return out
+    }
+
+    private func groupName(_ g: String) -> String {
+        switch g {
+        case "invites": return tr("Invitations")
+        case "rooms": return tr("Rooms")
+        case "people": return tr("Conversations")
+        default: return g
+        }
+    }
+
+    @ViewBuilder
+    private func netMenu(_ net: Net) -> some View {
+        Button(tr("Edit Network…"), systemImage: "pencil") { editing = net.configId }
+        if model.matrix(net.configId) != nil {
+            Button(tr("Find a Room…"), systemImage: "magnifyingglass") { findingRooms = net.configId }
+        }
+        if model.canListChannels(net.id) {
+            Button(tr("Channels…"), systemImage: "list.bullet") { listingChannels = net.id }
+        }
+        Button(tr("Remove Network…"), systemImage: "trash", role: .destructive) { removing = net.configId }
     }
 }
 

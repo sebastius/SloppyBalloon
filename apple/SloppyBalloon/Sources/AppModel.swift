@@ -417,7 +417,7 @@ final class AppModel {
         #if DEBUG
             // for screenshots in the simulator: -open "#channel" [-view text]
             // -open "network/#channel" when more networks have it
-            let want = UserDefaults.standard.string(forKey: "open") ?? ""
+            guard let want = UserDefaults.standard.string(forKey: "open"), !want.isEmpty else { return }
             let (net, name) = want.contains("/")
                 ? (String(want.prefix { $0 != "/" }), String(want.drop { $0 != "/" }.dropFirst()))
                 : ("", want)
