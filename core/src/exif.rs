@@ -269,9 +269,19 @@ fn heif(d: &mut [u8], strip: bool) -> bool {
             p += 2; // data reference index
             let base = be(d, p, base_n).unwrap_or(0);
             p += base_n;
-            let Some(extents) = be(d, p, 2) else { break };
+            let Some(mut extents) = be(d, p, 2) else {
+                break;
+            };
             p += 2;
+            // extents of no size are all the same place: one is enough (else a file can ask
+            // for the same place 65535 times, each read in full; found by fuzzing)
+            if idx_n + off_n + len_n == 0 {
+                extents = extents.min(1);
+            }
             for _ in 0..extents {
+                if p > le {
+                    break;
+                }
                 p += idx_n;
                 let off = be(d, p, off_n).unwrap_or(0);
                 p += off_n;
@@ -293,6 +303,9 @@ fn heif(d: &mut [u8], strip: bool) -> bool {
             }
         }
     }
+    // the same place twice is read once
+    places.sort_unstable();
+    places.dedup();
     let mut found = false;
     for &(id, start, end) in &places {
         if exif_items.contains(&id) {

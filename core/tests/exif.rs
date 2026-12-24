@@ -52,3 +52,20 @@ fn empty_heif_box() {
     let _ = has_location(d.clone());
     assert!(!has_location(without_location(d)));
 }
+
+/// HEIF files that ask for the same place in them thousands of times (found by fuzzing):
+/// quick all the same.
+#[test]
+fn many_extents_quick() {
+    for name in [
+        "exif-slow-089f6d.heic",
+        "exif-slow-784dc0.heic",
+        "exif-slow-ce3662.heic",
+    ] {
+        let d = data(name);
+        let t = std::time::Instant::now();
+        let _ = has_location(d.clone());
+        let _ = without_location(d);
+        assert!(t.elapsed().as_millis() < 200, "{name}: {:?}", t.elapsed());
+    }
+}
