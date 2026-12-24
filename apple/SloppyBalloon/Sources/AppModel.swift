@@ -100,6 +100,9 @@ final class AppModel {
     @ObservationIgnored let notifier = Notifier()
 
     @ObservationIgnored private var backends: [String: Backend] = [:]
+    /// accounts whose login was refused: not tried again when the app comes back, only after
+    /// the network is changed (the same password would be refused again)
+    @ObservationIgnored private var refused: Set<String> = []
     @ObservationIgnored private var comics: [UInt64: ComicBuf] = [:]
     @ObservationIgnored private var renderers: [String: ComicRenderer] = [:]
     /// a ban list asked for with /banlist, to show
@@ -217,6 +220,7 @@ final class AppModel {
         let flag = { (k: String, d: Bool) in cfg[k] as? Bool ?? d }
         let id = s("id")
         let autoconnect = flag("autoconnect", true)
+        refused.remove(id)
         switch s("type") {
         case "lounge":
             let config = LoungeConfig(
@@ -282,7 +286,7 @@ final class AppModel {
 
     /// The app came back to the front: iOS has closed its connections meanwhile.
     func resumed() {
-        for b in backends.values {
+        for (id, b) in backends where !refused.contains(id) {
             switch b {
             case .irc(let n): if !n.isConnected() { n.connect() }
             case .lounge(let a): if !a.isConnected() { a.connect() }
@@ -454,6 +458,14 @@ final class AppModel {
     private func onLounge(_ id: String, _ e: LoungeEvent) {
         let text: String
         var error = false
+        #if DEBUG
+            switch e {
+            case .trace(let t): print("lounge \(id): \(t)")
+            case .event(let name, _): if name == "init" { print("lounge \(id): init") }
+            case .token(let t): print("lounge \(id): token \(t.isEmpty ? "forgotten" : "received")")
+            default: print("lounge \(id): \(e)")
+            }
+        #endif
         switch e {
         case .token(let token):
             editConfig(id) { n in
@@ -466,9 +478,15 @@ final class AppModel {
         case .connected: text = ""
         case .badAddress(let url): (text, error) = (trf("Invalid address: {u}", ["u": url]), true)
         case .connectFailed(let message): (text, error) = (trf("Cannot reach The Lounge: {e}", ["e": message]), true)
-        case .loginFailed: (text, error) = (tr("Login to The Lounge failed: check user name and password"), true)
-        case .refused: (text, error) = (tr("The Lounge refused the connection"), true)
-        case .signedOut: (text, error) = (tr("Signed out of The Lounge"), true)
+        case .loginFailed:
+            refused.insert(id)
+            (text, error) = (tr("Login to The Lounge failed: check user name and password"), true)
+        case .refused:
+            refused.insert(id)
+            (text, error) = (tr("The Lounge refused the connection"), true)
+        case .signedOut:
+            refused.insert(id)
+            (text, error) = (tr("Signed out of The Lounge"), true)
         case .lost: (text, error) = (tr("Connection to The Lounge lost"), true)
         case .event(let name, _) where name == "init":
             text = ""
@@ -487,6 +505,7 @@ final class AppModel {
             loginURL = nil
             accountStatus(id, "", false)
         case .loginFailed(let message):
+            refused.insert(id)
             accountStatus(id, trf("Login failed: {e}", ["e": message]), true)
         case .openUrl(let url):
             loginURL = URL(string: url)
