@@ -28,7 +28,7 @@ struct ComicView: View {
                             spacing: Self.gap
                         ) {
                             ForEach(comic.panels, id: \.seq) { p in
-                                PanelView(panel: p, side: side, buffer: comic.buffer, reporting: $reporting).id(p.seq)
+                                PanelView(panel: p, side: side, buffer: comic.buffer, restyled: comic.restyled, reporting: $reporting).id(p.seq)
                             }
                         }
                         .padding(Self.gap)
@@ -57,6 +57,7 @@ struct PanelView: View {
     let panel: Panel
     let side: CGFloat
     let buffer: UInt64
+    let restyled: Int
     @Binding var reporting: Line?
     @State private var image: CGImage?
     @State private var links: [LinkArea] = []
@@ -84,12 +85,12 @@ struct PanelView: View {
         }
         .accessibilityElement()
         .accessibilityLabel(words)
-        .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))/\(pictureState)") { await draw() }
+        .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))/\(pictureState)/\(restyled)") { await draw() }
     }
 
     private func draw() async {
         let px = UInt32(max(1, side * scale))
-        let renderer = model.comicRenderer
+        let renderer = model.renderer(for: model.background(buffer))
         let p = panel
         let picture = panel.kind == "image" ? model.preview(panel.url)?.picture : nil
         let loading = panel.kind == "image" && model.previewPending(panel.url)

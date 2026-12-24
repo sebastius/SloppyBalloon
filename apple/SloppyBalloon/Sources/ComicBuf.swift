@@ -44,6 +44,8 @@ final class ComicBuf {
     @ObservationIgnored let comic: Comic
     @ObservationIgnored private let heard: Heard
     var panels: [Panel] = []
+    /// goes up when the panels are to be drawn anew (another background)
+    var restyled = 0
 
     init(model: AppModel, buffer: UInt64, network: UInt64) {
         self.buffer = buffer

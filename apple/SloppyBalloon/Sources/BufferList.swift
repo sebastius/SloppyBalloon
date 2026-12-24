@@ -11,6 +11,7 @@ struct BufferList: View {
     @State private var removing: String?
     @State private var findingRooms: String?
     @State private var showingMentions = false
+    @State private var listingChannels: UInt64?
 
     var body: some View {
         @Bindable var model = model
@@ -32,6 +33,9 @@ struct BufferList: View {
                             Button(tr("Edit Network…"), systemImage: "pencil") { editing = net.configId }
                             if model.matrix(net.configId) != nil {
                                 Button(tr("Find a Room…"), systemImage: "magnifyingglass") { findingRooms = net.configId }
+                            }
+                            if model.canListChannels(net.id) {
+                                Button(tr("Channels…"), systemImage: "list.bullet") { listingChannels = net.id }
                             }
                             Button(tr("Remove Network…"), systemImage: "trash", role: .destructive) { removing = net.configId }
                         }
@@ -60,6 +64,9 @@ struct BufferList: View {
             }
         }
         .sheet(isPresented: $showingMentions) { MentionsView() }
+        .sheet(item: Binding(get: { listingChannels.map { Ident(id: "\($0)") } }, set: { listingChannels = $0.flatMap { UInt64($0.id) } })) { n in
+            ChannelList(network: UInt64(n.id) ?? 0)
+        }
         .sheet(item: Binding(get: { editing.map(Ident.init) }, set: { editing = $0?.id })) { e in
             NetworkForm(configId: e.id)
         }

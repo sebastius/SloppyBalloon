@@ -85,6 +85,10 @@ final class AppModel {
     /// the people each Matrix account ignores (user ids), by settings id
     var matrixIgnored: [String: [String]] = [:]
     var mentions: [Mention] = []
+    var bans: [UInt64: [Ban]] = [:]
+    var channels: [UInt64: [ChannelInfo]] = [:]
+    /// nicks whose WHOIS the user asked for (lower case): their answer is shown
+    @ObservationIgnored var whoisWanted: Set<String> = []
     /// pictures and link previews, by url
     var previews: [String: Loaded] = [:]
     @ObservationIgnored var previewsAsked: Set<String> = []
@@ -94,7 +98,9 @@ final class AppModel {
 
     @ObservationIgnored private var backends: [String: Backend] = [:]
     @ObservationIgnored private var comics: [UInt64: ComicBuf] = [:]
-    @ObservationIgnored private var renderer: ComicRenderer?
+    @ObservationIgnored private var renderers: [String: ComicRenderer] = [:]
+    /// a ban list asked for with /banlist, to show
+    var showingBans: UInt64?
     @ObservationIgnored private var started = false
 
     static let maxLines = 5000
@@ -364,7 +370,11 @@ final class AppModel {
             if own { cast.addSelfNick(nick: new) } else { cast.rename(old: old, new: new) }
             for c in comics.values { c.comic.rename(old: old, new: new) }
         case .whois(_, let info):
-            whois = info
+            if whoisWanted.remove(info.nick.lowercased()) != nil { whois = info }
+        case .bans(let buffer, let list):
+            bans[buffer] = list
+        case .channels(let network, let list):
+            channels[network] = list
         case .wantOpen(let buffer):
             selected = buffer
         case .rewritten(let buffer):
@@ -414,6 +424,9 @@ final class AppModel {
 
     private func lineAdded(_ buffer: UInt64, _ line: Line) {
         var list = lines[buffer] ?? []
+        // the buffer's lines were read when it came, and its LineAdded events may still have
+        // been on their way: a line that is there already is not added again
+        if let last = list.last, line.id <= last.id, list.contains(where: { $0.id == line.id }) { return }
         list.append(line)
         if list.count > Self.maxLines { list.removeFirst(list.count - Self.maxLines) }
         lines[buffer] = list
@@ -538,6 +551,11 @@ final class AppModel {
         }
         switch result {
         case .open(let buffer): selected = buffer
+        case .whois(let nick): whoisWanted.insert(nick.lowercased())
+        case .bans(let buffer):
+            bans[buffer] = nil
+            requestBans(buffer)
+            showingBans = buffer
         case .close(let buffer): close(buffer)
         case .clear(let buffer):
             lines[buffer] = []
@@ -604,16 +622,19 @@ final class AppModel {
         for c in comics.values where nets[c.network]?.configId == configId { c.replay(self) }
     }
 
-    var comicRenderer: ComicRenderer {
-        if let r = renderer { return r }
+    var comicRenderer: ComicRenderer { renderer(for: art.defaultBackground()) }
+
+    /// The renderer for a background, one each.
+    func renderer(for background: String) -> ComicRenderer {
+        if let r = renderers[background] { return r }
         let r = ComicRenderer(
             art: art, font: comicFont, size: comicSize,
             theme: ComicTheme(ink: [0, 0, 0], paper: [1, 1, 1], tag: [0.35, 0.35, 0.35], invert: false),
-            background: nil, nameTags: bool("name_tags"),
+            background: background, nameTags: bool("name_tags"),
             words: ComicWords(
                 starring: tr("Starring"), shares: tr("{nick} shares:"), loading: tr("Loading picture…"),
                 noPicture: tr("No picture")))
-        renderer = r
+        renderers[background] = r
         return r
     }
 

@@ -11,6 +11,12 @@ struct ChatView: View {
     @State private var showingMembers = false
     @State private var reporting: Line?
     @State private var picked: Picked?
+    @State private var searching = false
+    @State private var query = ""
+    @State private var sharing: SharedPicture?
+    @State private var editingTopic = false
+    @State private var newTopic = ""
+    @State private var showingBans = false
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -26,12 +32,26 @@ struct ChatView: View {
                     .padding(.vertical, 6)
                 Divider()
             }
-            if showsComic, let comic = model.comic(buffer) {
+            if searching {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(tr("Search"), text: $query)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button(tr("Done")) {
+                        searching = false
+                        query = ""
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                Divider()
+            }
+            if showsComic, !searching, let comic = model.comic(buffer) {
                 ComicView(comic: comic, reporting: $reporting)
             } else {
                 LinesView(
                     buffer: buffer, replyTo: $replyTo, editingLine: $editingLine, reporting: $reporting,
-                    startEditing: startEditing)
+                    query: searching ? query : "", startEditing: startEditing)
             }
             if let nicks = model.typing[buffer], !nicks.isEmpty {
                 Text(typingWords(nicks))
@@ -53,7 +73,7 @@ struct ChatView: View {
             if buf?.info.kind != .server, model.comic(buffer) != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        model.comicView[buffer] = !showsComic
+                        model.setShowsComic(buffer, !showsComic)
                     } label: {
                         Image(systemName: showsComic ? "text.alignleft" : "rectangle.split.2x2")
                     }
@@ -66,7 +86,20 @@ struct ChatView: View {
                         .accessibilityLabel(tr("People"))
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                BufferMenu(
+                    buffer: buffer, searching: $searching, sharing: $sharing, editingTopic: $editingTopic,
+                    showingBans: $showingBans)
+            }
         }
+        .sheet(item: $sharing) { s in ShareSheet(items: [s.image]) }
+        .sheet(isPresented: $showingBans) { BansView(buffer: buffer) }
+        .alert(tr("Change topic…"), isPresented: $editingTopic) {
+            TextField(tr("Topic"), text: $newTopic)
+            Button(tr("Save")) { model.input(buffer, "/topic \(newTopic)") }
+            Button(tr("Cancel"), role: .cancel) {}
+        }
+        .onChange(of: editingTopic) { _, on in if on { newTopic = strip(text: buf?.info.topic ?? "") } }
         .sheet(isPresented: $showingMembers) { MembersView(buffer: buffer) }
         .sheet(item: $picked) { f in
             UploadOffer(buffer: buffer, file: f) { url in text = text.isEmpty ? url : text + " " + url }
@@ -92,9 +125,7 @@ struct ChatView: View {
         }
     }
 
-    private var showsComic: Bool {
-        model.comicView[buffer] ?? (model.string("default_view") != "text")
-    }
+    private var showsComic: Bool { model.showsComic(buffer) }
 
     private func typingWords(_ nicks: [String]) -> String {
         switch nicks.count {
@@ -192,13 +223,16 @@ struct LinesView: View {
     @Binding var replyTo: Line?
     @Binding var editingLine: Line?
     @Binding var reporting: Line?
+    /// only the lines with these words (searching), "" all
+    var query = ""
     let startEditing: (Line) -> Void
 
     var body: some View {
         // only what is shown: a line without words would still take a row
+        let q = query.trimmingCharacters(in: .whitespaces)
         let lines = (model.lines[buffer] ?? []).compactMap { l in
             model.words(l, buffer).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Shown(line: l, words: $0) }
-        }
+        }.filter { q.isEmpty || $0.words.localizedCaseInsensitiveContains(q) || $0.line.nick.localizedCaseInsensitiveContains(q) }
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -407,6 +441,10 @@ struct MembersView: View {
                     }
                 }
                 .contextMenu {
+                    Button(tr("Who is this?"), systemImage: "person.text.rectangle") {
+                        dismiss()
+                        model.whois(buffer, m.nick)
+                    }
                     if m.nick != model.myNick(model.bufs[buffer]?.info.network ?? 0) {
                         let on = model.isIgnored(buffer, m.nick)
                         Button(on ? tr("Stop ignoring") : tr("Ignore"), systemImage: on ? "speaker.wave.2" : "speaker.slash") {

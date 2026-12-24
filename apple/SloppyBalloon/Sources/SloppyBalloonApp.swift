@@ -46,6 +46,12 @@ struct ContentView: View {
         .sheet(isPresented: $addingNetwork) { NetworkForm(configId: nil) }
         .sheet(isPresented: $showingSettings) { SettingsView() }
         .sheet(item: $model.verification) { v in VerificationView(verification: v) }
+        .sheet(item: Binding(get: { model.whois.map(WhoisItem.init) }, set: { model.whois = $0?.info })) { w in
+            WhoisView(info: w.info)
+        }
+        .sheet(item: Binding(get: { model.showingBans.map { Ident(id: "\($0)") } }, set: { model.showingBans = $0.flatMap { UInt64($0.id) } })) { b in
+            BansView(buffer: UInt64(b.id) ?? 0)
+        }
         .alert(
             tr("Recovery key"), isPresented: Binding(get: { model.recoveryKey != nil }, set: { if !$0 { model.recoveryKey = nil } })
         ) {
@@ -115,4 +121,9 @@ struct BrowserLogin: UIViewControllerRepresentable {
             anchor ?? ASPresentationAnchor()
         }
     }
+}
+
+struct WhoisItem: Identifiable {
+    let info: WhoisInfo
+    var id: String { info.nick }
 }
