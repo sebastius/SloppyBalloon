@@ -817,6 +817,7 @@ impl App {
 
     /// Who is ignored on network changed: its windows and comics again, without them.
     fn ignoring_changed(&self, network: u64) {
+        crate::ignored::changed(network);
         let win = self.window();
         for b in self.session.buffers(network) {
             self.replay(b.id);
@@ -2281,6 +2282,25 @@ impl App {
             .borrow()
             .get(&id)
             .is_some_and(|l| l.contains(&user))
+    }
+
+    /// Who network ignores: IRC masks, or Matrix user ids.
+    pub fn ignored_list(&self, network: u64) -> Vec<String> {
+        let Some(id) = self.config_id_of(network) else {
+            return vec![];
+        };
+        if self.is_matrix(network) {
+            return self
+                .matrix_ignored
+                .borrow()
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+        }
+        self.settings
+            .network(&id)
+            .map(|n| list(n.get("ignore").unwrap_or(&Value::Null)))
+            .unwrap_or_default()
     }
 
     /// Ignore nick in buffer (on), or stop. IRC and The Lounge: their /ignore; Matrix: the

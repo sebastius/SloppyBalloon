@@ -1442,3 +1442,24 @@ msgstr "{name} ophalen is mislukt: {e}"
 
 msgid "{name} saved"
 msgstr "{name} opgeslagen"
+
+msgid "Ignored people…"
+msgstr "Genegeerde mensen…"
+
+msgid "Ignored people"
+msgstr "Genegeerde mensen"
+
+msgid "Ignored"
+msgstr "Genegeerd"
+
+msgid "Ignore someone (@name:server)"
+msgstr "Iemand negeren (@naam:server)"
+
+msgid "Ignore someone (nick or mask)"
+msgstr "Iemand negeren (nick of masker)"
+
+msgid "Your server sends nothing more of theirs, on all your devices: no messages, no invitations. What they said before is hidden too."
+msgstr "Je server stuurt niets meer van deze persoon, op al je apparaten: geen berichten, geen uitnodigingen. Wat ze eerder zeiden, wordt ook verborgen."
+
+msgid "What they say, their notices and their invitations do not come in, and what they said before is hidden. A mask like nick!user@host may have * and ?."
+msgstr "Wat ze zeggen, hun notices en hun uitnodigingen komen niet binnen, en wat ze eerder zeiden wordt verborgen. Een masker zoals nick!user@host mag * en ? bevatten."

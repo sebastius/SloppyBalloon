@@ -1032,6 +1032,15 @@ impl Window {
             }),
         );
         add(
+            "ignored",
+            &[],
+            target(|_, a, b| {
+                if let Some(n) = a.network_of(b) {
+                    crate::ignored::dialog(a, n);
+                }
+            }),
+        );
+        add(
             "new-room",
             &[],
             target(|_, a, b| {
@@ -2109,6 +2118,9 @@ impl Window {
             net.append(Some(&tr("New room…")), Some("win.new-room"));
         } else {
             net.append(Some(&tr("Join a channel…")), Some("win.join"));
+        }
+        if app.is_matrix(network) || app.is_irc(network) {
+            net.append(Some(&tr("Ignored people…")), Some("win.ignored"));
         }
         if app.is_connected(network) {
             net.append(Some(&tr("Disconnect")), Some("win.disconnect"));
