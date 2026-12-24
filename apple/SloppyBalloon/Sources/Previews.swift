@@ -15,7 +15,7 @@ struct Loaded {
     var site = ""
     var image: UIImage?
     /// the picture for a comic panel (RGBA)
-    var picture: Picture?
+    var picture: BalloonCore.Picture?
 }
 
 /// The file in a Matrix message, as a link: balloon-media:<buffer>/<msgid>.
@@ -116,7 +116,7 @@ extension AppModel {
     }
 
     /// An image as the core's picture: RGBA, not premultiplied.
-    static func picture(_ img: UIImage) -> Picture? {
+    static func picture(_ img: UIImage) -> BalloonCore.Picture? {
         guard let cg = img.cgImage else { return nil }
         let (w, h) = (cg.width, cg.height)
         var rgba = [UInt8](repeating: 0, count: w * h * 4)
@@ -137,7 +137,7 @@ extension AppModel {
                 for c in 0..<3 { rgba[i + c] = UInt8(min(255, Int(rgba[i + c]) * 255 / a)) }
             }
         }
-        return Picture(width: UInt32(w), height: UInt32(h), rgba: Data(rgba))
+        return BalloonCore.Picture(width: UInt32(w), height: UInt32(h), rgba: Data(rgba))
     }
 }
 

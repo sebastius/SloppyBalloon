@@ -123,7 +123,7 @@ final class AppModel {
     static let maxLines = 5000
 
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = Self.dataDir
         settings = Settings.open(
             path: dir.appendingPathComponent("settings.json").path, secrets: keychain)
         I18n.set(Self.string(settings, "language"))
@@ -312,8 +312,21 @@ final class AppModel {
         }
     }
 
+    /// Where the app keeps its settings and Matrix stores: its own folder (on the Mac, without
+    /// a sandbox, Application Support is the user's own).
+    static var dataDir: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if targetEnvironment(macCatalyst)
+            let dir = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.sebastius.SloppyBalloon")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir
+        #else
+            return base
+        #endif
+    }
+
     static func matrixStore(_ id: String) -> URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        dataDir
             .appendingPathComponent("matrix").appendingPathComponent(id)
     }
 

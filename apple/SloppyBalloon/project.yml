@@ -29,7 +29,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.sebastius.SloppyBalloon
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
-        TARGETED_DEVICE_FAMILY: "1,2"
+        # the iPhone, the iPad, and the Mac (Catalyst, optimised for the Mac)
+        TARGETED_DEVICE_FAMILY: "1,2,6"
+        SUPPORTS_MACCATALYST: YES
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Sloppy Balloon
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
