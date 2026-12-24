@@ -32,6 +32,18 @@ struct ChatView: View {
                     .padding(.vertical, 6)
                 Divider()
             }
+            if buf?.info.group == "invites", case .matrix(let a) = model.backend(ofBuffer: buffer)?.1 {
+                VStack(spacing: 8) {
+                    Text(tr("You are invited to this room.")).font(.subheadline)
+                    HStack {
+                        Button(tr("Decline"), role: .destructive) { model.close(buffer) }
+                        Button(tr("Join")) { a.acceptInvite(buffer: buffer) }.buttonStyle(.borderedProminent)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding()
+                .background(.thinMaterial)
+            }
             if searching {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)

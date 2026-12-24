@@ -85,6 +85,9 @@ final class AppModel {
     /// the people each Matrix account ignores (user ids), by settings id
     var matrixIgnored: [String: [String]] = [:]
     var mentions: [Mention] = []
+    /// a Matrix account (its settings id) whose encrypted messages are locked here: ask how
+    var unlocking: String?
+    @ObservationIgnored var askedKeys: Set<String> = []
     var bans: [UInt64: [Ban]] = [:]
     var channels: [UInt64: [ChannelInfo]] = [:]
     /// nicks whose WHOIS the user asked for (lower case): their answer is shown
@@ -491,6 +494,12 @@ final class AppModel {
             accountStatus(id, message, true)
         case .security(let recovery, let verified):
             security[id] = Security(recovery: recovery, verified: verified)
+            // on a device without the keys (recovery set up elsewhere), ask once how to get them
+            if recovery == "incomplete", !verified, askedKeys.insert(id).inserted { unlocking = id }
+        case .invited(let buffer, let room, let inviter, let direct):
+            if UIApplication.shared.applicationState != .active, bool(direct ? "notify_queries" : "notifications") {
+                inviteNotification(buffer, room, inviter)
+            }
         case .recoveryKey(let key):
             recoveryKey = key
         case .appears(_, let nick, let character):

@@ -23,6 +23,8 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var addingNetwork = false
     @State private var showingSettings = false
+    @State private var enteringKey: String?
+    @State private var key = ""
 
     var body: some View {
         @Bindable var model = model
@@ -66,6 +68,27 @@ struct ContentView: View {
             Button(tr("OK"), role: .cancel) {}
         }
         .background(BrowserLogin(url: model.loginURL) { model.loginURL = nil })
+        .alert(
+            tr("Unlock your encrypted messages"),
+            isPresented: Binding(get: { model.unlocking != nil }, set: { if !$0 { model.unlocking = nil } }),
+            presenting: model.unlocking
+        ) { id in
+            Button(tr("Enter recovery key")) { enteringKey = id }
+            Button(tr("Use another device")) { model.matrix(id)?.verifySelf() }
+            Button(tr("Later"), role: .cancel) {}
+        } message: { id in
+            Text(trf(
+                "To read encrypted messages on {name} here too, enter your recovery key or verify this device with one where you are logged in already.",
+                ["name": model.config(id)?["name"] as? String ?? ""]))
+        }
+        .alert(tr("Recovery key"), isPresented: Binding(get: { enteringKey != nil }, set: { if !$0 { enteringKey = nil } })) {
+            TextField(tr("Recovery key"), text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button(tr("Unlock")) {
+                if let id = enteringKey { model.matrix(id)?.recover(key: key) }
+                key = ""
+            }
+            Button(tr("Cancel"), role: .cancel) { key = "" }
+        }
         .onAppear {
             #if DEBUG
                 // for screenshots in the simulator: -show settings | characters | none

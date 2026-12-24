@@ -69,6 +69,15 @@ extension AppModel {
         UNUserNotificationCenter.current().add(r)
     }
 
+    func inviteNotification(_ buffer: UInt64, _ room: String, _ inviter: String) {
+        guard let b = bufs[buffer], let net = nets[b.info.network] else { return }
+        let c = UNMutableNotificationContent()
+        c.title = trf("{nick} invites you to {room}", ["nick": inviter, "room": room])
+        c.sound = .default
+        c.userInfo = ["network": net.info.name, "buffer": b.info.name]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "invite-\(buffer)", content: c, trigger: nil))
+    }
+
     /// The user looks at buffer: its notifications can go.
     func clearNotifications(_ buffer: UInt64) {
         guard let b = bufs[buffer], let net = nets[b.info.network] else { return }
