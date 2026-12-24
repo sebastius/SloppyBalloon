@@ -381,7 +381,12 @@ final class AppModel {
         }
         #if DEBUG
             // for screenshots in the simulator: -open "#channel" [-view text]
-            if selected == nil, info.name == UserDefaults.standard.string(forKey: "open") {
+            // -open "network/#channel" when more networks have it
+            let want = UserDefaults.standard.string(forKey: "open") ?? ""
+            let (net, name) = want.contains("/")
+                ? (String(want.prefix { $0 != "/" }), String(want.drop { $0 != "/" }.dropFirst()))
+                : ("", want)
+            if selected == nil, info.name == name, net.isEmpty || nets[info.network]?.info.name == net {
                 if let v = UserDefaults.standard.string(forKey: "view") { comicView[info.id] = v != "text" }
                 selected = info.id
             }

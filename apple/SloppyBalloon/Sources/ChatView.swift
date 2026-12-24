@@ -172,7 +172,10 @@ struct LinesView: View {
     let startEditing: (Line) -> Void
 
     var body: some View {
-        let lines = model.lines[buffer] ?? []
+        // only what is shown: a line without words would still take a row
+        let lines = (model.lines[buffer] ?? []).compactMap { l in
+            model.words(l, buffer).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Shown(line: l, words: $0) }
+        }
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -182,19 +185,17 @@ struct LinesView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                     }
-                    ForEach(lines, id: \.id) { line in
-                        if let words = model.words(line, buffer) {
-                            LineRow(line: line, words: words, timestamps: model.bool("show_timestamps"))
-                                .id(line.id)
-                                .contextMenu { menu(line) }
-                        }
+                    ForEach(lines, id: \.line.id) { s in
+                        LineRow(line: s.line, words: s.words, timestamps: model.bool("show_timestamps"))
+                            .id(s.line.id)
+                            .contextMenu { menu(s.line) }
                     }
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 6)
             }
             .defaultScrollAnchor(.bottom)
-            .onChange(of: lines.last?.id) { _, last in
+            .onChange(of: lines.last?.line.id) { _, last in
                 if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
             }
         }
@@ -237,6 +238,12 @@ struct LinesView: View {
             ModerationButtons(buffer: buffer, line: line, reporting: $reporting)
         }
     }
+}
+
+/// A line with its words.
+struct Shown {
+    let line: Line
+    let words: String
 }
 
 struct LineRow: View {
