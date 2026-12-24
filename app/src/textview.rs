@@ -154,6 +154,8 @@ pub struct TextPage {
     line_marks: RefCell<HashMap<u64, (gtk::TextMark, gtk::TextMark)>>,
     /// The newest line shown (its id): a line the view got already from a reload is not added again.
     newest: Cell<u64>,
+    /// What the search bar looks for: marked again when the text is made again.
+    searching: RefCell<String>,
 }
 
 impl TextPage {
@@ -197,6 +199,7 @@ impl TextPage {
             hl_marks: RefCell::new(HashMap::new()),
             line_marks: RefCell::new(HashMap::new()),
             newest: Cell::new(0),
+            searching: RefCell::new(String::new()),
         });
         page.wire();
         page.reload();
@@ -623,6 +626,8 @@ impl TextPage {
         for (i, line) in lines.iter().enumerate() {
             self.add(line, i + PREVIEW_BACKLOG >= n);
         }
+        let q = self.searching.borrow().clone();
+        self.mark_matches(&q);
         self.stick.set(true);
         let me = self.widget.clone();
         glib::idle_add_local_once(move || {
@@ -1027,6 +1032,76 @@ impl TextPage {
                 tb.move_mark(&mark, &it);
             });
         }
+    }
+
+    // ------------------------------------------------------------ search
+
+    /// Mark everything that matches q (case ignored) and go to the newest; how many there are.
+    pub fn search(&self, q: &str) -> usize {
+        self.search_clear();
+        *self.searching.borrow_mut() = q.to_string();
+        let n = self.mark_matches(q);
+        if n > 0 {
+            self.tb.place_cursor(&self.tb.end_iter());
+            self.search_step(q, true);
+        }
+        n
+    }
+
+    /// Mark what matches q; how many.
+    fn mark_matches(&self, q: &str) -> usize {
+        if q.is_empty() {
+            return 0;
+        }
+        let table = self.tb.tag_table();
+        let tag = table.lookup("search").unwrap_or_else(|| {
+            let t = gtk::TextTag::builder()
+                .name("search")
+                .background_rgba(&gtk::gdk::RGBA::new(0.96, 0.83, 0.18, 0.55))
+                .build();
+            table.add(&t);
+            t
+        });
+        let flags = gtk::TextSearchFlags::CASE_INSENSITIVE | gtk::TextSearchFlags::VISIBLE_ONLY;
+        let mut it = self.tb.start_iter();
+        let mut n = 0;
+        while let Some((a, b)) = it.forward_search(q, flags, None) {
+            self.tb.apply_tag(&tag, &a, &b);
+            n += 1;
+            it = b;
+        }
+        n
+    }
+
+    /// The match before (older) or after the one shown.
+    pub fn search_step(&self, q: &str, older: bool) -> bool {
+        let flags = gtk::TextSearchFlags::CASE_INSENSITIVE | gtk::TextSearchFlags::VISIBLE_ONLY;
+        let (from, to) = self.tb.selection_bounds().unwrap_or_else(|| {
+            let c = self.tb.iter_at_mark(&self.tb.get_insert());
+            (c, c)
+        });
+        let hit = if older {
+            from.backward_search(q, flags, None)
+        } else {
+            to.forward_search(q, flags, None)
+        };
+        let Some((a, b)) = hit else { return false };
+        self.tb.select_range(&a, &b);
+        self.stick.set(false);
+        let mark = self.tb.create_mark(None, &a, true);
+        self.view.scroll_to_mark(&mark, 0.1, true, 0.0, 0.4);
+        self.tb.delete_mark(&mark);
+        true
+    }
+
+    pub fn search_clear(&self) {
+        self.searching.borrow_mut().clear();
+        if let Some(t) = self.tb.tag_table().lookup("search") {
+            self.tb
+                .remove_tag(&t, &self.tb.start_iter(), &self.tb.end_iter());
+        }
+        let end = self.tb.end_iter();
+        self.tb.select_range(&end, &end);
     }
 
     /// Scroll a mention into view.

@@ -75,6 +75,9 @@ enum Compose {
 
 pub struct Window {
     app: Weak<App>,
+    search_bar: gtk::SearchBar,
+    search: gtk::SearchEntry,
+    search_count: gtk::Label,
     pub win: adw::ApplicationWindow,
     sidebar: Sidebar,
     title: adw::WindowTitle,
@@ -408,10 +411,42 @@ impl Window {
         input_box.append(&entry);
         input_box.append(&send);
 
+        // searching the text of the window shown
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text(tr("Search in this window"))
+            .width_chars(30)
+            .build();
+        let search_count = gtk::Label::builder()
+            .css_classes(["dim-label", "numeric"])
+            .build();
+        let search_up = gtk::Button::builder()
+            .icon_name("go-up-symbolic")
+            .tooltip_text(tr("Older"))
+            .css_classes(["flat"])
+            .build();
+        let search_down = gtk::Button::builder()
+            .icon_name("go-down-symbolic")
+            .tooltip_text(tr("Newer"))
+            .css_classes(["flat"])
+            .build();
+        let search_row = gtk::Box::builder().spacing(6).build();
+        search_row.append(&search);
+        search_row.append(&search_count);
+        search_row.append(&search_up);
+        search_row.append(&search_down);
+        let search_bar = gtk::SearchBar::builder()
+            .child(&search_row)
+            .show_close_button(true)
+            .build();
+        search_bar.connect_entry(&search);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&search_bar);
+        content.append(&stack);
+
         let members = Members::new();
         let split = adw::OverlaySplitView::builder()
             .sidebar_position(gtk::PackType::End)
-            .content(&stack)
+            .content(&content)
             .min_sidebar_width(180.0)
             .max_sidebar_width(260.0)
             .show_sidebar(members_btn.is_active())
@@ -499,6 +534,9 @@ impl Window {
 
         let w = Rc::new(Window {
             app: Rc::downgrade(app),
+            search_bar: search_bar.clone(),
+            search: search.clone(),
+            search_count: search_count.clone(),
             win,
             sidebar,
             title,
@@ -904,6 +942,46 @@ impl Window {
             }
         };
         add(
+            "find",
+            &["<Control>f"],
+            Box::new(|w| {
+                w.search_bar.set_search_mode(true);
+                w.search.grab_focus();
+            }),
+        );
+        {
+            let me = Rc::downgrade(self);
+            self.search.connect_search_changed(move |_| {
+                if let Some(me) = me.upgrade() {
+                    me.do_search();
+                }
+            });
+            let me = Rc::downgrade(self);
+            let step = move |older: bool| {
+                if let Some(me) = me.upgrade() {
+                    me.search_step(older);
+                }
+            };
+            let s = step.clone();
+            self.search.connect_activate(move |_| s(true));
+            let s = step.clone();
+            self.search.connect_previous_match(move |_| s(true));
+            let s = step.clone();
+            self.search.connect_next_match(move |_| s(false));
+            let s = step.clone();
+            self.search_up_down(move |older| s(older));
+            let me = Rc::downgrade(self);
+            self.search_bar
+                .connect_search_mode_enabled_notify(move |b| {
+                    if !b.is_search_mode()
+                        && let Some(me) = me.upgrade()
+                        && let Some(t) = me.current_text()
+                    {
+                        t.search_clear();
+                    }
+                });
+        }
+        add(
             "toggle-view",
             &["<Control>e"],
             Box::new(|w| w.toggle_view()),
@@ -1196,6 +1274,15 @@ impl Window {
     pub fn show_buffer(&self, b: Option<u64>) {
         let Some(app) = self.app() else { return };
         let b = b.filter(|b| app.bufs.borrow().contains_key(b));
+        // another window: the search starts again there
+        if self.buffer.get() != b
+            && self.search_bar.is_search_mode()
+            && let Some(t) = self.current_text()
+        {
+            t.search_clear();
+            let me = self.search.clone();
+            glib::idle_add_local_once(move || me.emit_by_name::<()>("search-changed", &[]));
+        }
         if self.buffer.get() != b
             && self.typing_sent.replace(false)
             && let Some(o) = self.buffer.get()
@@ -2072,6 +2159,51 @@ impl Window {
     }
 
     // ------------------------------------------------------------ menus
+
+    /// The text view of the window shown.
+    fn current_text(&self) -> Option<Rc<TextPage>> {
+        let b = self.buffer.get()?;
+        self.pages.borrow().get(&b).map(|p| p.text.clone())
+    }
+
+    /// The up and down buttons of the search bar: older and newer matches.
+    fn search_up_down(&self, f: impl Fn(bool) + Clone + 'static) {
+        let row = self.search_bar.child().and_downcast::<gtk::Box>();
+        let Some(row) = row else { return };
+        let mut c = row.first_child();
+        let mut n = 0;
+        while let Some(w) = c {
+            if let Some(b) = w.downcast_ref::<gtk::Button>() {
+                let f = f.clone();
+                let older = n == 0;
+                b.connect_clicked(move |_| f(older));
+                n += 1;
+            }
+            c = w.next_sibling();
+        }
+    }
+
+    /// Search the text of the window shown for what the search bar says (the text view,
+    /// where the matches can be marked).
+    fn do_search(&self) {
+        let Some(t) = self.current_text() else { return };
+        let q = self.search.text().to_string();
+        if !q.is_empty() && self.view_comic.is_active() {
+            self.view_text.set_active(true);
+        }
+        let n = t.search(&q);
+        self.search_count.set_label(&match (q.is_empty(), n) {
+            (true, _) => String::new(),
+            (false, 0) => tr("Not found"),
+            (false, n) => trf("{n} found", &[("n", &n.to_string())]),
+        });
+    }
+
+    fn search_step(&self, older: bool) {
+        if let Some(t) = self.current_text() {
+            t.search_step(&self.search.text(), older);
+        }
+    }
 
     /// The comic panels in view of buffer b, as a picture.
     pub fn comic_picture(&self, b: u64) -> Option<gdk::MemoryTexture> {
@@ -3164,6 +3296,7 @@ const SHORTCUTS_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;p</property><property name="title">Show or hide people</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">F9</property><property name="title">Show or hide networks and channels</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;&lt;Shift&gt;m</property><property name="title">Mentions</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;f</property><property name="title">Search in this window</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;plus &lt;Control&gt;minus</property><property name="title">Bigger / smaller (letters or comic panels)</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;0</property><property name="title">Normal size</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;comma</property><property name="title">Preferences</property></object></child>
@@ -3264,6 +3397,12 @@ pub fn test_hook(app: &Rc<App>) {
         if let (Some(b), Ok(path)) = (found, std::env::var("SLOPPY_BALLOON_SAVE_COMIC")) {
             let pic = w.comic_picture(b);
             eprintln!("save-comic: {:?}", pic.map(|p| p.save_to_png(&path)));
+        }
+        // SLOPPY_BALLOON_FIND=text: search the window shown
+        if let (Some(_), Ok(q)) = (found, std::env::var("SLOPPY_BALLOON_FIND")) {
+            w.search_bar.set_search_mode(true);
+            w.search.set_text(&q);
+            w.do_search();
         }
         // SLOPPY_BALLOON_SCROLL=top: the user scrolls to the top, a few times
         if let (Some(b), Ok(_)) = (found, std::env::var("SLOPPY_BALLOON_SCROLL")) {

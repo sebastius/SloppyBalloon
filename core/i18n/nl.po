@@ -1490,3 +1490,18 @@ msgstr "De strip opslaan als afbeelding"
 
 msgid "Could not save the picture: {e}"
 msgstr "De afbeelding opslaan is mislukt: {e}"
+
+msgid "Search in this window"
+msgstr "Zoeken in dit venster"
+
+msgid "Older"
+msgstr "Ouder"
+
+msgid "Newer"
+msgstr "Nieuwer"
+
+msgid "Not found"
+msgstr "Niet gevonden"
+
+msgid "{n} found"
+msgstr "{n} gevonden"
