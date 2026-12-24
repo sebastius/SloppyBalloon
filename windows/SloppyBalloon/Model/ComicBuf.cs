@@ -25,7 +25,7 @@ internal sealed partial class ComicBuf
         Buffer = buffer;
         Network = network;
         heard = new Heard(session, buffer);
-        comic = new Comic(model.Cast, model.Art, model.ComicFont, model.ComicSize, false, heard);
+        comic = new Comic(model.Cast, model.Art, model.ComicFont, model.ComicSize, model.Bool("extra_rules"), heard);
         model.Cast.AddSelfNick(model.MyNick(network));
     }
 
@@ -35,11 +35,14 @@ internal sealed partial class ComicBuf
         comic.Clear();
         heard.Take();
         Panels.Clear();
+        lastId = 0;
         var list = lines.ToList();
         if (list.Count > 0 || model.Members(Buffer).Length > 0) Title();
         foreach (var l in list) Feed(l);
         Drain();
     }
+
+    public void Relook(string nick, string look) => comic.Relook(nick, look);
 
     public void Clear()
     {
@@ -48,8 +51,13 @@ internal sealed partial class ComicBuf
         Panels.Clear();
     }
 
+    /// <summary>The last line fed: a line that comes again (made from the core's lines while
+    /// its event waited for the UI thread) is not said twice.</summary>
+    private ulong lastId;
+
     public void Add(Line line)
     {
+        if (line.Id <= lastId) return;
         if (Panels.Count == 0) Title();
         Feed(line);
         Drain();
@@ -76,6 +84,7 @@ internal sealed partial class ComicBuf
 
     private void Feed(Line line)
     {
+        lastId = Math.Max(lastId, line.Id);
         var when = line.Time;
         var text = BalloonCoreMethods.LineWords(line, model.BufferName(Buffer), model.Language);
         switch (line.Kind)
@@ -98,6 +107,7 @@ internal sealed partial class ComicBuf
                 comic.Say(line.Nick, line.Text.StartsWith('(') ? line.Text : $"({line.Text})", false, when, false);
                 break;
             case LineKind.Join or LineKind.Part or LineKind.Quit or LineKind.Nick:
+                if (model.Str("joins") == "hide") break;
                 if (text != null && !(line.Own && line.Kind == LineKind.Join)) comic.Event(text, when);
                 break;
             case LineKind.Kick or LineKind.Topic:

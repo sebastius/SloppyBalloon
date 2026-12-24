@@ -25,31 +25,81 @@ public abstract class Observable : INotifyPropertyChanged
 /// <summary>A row in the channel list: a network's heading, or one of its buffers.</summary>
 public sealed class BufferItem : Observable
 {
-    internal BufferItem(BufferInfo info) => this.info = info;
+    internal BufferItem(BufferInfo info)
+    {
+        this.info = info;
+        unread = info.Unread;
+        highlights = info.Highlights;
+    }
 
     internal BufferInfo info;
+    private uint unread, highlights;
+    private bool muted, connected = true;
+
     public ulong Id => info.Id;
     public ulong Network => info.Network;
     internal BufferKind Kind => info.Kind;
 
     public string Name => string.IsNullOrEmpty(info.Title) ? info.Name : info.Title;
-    /// <summary>The topic, without IRC's formatting codes (they come later, as formatting).</summary>
+    /// <summary>The topic, without IRC's formatting codes.</summary>
     public string Topic => BalloonCoreMethods.Strip(info.Topic);
     public bool IsServer => info.Kind == BufferKind.Server;
+    public bool IsChannel => info.Kind == BufferKind.Channel;
+    public bool IsQuery => info.Kind == BufferKind.Query;
     public string Glyph => info.Kind switch
     {
         BufferKind.Server => "\uE968",  // network
         BufferKind.Query => "\uE77B",   // person
-        _ => "\uE8F2",                  // conversation
+        _ => info.Encrypted ? "\uE72E" : "\uE8F2", // lock, conversation
     };
-    public int Unread => (int)info.Unread;
-    public bool HasBadge => info.Unread > 0 && info.Muted != true;
+
+    public int Unread => (int)unread;
+    public bool HasBadge => unread > 0 && (!muted || highlights > 0);
+    /// <summary>Someone mentioned the user: the badge stands out.</summary>
+    public bool Mentioned => highlights > 0;
     public Thickness Indent => new(IsServer ? 0 : 16, 0, 0, 0);
+    /// <summary>Unread talk: the name in bold.</summary>
+    public Windows.UI.Text.FontWeight Weight =>
+        unread > 0 && !muted ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+    /// <summary>A channel the user is not in (any more), or a network not connected: dimmed.</summary>
+    public double Dim => (IsChannel && !info.Joined) || (IsServer && !connected) ? 0.5 : 1.0;
+
+    internal bool Muted
+    {
+        get => muted;
+        set { muted = value; Refresh(); }
+    }
+
+    internal bool Connected
+    {
+        get => connected;
+        set { connected = value; Changed(nameof(Dim)); }
+    }
 
     internal void Update(BufferInfo b)
     {
         info = b;
-        foreach (var n in new[] { nameof(Name), nameof(Topic), nameof(Unread), nameof(HasBadge) })
+        foreach (var n in new[] { nameof(Name), nameof(Topic), nameof(Glyph), nameof(Dim) })
+            Changed(n);
+    }
+
+    /// <summary>A line someone said came in while the buffer was not shown.</summary>
+    internal void Heard(bool highlight)
+    {
+        unread++;
+        if (highlight) highlights++;
+        Refresh();
+    }
+
+    internal void MarkRead()
+    {
+        unread = highlights = 0;
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        foreach (var n in new[] { nameof(Unread), nameof(HasBadge), nameof(Mentioned), nameof(Weight) })
             Changed(n);
     }
 }

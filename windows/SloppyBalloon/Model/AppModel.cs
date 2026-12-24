@@ -37,6 +37,15 @@ internal sealed class AppModel
     /// <summary>The buffer the window shows changed, or what it is (its topic, its name).</summary>
     public event Action<ulong>? BufferChanged;
 
+    /// <summary>Someone said something where the user was not looking: for a notification.</summary>
+    public event Action<BufferItem, Line>? LineHeard;
+
+    /// <summary>A Matrix picture fetched (for the comic and the text).</summary>
+    public event Action<MatrixEvent.Media>? MediaCame;
+
+    /// <summary>A network's status changed (connected, reconnecting...).</summary>
+    public event Action<ulong>? NetworkStatus;
+
     /// <summary>The core asks to show a buffer (a channel joined, a query opened).</summary>
     public event Action<ulong>? WantOpen;
 
@@ -95,17 +104,22 @@ internal sealed class AppModel
         return c;
     }
 
-    /// <summary>The renderer for the default background, made once.</summary>
-    internal ComicRenderer Renderer(bool dark)
+    /// <summary>Whether the comic is dark: always, never, or as the system is.</summary>
+    public bool ComicDark(bool systemDark) => Str("comic_dark") switch
     {
-        var key = $"{ComicFont}|{ComicSize}|{dark}";
+        "dark" => true,
+        "light" => false,
+        _ => systemDark,
+    };
+
+    /// <summary>The renderer for a background, made once.</summary>
+    internal ComicRenderer Renderer(bool dark, string background)
+    {
+        var key = $"{ComicFont}|{ComicSize}|{dark}|{background}";
         if (renderers.TryGetValue(key, out var r)) return r;
-        // the classic paper of the other apps (app/src/theme.rs)
-        var theme = dark
-            ? new ComicTheme(new[] { 0.87, 0.87, 0.85 }, new[] { 0.13, 0.13, 0.14 }, new[] { 0.62, 0.62, 0.62 }, true)
-            : new ComicTheme(new[] { 0.0, 0.0, 0.0 }, new[] { 1.0, 1.0, 1.0 }, new[] { 0.35, 0.35, 0.35 }, false);
-        r = new ComicRenderer(Art, ComicFont, ComicSize, theme, Art.DefaultBackground(),
-            Get("name_tags")?.GetValue<bool>() ?? true,
+        var paper = ComicPaper.Named(Str("comic_theme"));
+        r = new ComicRenderer(Art, ComicFont, ComicSize, paper.Theme(dark), background,
+            Bool("name_tags"),
             new ComicWords(T("Starring"), T("{nick} shares:"), T("Loading picture…"), T("No picture")));
         renderers[key] = r;
         return r;
@@ -122,6 +136,106 @@ internal sealed class AppModel
     {
         if (settings.Set(key, value?.ToJsonString() ?? "null")) settings.Save();
     }
+
+    /// <summary>A setting changed (its key): the views follow.</summary>
+    public event Action<string>? SettingChanged;
+
+    public JsonNode? Value(string key) => Get(key);
+
+    public string Str(string key) => Get(key) is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+
+    public bool Bool(string key) => Get(key) is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+    public double Num(string key) => Get(key) is JsonValue v && v.TryGetValue<double>(out var d) ? d : 0;
+
+    public string[] List(string key) =>
+        (Get(key) as JsonArray)?.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").ToArray() ?? Array.Empty<string>();
+
+    /// <summary>A setting the user changed: kept, and passed on to what uses it.</summary>
+    public void Set(string key, JsonNode? value)
+    {
+        Put(key, value);
+        switch (key)
+        {
+            case "comic_font_size" or "comic_theme" or "comic_dark" or "name_tags" or "default_background" or "backgrounds":
+                renderers.Clear();
+                break;
+            case "extra_rules":
+                comics.Clear();
+                break;
+            case "my_character":
+                if (Art.Names().Contains(Str(key))) Cast.SetSelfLook(Str(key));
+                foreach (var m in backends.Values.OfType<MatrixAccount>())
+                    if (Bool("announce_character")) m.SetCharacter(Str(key));
+                comics.Clear();
+                break;
+            case "joins" or "mirc_colors" or "nick_colors" or "show_timestamps":
+                lines.Clear();
+                comics.Clear();
+                break;
+            case "show_motd" or "highlight_words":
+                foreach (var (id, b) in backends)
+                    if (b is IrcNetwork n && Config(id) is { } c) n.SetConfig(IrcConfigOf(c));
+                break;
+        }
+        SettingChanged?.Invoke(key);
+    }
+
+    /// <summary>"network/buffer" in lower case: how the settings name a buffer.</summary>
+    public string Key(ulong buffer)
+    {
+        var b = Buffers.FirstOrDefault(x => x.Id == buffer);
+        if (b == null) return "";
+        var net = session.Networks().FirstOrDefault(n => n.Id == b.Network)?.Name ?? "";
+        return $"{net}/{b.info.Name}".ToLowerInvariant();
+    }
+
+    public string? PerBuffer(string setting, ulong buffer) =>
+        (Get(setting) as JsonObject)?[Key(buffer)] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    public void SetPerBuffer(string setting, ulong buffer, string value)
+    {
+        var o = Get(setting) as JsonObject ?? new JsonObject();
+        o[Key(buffer)] = value;
+        Set(setting, o);
+    }
+
+    /// <summary>Muted: new messages give no count; mentions still do.</summary>
+    public bool IsMuted(ulong buffer)
+    {
+        if (Buffers.FirstOrDefault(x => x.Id == buffer)?.info.Muted is bool m) return m;
+        return List("muted").Contains(Key(buffer));
+    }
+
+    public void SetMuted(ulong buffer, bool on)
+    {
+        var k = Key(buffer);
+        Set("muted", new JsonArray(List("muted").Where(x => x != k).Concat(on ? new[] { k } : Array.Empty<string>())
+            .Select(x => (JsonNode)JsonValue.Create(x)!).ToArray()));
+        if (BackendOf(buffer) is LoungeAccount a) a.SetMuted(buffer, on);
+        if (Buffers.FirstOrDefault(x => x.Id == buffer) is { } item) { item.Muted = on; if (on) item.MarkRead(); }
+    }
+
+    /// <summary>The comic's background in a buffer.</summary>
+    public string Background(ulong buffer)
+    {
+        var all = Art.Backgrounds();
+        var def = Str("default_background");
+        var name = PerBuffer("backgrounds", buffer) ?? (string.IsNullOrEmpty(def) ? Art.DefaultBackground() : def);
+        return all.Contains(name) ? name : Art.DefaultBackground();
+    }
+
+    /// <summary>Whether a buffer shows its comic (else its text).</summary>
+    public bool ShowsComic(ulong buffer)
+    {
+        var b = Buffers.FirstOrDefault(x => x.Id == buffer);
+        if (b == null || b.IsServer) return false;
+        return (PerBuffer("views", buffer) ?? Str("default_view")) != "text";
+    }
+
+    public void SetShowsComic(ulong buffer, bool on) => SetPerBuffer("views", buffer, on ? "comic" : "text");
+
+    public void ForgetSecrets(string id) => settings.ForgetSecrets(id);
 
     public List<JsonObject> Configs =>
         (Get("networks") as JsonArray)?.OfType<JsonObject>().ToList() ?? new();
@@ -159,6 +273,112 @@ internal sealed class AppModel
         all.Add(cfg.DeepClone());
         Put("networks", new JsonArray(all.ToArray()));
         if (Config(S(cfg, "id")) is { } saved) StartBackend(saved);
+    }
+
+    /// <summary>A network changed in the settings: its backend anew.</summary>
+    public void ChangeNetwork(string id, JsonObject cfg)
+    {
+        EditConfig(id, c =>
+        {
+            foreach (var (k, v) in cfg) c[k] = v?.DeepClone();
+        });
+        StopBackend(id);
+        if (Config(id) is { } saved) StartBackend(saved);
+    }
+
+    public void RemoveNetwork(string id)
+    {
+        StopBackend(id);
+        Put("networks", new JsonArray(Configs.Where(c => S(c, "id") != id).Select(x => (JsonNode)x.DeepClone()).ToArray()));
+        settings.ForgetSecrets(id);
+        try
+        {
+            var store = Path.Combine(DataDir, "matrix", id);
+            if (Directory.Exists(store)) Directory.Delete(store, true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private void StopBackend(string id)
+    {
+        if (!backends.Remove(id, out var b)) return;
+        switch (b)
+        {
+            case IrcNetwork n: n.Disconnect("Sloppy Balloon", false); n.Remove(); break;
+            case LoungeAccount a: a.Disconnect(false); a.Remove(); break;
+            case MatrixAccount m: m.Remove(); break;
+        }
+        foreach (var (net, cid) in configOfNetwork.Where(x => x.Value == id).ToList())
+        {
+            configOfNetwork.Remove(net);
+            foreach (var x in Buffers.Where(x => x.Network == net).ToList()) Drop(x.Id);
+        }
+    }
+
+    private void Drop(ulong buffer)
+    {
+        if (Buffers.FirstOrDefault(x => x.Id == buffer) is { } gone) Buffers.Remove(gone);
+        lines.Remove(buffer);
+        comics.Remove(buffer);
+    }
+
+    /// <summary>The settings' id of the network a buffer is on.</summary>
+    public string? ConfigIdOf(ulong buffer)
+    {
+        var item = Buffers.FirstOrDefault(b => b.Id == buffer);
+        if (item == null) return null;
+        if (configOfNetwork.TryGetValue(item.Network, out var id)) return id;
+        foreach (var (cid, b) in backends)
+            if (b is LoungeAccount a && a.Networks().Contains(item.Network)) return cid;
+        return null;
+    }
+
+    public JsonObject? ConfigOf(ulong buffer) => ConfigIdOf(buffer) is { } id ? Config(id) : null;
+
+    public bool IsConnected(string id) => backends.GetValueOrDefault(id) switch
+    {
+        IrcNetwork n => n.IsConnected(),
+        LoungeAccount a => a.IsConnected(),
+        MatrixAccount m => m.IsConnected(),
+        _ => false,
+    };
+
+    public void Connect(string id, bool on)
+    {
+        switch (backends.GetValueOrDefault(id))
+        {
+            case IrcNetwork n: if (on) n.Connect(); else n.Disconnect("Sloppy Balloon", false); break;
+            case LoungeAccount a: if (on) a.Connect(); else a.Disconnect(false); break;
+            case MatrixAccount m: if (on) m.Connect(); else m.Disconnect(); break;
+        }
+    }
+
+    public bool IsIrc(ulong buffer) => BackendOf(buffer) is IrcNetwork;
+    public bool IsLounge(ulong buffer) => BackendOf(buffer) is LoungeAccount;
+    public bool IsMatrix(ulong buffer) => BackendOf(buffer) is MatrixAccount;
+
+    /// <summary>A channel joined (on IRC or The Lounge: /join; on Matrix: an address).</summary>
+    public void Join(ulong onBuffer, string channel)
+    {
+        channel = channel.Trim();
+        if (channel.Length == 0) return;
+        switch (BackendOf(onBuffer))
+        {
+            case MatrixAccount m: m.JoinRoom(channel); break;
+            default:
+                if (!channel.StartsWith('#') && !channel.StartsWith('&')) channel = "#" + channel;
+                Input(onBuffer, "/join " + channel);
+                break;
+        }
+    }
+
+    /// <summary>The status of a network, in words ("Connected", "Reconnecting in 10 s").</summary>
+    public string StatusOf(ulong network)
+    {
+        var n = session.Networks().FirstOrDefault(x => x.Id == network);
+        return n == null ? "" : BalloonCoreMethods.StatusWords(n.Status, Language).Text;
     }
 
     private void StartBackend(JsonObject cfg)
@@ -208,6 +428,68 @@ internal sealed class AppModel
             S(cfg, "session"), store, passphrase, $"Sloppy Balloon ({Environment.MachineName})");
     }
 
+    /// <summary>A Matrix account's keys, as it last told them.</summary>
+    public sealed record Security(string Recovery, bool Verified);
+
+    private readonly Dictionary<string, Security> security = new();
+    private readonly Dictionary<string, string[]> matrixIgnored = new();
+
+    public Security? SecurityOf(string id) => security.GetValueOrDefault(id);
+
+    public MatrixAccount? Matrix(string id) => backends.GetValueOrDefault(id) as MatrixAccount;
+
+    /// <summary>The Matrix accounts: (settings id, name).</summary>
+    public IEnumerable<(string, string)> MatrixAccounts() =>
+        backends.Where(b => b.Value is MatrixAccount).Select(b => (b.Key, NameOf(b.Key)));
+
+    /// <summary>Matrix's keys changed, a recovery key was made, a verification goes on, an
+    /// invitation came: for the window to show.</summary>
+    public event Action<string, MatrixEvent>? MatrixNews;
+
+    /// <summary>An IRC network's ignore list: a mask added or taken away (the core is told).</summary>
+    public void SetIgnored(string id, string mask, bool on)
+    {
+        EditConfig(id, c =>
+        {
+            var list = (c["ignore"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").Where(x => x.Length > 0 && x != mask).ToList() ?? new();
+            if (on) list.Add(mask);
+            c["ignore"] = new JsonArray(list.Select(x => (JsonNode)JsonValue.Create(x)!).ToArray());
+        });
+        if (backends.GetValueOrDefault(id) is IrcNetwork n && Config(id) is { } cfg) n.SetConfig(IrcConfigOf(cfg));
+    }
+
+    /// <summary>Whether nick is ignored where buffer is (IRC: by the masks; Matrix: by account).</summary>
+    public bool IsIgnored(ulong buffer, string nick)
+    {
+        if (ConfigIdOf(buffer) is not { } id) return false;
+        var member = session.Members(buffer).FirstOrDefault(x => string.Equals(x.Nick, nick, StringComparison.OrdinalIgnoreCase));
+        if (BackendOf(buffer) is MatrixAccount)
+            return matrixIgnored.GetValueOrDefault(id)?.Contains(member?.Account ?? nick) == true;
+        var who = $"{nick}!{member?.Host ?? "*@*"}".ToLowerInvariant();
+        return (Config(id)?["ignore"] as JsonArray)?.Any(x => Glob(x?.GetValue<string>()?.ToLowerInvariant() ?? "", who)) == true;
+    }
+
+    /// <summary>Ignore or stop ignoring nick where buffer is.</summary>
+    public void Ignore(ulong buffer, string nick, bool on)
+    {
+        if (ConfigIdOf(buffer) is not { } id) return;
+        if (BackendOf(buffer) is MatrixAccount m)
+        {
+            var member = session.Members(buffer).FirstOrDefault(x => x.Nick == nick);
+            m.IgnoreUser(buffer, member?.Account ?? nick, on);
+            return;
+        }
+        if (on) SetIgnored(id, $"{nick}!*@*", true);
+        else
+            foreach (var mask in (Config(id)?["ignore"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").ToList() ?? new())
+                if (Glob(mask.ToLowerInvariant(), $"{nick}!*@*".ToLowerInvariant()) || mask.StartsWith(nick + "!", StringComparison.OrdinalIgnoreCase))
+                    SetIgnored(id, mask, false);
+    }
+
+    private static bool Glob(string pattern, string text) =>
+        System.Text.RegularExpressions.Regex.IsMatch(text,
+            "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".") + "$");
+
     private string NameOf(string id) => Config(id) is { } c ? S(c, "name") : "";
 
     private void OnMatrix(string id, MatrixEvent e)
@@ -229,6 +511,29 @@ internal sealed class AppModel
                 break;
             case MatrixEvent.Failed f:
                 Status?.Invoke(NameOf(id), f.Message, true);
+                break;
+            case MatrixEvent.Security sec:
+                security[id] = new Security(sec.Recovery, sec.Verified);
+                MatrixNews?.Invoke(id, e);
+                break;
+            case MatrixEvent.RecoveryKey or MatrixEvent.Verification or MatrixEvent.RoomsFound:
+                MatrixNews?.Invoke(id, e);
+                break;
+            case MatrixEvent.Invited inv:
+                MatrixNews?.Invoke(id, e);
+                break;
+            case MatrixEvent.Appears ap:
+                if (Cast.SetLook(ap.Nick, ap.Character) is { } got)
+                    foreach (var c in comics.Values) c.Relook(ap.Nick, got);
+                break;
+            case MatrixEvent.Ignored ig:
+                matrixIgnored[id] = ig.Users;
+                break;
+            case MatrixEvent.FileSent fs when fs.Error.Length > 0:
+                Status?.Invoke(NameOf(id), T("Sending {name} failed: {e}").Replace("{name}", fs.Name).Replace("{e}", fs.Error), true);
+                break;
+            case MatrixEvent.Media md:
+                MediaCame?.Invoke(md);
                 break;
         }
     }
@@ -300,13 +605,25 @@ internal sealed class AppModel
 
     private LineItem? Item(Line line, string bufferName)
     {
+        if (line.Kind is LineKind.Join or LineKind.Part or LineKind.Quit or LineKind.Nick && Str("joins") == "hide") return null;
+        if (line.Kind == LineKind.Motd && !Bool("show_motd")) return null;
         var w = BalloonCoreMethods.LineWords(line, bufferName, Language);
         return w == null ? null : new LineItem(line, w);
     }
 
+    /// <summary>The buffer the window shows (its new lines are read already).</summary>
+    public ulong? Shown { get; private set; }
+
+    /// <summary>The window is in front: what it shows is being read.</summary>
+    public bool Active { get; set; } = true;
+
     /// <summary>The user looks at buffer.</summary>
     public void Opened(ulong buffer)
     {
+        Shown = buffer;
+        Buffers.FirstOrDefault(x => x.Id == buffer)?.MarkRead();
+        if (ConfigIdOf(buffer) is { } cid)
+            Put("last_buffer", new JsonArray(JsonValue.Create(cid), JsonValue.Create(Buffers.FirstOrDefault(x => x.Id == buffer)?.info.Name ?? "")));
         switch (BackendOf(buffer))
         {
             case IrcNetwork n: n.SetActive(buffer); break;
@@ -385,6 +702,12 @@ internal sealed class AppModel
                     while (list.Count > MaxLines) list.RemoveAt(0);
                 }
                 if (comics.TryGetValue(l.Buffer, out var cb)) cb.Add(l.Line);
+                if (Buffers.FirstOrDefault(x => x.Id == l.Buffer) is { } heard && !l.Line.Own && !l.Line.History
+                    && l.Line.Kind is LineKind.Privmsg or LineKind.Action or LineKind.Notice)
+                {
+                    if (l.Buffer != Shown || !Active) LineHeard?.Invoke(heard, l.Line);
+                    if (l.Buffer != Shown) heard.Heard(l.Line.Highlight || heard.IsQuery);
+                }
                 break;
             case ModelEvent.LineChanged l:
                 if (lines.TryGetValue(l.Buffer, out var ll))
@@ -410,6 +733,9 @@ internal sealed class AppModel
                 break;
             case ModelEvent.NetworkChanged n:
                 Cast.AddSelfNick(n.Network.Nick);
+                foreach (var x in Buffers.Where(x => x.Network == n.Network.Id && x.IsServer))
+                    x.Connected = n.Network.Status is NetStatus.Connected;
+                NetworkStatus?.Invoke(n.Network.Id);
                 break;
             case ModelEvent.WantOpen w:
                 WantOpen?.Invoke(w.Buffer);
@@ -422,6 +748,9 @@ internal sealed class AppModel
     {
         if (Buffers.Any(x => x.Id == b.Id)) return;
         var item = new BufferItem(b);
+        Buffers.Add(item); // (for Key, which looks the buffer up)
+        item.Muted = IsMuted(b.Id);
+        Buffers.Remove(item);
         int at = Buffers.Count;
         var last = -1;
         for (int i = 0; i < Buffers.Count; i++)
