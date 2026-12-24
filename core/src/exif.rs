@@ -203,7 +203,10 @@ fn heif(d: &mut [u8], strip: bool) -> bool {
     // the items: id -> whether it is EXIF or XMP
     let mut exif_items = Vec::new();
     let mut xmp_items = Vec::new();
-    if let Some(&(_, is, ie)) = inner.iter().find(|b| &b.0 == b"iinf") {
+    // a box can be empty, even one that should have a version (found by fuzzing)
+    if let Some(&(_, is, ie)) = inner.iter().find(|b| &b.0 == b"iinf")
+        && is < ie
+    {
         let v = d[is];
         let first = is + 4 + if v == 0 { 2 } else { 4 };
         for (kind, s, e) in boxes(d, first, ie) {
@@ -236,7 +239,9 @@ fn heif(d: &mut [u8], strip: bool) -> bool {
     }
     // where the items are: id -> (start, end) in d
     let mut places: Vec<(usize, usize, usize)> = Vec::new();
-    if let Some(&(_, ls, le)) = inner.iter().find(|b| &b.0 == b"iloc") {
+    if let Some(&(_, ls, le)) = inner.iter().find(|b| &b.0 == b"iloc")
+        && ls < le
+    {
         let v = d[ls];
         let mut p = ls + 4;
         let (Some(a), Some(b)) = (be(d, p, 1), be(d, p + 1, 1)) else {
