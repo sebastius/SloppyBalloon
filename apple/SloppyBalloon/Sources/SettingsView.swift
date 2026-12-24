@@ -15,6 +15,8 @@ struct SettingsView: View {
                     toggle("show_timestamps", tr("Show times"))
                     picker("joins", tr("Joins and parts"), [("show", tr("Show")), ("compact", tr("Compact")), ("hide", tr("Hide"))])
                     toggle("show_motd", tr("Show the message of the day"))
+                    toggle("nick_colors", tr("Coloured nicknames"))
+                    toggle("mirc_colors", tr("mIRC colours"))
                 }
                 Section(tr("Comic")) {
                     NavigationLink {

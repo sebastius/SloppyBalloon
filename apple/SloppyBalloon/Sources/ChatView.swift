@@ -186,7 +186,9 @@ struct LinesView: View {
                             .padding(.vertical, 8)
                     }
                     ForEach(lines, id: \.line.id) { s in
-                        LineRow(line: s.line, words: s.words, timestamps: model.bool("show_timestamps"))
+                        LineRow(
+                            line: s.line, words: s.words, timestamps: model.bool("show_timestamps"),
+                            formatting: model.bool("mirc_colors"), nickColors: model.bool("nick_colors"))
                             .id(s.line.id)
                             .contextMenu { menu(s.line) }
                     }
@@ -247,9 +249,13 @@ struct Shown {
 }
 
 struct LineRow: View {
+    @Environment(\.colorScheme) private var scheme
     let line: Line
     let words: String
     let timestamps: Bool
+    /// IRC's colours, bold, italic... shown (else taken out)
+    var formatting = true
+    var nickColors = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -297,6 +303,27 @@ struct LineRow: View {
         }
     }
 
+    /// IRC's formatting codes as styles (the core reads them).
+    static func formatted(_ text: String) -> AttributedString {
+        var out = AttributedString()
+        for span in formatSpans(text: text) {
+            var a = AttributedString(span.text)
+            let st = span.style
+            var font = Font.body
+            if st.mono { font = .body.monospaced() }
+            if st.bold { font = font.bold() }
+            if st.italic { font = font.italic() }
+            if st.bold || st.italic || st.mono { a.font = font }
+            if st.underline { a.underlineStyle = .single }
+            if st.strike { a.strikethroughStyle = .single }
+            let (fg, bg) = st.reverse ? (st.bg, st.fg) : (st.fg, st.bg)
+            if let c = fg.flatMap(Color.init(hex:)) { a.foregroundColor = c }
+            if let c = bg.flatMap(Color.init(hex:)) { a.backgroundColor = c }
+            out += a
+        }
+        return out
+    }
+
     /// The words, with links that open on a tap.
     private var attributed: AttributedString {
         // who said it, before the words: <nick> talk, * nick acts, -nick- notice
@@ -309,10 +336,13 @@ struct LineRow: View {
             default: break
             }
         }
-        var s = AttributedString(who + strip(text: words) + (line.edited ? " " + tr("(edited)") : ""))
-        if !who.isEmpty, let r = s.range(of: who) {
-            s[r].font = .body.weight(.semibold)
+        var s = AttributedString(who)
+        s.font = .body.weight(.semibold)
+        if nickColors, !line.own, let c = Color(hex: NickColors.color(line.nick, dark: scheme == .dark)) {
+            s.foregroundColor = c
         }
+        s += formatting ? Self.formatted(words) : AttributedString(strip(text: words))
+        if line.edited { s += AttributedString(" " + tr("(edited)")) }
         if let d = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let plain = String(s.characters)
             for m in d.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
@@ -363,5 +393,34 @@ struct MembersView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("Done")) { dismiss() } }
         }
+    }
+}
+
+/// Each nick its own colour, from the same palettes and hash as the Linux app's theme.
+enum NickColors {
+    static let light = [
+        "#c01c28", "#1c71d8", "#26a269", "#e66100", "#813d9c", "#0b8a9a", "#a51d2d", "#986a44",
+        "#3584e4", "#2ec27e", "#c64600", "#9141ac", "#1a5fb4", "#63452c",
+    ]
+    static let dark = [
+        "#ff7b63", "#78aeed", "#8ff0a4", "#ffbe6f", "#dc8add", "#5cd8e6", "#f66151", "#cdab8f",
+        "#99c1f1", "#57e389", "#ffa348", "#c061cb", "#62a0ea", "#deddda",
+    ]
+
+    static func color(_ nick: String, dark: Bool) -> String {
+        var h: UInt32 = 5381
+        for c in nick.lowercased().utf8 { h = (h &* 33) ^ UInt32(c) }
+        let pal = dark ? Self.dark : light
+        return pal[Int(h % UInt32(pal.count))]
+    }
+}
+
+extension Color {
+    /// "#rrggbb"
+    init?(hex: String) {
+        guard hex.hasPrefix("#"), hex.count == 7, let v = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+        self.init(
+            red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255,
+            blue: Double(v & 0xff) / 255)
     }
 }
