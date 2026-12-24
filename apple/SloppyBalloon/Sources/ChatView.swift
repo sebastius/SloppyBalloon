@@ -1,0 +1,326 @@
+// A buffer: its lines as text or as a comic, who is typing, and the line to type in.
+import BalloonCore
+import SwiftUI
+
+struct ChatView: View {
+    @Environment(AppModel.self) private var model
+    let buffer: UInt64
+    @State private var text = ""
+    @State private var replyTo: Line?
+    @State private var editingLine: Line?
+    @State private var showingMembers = false
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        let buf = model.bufs[buffer]
+        VStack(spacing: 0) {
+            if let topic = buf?.info.topic, !topic.isEmpty {
+                Text(strip(text: topic))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 6)
+                Divider()
+            }
+            if showsComic, let comic = model.comic(buffer) {
+                ComicView(comic: comic)
+            } else {
+                LinesView(buffer: buffer, replyTo: $replyTo, editingLine: $editingLine, startEditing: startEditing)
+            }
+            if let nicks = model.typing[buffer], !nicks.isEmpty {
+                Text(typingWords(nicks))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.top, 4)
+            }
+            InputBar(
+                text: $text, replyTo: $replyTo, editingLine: $editingLine, typing: $typing,
+                placeholder: buf?.info.kind == .server ? tr("Type a command…") : trf("Message {name}", ["name": buf?.name ?? ""]),
+                send: send)
+        }
+        .navigationTitle(buf?.info.kind == .server ? (model.nets[buf?.info.network ?? 0]?.info.name ?? "") : (buf?.name ?? ""))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if buf?.info.kind != .server, model.comic(buffer) != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        model.comicView[buffer] = !showsComic
+                    } label: {
+                        Image(systemName: showsComic ? "text.alignleft" : "rectangle.split.2x2")
+                    }
+                    .accessibilityLabel(showsComic ? tr("Show as Text") : tr("Show as Comic"))
+                }
+            }
+            if buf?.info.kind == .channel {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showingMembers = true } label: { Image(systemName: "person.2") }
+                        .accessibilityLabel(tr("People"))
+                }
+            }
+        }
+        .sheet(isPresented: $showingMembers) { MembersView(buffer: buffer) }
+        .onChange(of: text) { old, new in
+            if old.isEmpty != new.isEmpty, !new.hasPrefix("/") { model.typed(buffer, !new.isEmpty) }
+        }
+    }
+
+    private var showsComic: Bool {
+        model.comicView[buffer] ?? (model.string("default_view") != "text")
+    }
+
+    private func typingWords(_ nicks: [String]) -> String {
+        switch nicks.count {
+        case 1: return trf("{nick} is typing…", ["nick": nicks[0]])
+        case 2: return trf("{a} and {b} are typing…", ["a": nicks[0], "b": nicks[1]])
+        default: return tr("Several people are typing…")
+        }
+    }
+
+    private func startEditing(_ line: Line) {
+        editingLine = line
+        replyTo = nil
+        text = line.text
+        typing = true
+    }
+
+    private func send() {
+        let t = text
+        text = ""
+        if case .matrix(let a) = model.backend(ofBuffer: buffer)?.1 {
+            if let l = editingLine {
+                editingLine = nil
+                if t != l.text { a.edit(buffer: buffer, msgid: l.msgid, text: t) }
+                return
+            }
+            if let r = replyTo, !t.hasPrefix("/") || t.hasPrefix("//") {
+                replyTo = nil
+                a.reply(buffer: buffer, msgid: r.msgid, text: t.hasPrefix("//") ? String(t.dropFirst()) : t)
+                return
+            }
+        }
+        replyTo = nil
+        model.typed(buffer, false)
+        for part in t.split(separator: "\n", omittingEmptySubsequences: true) {
+            model.input(buffer, String(part))
+        }
+    }
+}
+
+struct InputBar: View {
+    @Binding var text: String
+    @Binding var replyTo: Line?
+    @Binding var editingLine: Line?
+    var typing: FocusState<Bool>.Binding
+    let placeholder: String
+    let send: () -> Void
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if let r = replyTo ?? editingLine {
+                HStack {
+                    Image(systemName: editingLine != nil ? "pencil" : "arrowshape.turn.up.left")
+                    Text(editingLine != nil ? tr("Editing") : trf("Answering {nick}", ["nick": r.nick]))
+                        .font(.caption.weight(.semibold))
+                    Text(strip(text: r.text)).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        if editingLine != nil { text = "" }
+                        replyTo = nil
+                        editingLine = nil
+                    } label: { Image(systemName: "xmark.circle.fill") }
+                        .accessibilityLabel(tr("Cancel"))
+                }
+                .padding(.horizontal)
+            }
+            HStack(alignment: .bottom) {
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .lineLimit(1...5)
+                    .textFieldStyle(.roundedBorder)
+                    .focused(typing)
+                    .submitLabel(.send)
+                    .onSubmit(send)
+                    .autocorrectionDisabled(text.hasPrefix("/"))
+                    .textInputAutocapitalization(text.hasPrefix("/") ? .never : .sentences)
+                Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                    .disabled(text.isEmpty)
+                    .accessibilityLabel(tr("Send"))
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .background(.bar)
+    }
+}
+
+/// The lines as text, newest at the bottom.
+struct LinesView: View {
+    @Environment(AppModel.self) private var model
+    let buffer: UInt64
+    @Binding var replyTo: Line?
+    @Binding var editingLine: Line?
+    let startEditing: (Line) -> Void
+
+    var body: some View {
+        let lines = model.lines[buffer] ?? []
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if isMatrix {
+                        Button(tr("Load Older Messages")) { model.more(buffer) }
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                    ForEach(lines, id: \.id) { line in
+                        if let words = model.words(line, buffer) {
+                            LineRow(line: line, words: words, timestamps: model.bool("show_timestamps"))
+                                .id(line.id)
+                                .contextMenu { menu(line) }
+                        }
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+            }
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: lines.last?.id) { _, last in
+                if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
+            }
+        }
+    }
+
+    private var isMatrix: Bool {
+        if case .matrix = model.backend(ofBuffer: buffer)?.1 { return true }
+        return false
+    }
+
+    @ViewBuilder
+    private func menu(_ line: Line) -> some View {
+        Button(tr("Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = strip(text: line.text) }
+        if isMatrix, !line.msgid.isEmpty, model.isTalk(line), !line.deleted,
+            case .matrix(let a) = model.backend(ofBuffer: buffer)?.1
+        {
+            Button(tr("Answer"), systemImage: "arrowshape.turn.up.left") {
+                editingLine = nil
+                replyTo = line
+            }
+            Menu(tr("React"), systemImage: "face.smiling") {
+                ForEach(["👍", "❤️", "😂", "😮", "😢", "🎈"], id: \.self) { e in
+                    Button(e) { a.react(buffer: buffer, msgid: line.msgid, key: e) }
+                }
+            }
+            if line.threadReplies > 0, let t = a.openThread(buffer: buffer, msgid: line.msgid) {
+                Button(tr("Open Thread"), systemImage: "bubble.left.and.bubble.right") { model.selected = t }
+            }
+            if line.own {
+                Button(tr("Edit"), systemImage: "pencil") { startEditing(line) }
+                Button(tr("Delete"), systemImage: "trash", role: .destructive) {
+                    a.delete(buffer: buffer, msgid: line.msgid)
+                }
+            }
+        }
+    }
+}
+
+struct LineRow: View {
+    let line: Line
+    let words: String
+    let timestamps: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let q = line.reply, !q.text.isEmpty {
+                Text("↳ \(q.nick): \(strip(text: q.text))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if timestamps {
+                    Text(Date(timeIntervalSince1970: line.time), format: .dateTime.hour().minute())
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+                Text(attributed)
+                    .textSelection(.enabled)
+                    .foregroundStyle(color)
+            }
+            if !line.reactions.isEmpty || line.threadReplies > 0 {
+                HStack(spacing: 6) {
+                    ForEach(line.reactions, id: \.key) { r in
+                        Text(r.count > 1 ? "\(r.key) \(r.count)" : r.key)
+                            .font(.caption)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(r.own ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.15)))
+                    }
+                    if line.threadReplies > 0 {
+                        Text("💬 \(line.threadReplies)").font(.caption)
+                    }
+                }
+                .padding(.leading, timestamps ? 44 : 0)
+            }
+        }
+        .padding(.vertical, 1)
+        .background(line.highlight ? Color.yellow.opacity(0.18) : .clear)
+    }
+
+    private var color: Color {
+        switch line.kind {
+        case .privmsg, .action, .notice: return line.code == "undecryptable" ? .secondary : .primary
+        case .error: return .red
+        default: return .secondary
+        }
+    }
+
+    /// The words, with links that open on a tap.
+    private var attributed: AttributedString {
+        var s = AttributedString(strip(text: words) + (line.edited ? " " + tr("(edited)") : ""))
+        if line.kind == .privmsg || line.kind == .notice, !line.nick.isEmpty,
+            let r = s.range(of: line.nick)
+        {
+            s[r].font = .body.weight(.semibold)
+        }
+        if let d = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            let plain = String(s.characters)
+            for m in d.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+                if let url = m.url, let r = Range(m.range, in: plain),
+                    let lo = AttributedString.Index(r.lowerBound, within: s),
+                    let hi = AttributedString.Index(r.upperBound, within: s)
+                {
+                    s[lo..<hi].link = url
+                }
+            }
+        }
+        return s
+    }
+}
+
+struct MembersView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let buffer: UInt64
+
+    var body: some View {
+        NavigationStack {
+            let isup = model.session.isupport(network: model.bufs[buffer]?.info.network ?? 0)
+            let members = (model.members[buffer] ?? []).sorted {
+                let (a, b) = (isup?.rank(prefixes: $0.prefix) ?? 99, isup?.rank(prefixes: $1.prefix) ?? 99)
+                return a != b ? a < b : $0.nick.lowercased() < $1.nick.lowercased()
+            }
+            List(members, id: \.nick) { m in
+                HStack {
+                    Text(m.prefix).monospaced().foregroundStyle(.secondary).frame(width: 18)
+                    Text(m.nick).foregroundStyle(m.away ? .secondary : .primary)
+                }
+            }
+            .navigationTitle(trf("{n} people", ["n": "\(members.count)"]))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(tr("Done")) { dismiss() } }
+        }
+    }
+}

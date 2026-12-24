@@ -1,0 +1,121 @@
+// The comic of a buffer: its panels in rows that fill the width, newest at the bottom. The
+// core draws each panel; a tap on a link in a balloon opens it.
+import BalloonCore
+import SwiftUI
+
+struct ComicView: View {
+    @Environment(AppModel.self) private var model
+    let comic: ComicBuf
+
+    /// Comic Chat: MINUNITPANELWIDTH, 2.3 inch
+    static let minPanel: CGFloat = 170
+    static let gap: CGFloat = 8
+
+    var body: some View {
+        GeometryReader { geo in
+            let cols = columns(geo.size.width)
+            let side = (geo.size.width - Self.gap * CGFloat(cols + 1)) / CGFloat(cols)
+            if comic.panels.isEmpty {
+                ContentUnavailableView(
+                    tr("No comic yet"), systemImage: "bubble.left.and.bubble.right",
+                    description: Text(tr("When people talk here, it becomes a comic strip.")))
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.fixed(side), spacing: Self.gap), count: cols),
+                            spacing: Self.gap
+                        ) {
+                            ForEach(comic.panels, id: \.seq) { p in
+                                PanelView(panel: p, side: side).id(p.seq)
+                            }
+                        }
+                        .padding(Self.gap)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .onChange(of: comic.panels.last?.seq) { _, last in
+                        if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
+                    }
+                }
+            }
+        }
+        .background(Color(white: 0.92))
+    }
+
+    private func columns(_ width: CGFloat) -> Int {
+        let fit = max(1, Int((width - Self.gap) / (Self.minPanel + Self.gap)))
+        let want = Int(model.double("comic_panels_per_row"))
+        return want > 0 ? min(fit, max(want, width > 600 ? want : 1)) : fit
+    }
+}
+
+struct PanelView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.displayScale) private var scale
+    @Environment(\.openURL) private var openURL
+    let panel: Panel
+    let side: CGFloat
+    @State private var image: CGImage?
+    @State private var links: [LinkArea] = []
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(decorative: image, scale: scale)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Rectangle().fill(.white)
+            }
+        }
+        .frame(width: side, height: side)
+        .contentShape(Rectangle())
+        .onTapGesture { at in tapped(at) }
+        .accessibilityElement()
+        .accessibilityLabel(words)
+        .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))") { await draw() }
+    }
+
+    private func draw() async {
+        let px = UInt32(max(1, side * scale))
+        let renderer = model.comicRenderer
+        let p = panel
+        let drawing = await Task.detached(priority: .userInitiated) {
+            renderer.panel(panel: p, width: px, height: px, picture: nil, loading: false)
+        }.value
+        guard let drawing, !Task.isCancelled else { return }
+        image = cgImage(drawing)
+        links = drawing.links
+    }
+
+    private func tapped(_ at: CGPoint) {
+        // link areas are in the core's panel units, 252 to a side
+        let x = at.x * 252 / side
+        let y = at.y * 252 / side
+        guard
+            let l = links.first(where: {
+                !$0.url.hasPrefix("balloon-message:")
+                    && x >= $0.x - 2 && x <= $0.x + $0.w + 2 && y >= $0.y - 2 && y <= $0.y + $0.h + 2
+            })
+        else { return }
+        if l.url.hasPrefix(ComicBuf.threadLink) {
+            let msgid = String(l.url.dropFirst(ComicBuf.threadLink.count))
+            if case .matrix(let a) = model.backend(ofBuffer: model.selected ?? 0)?.1,
+                let b = model.selected, let t = a.openThread(buffer: b, msgid: msgid)
+            {
+                model.selected = t
+            }
+        } else if let url = URL(string: l.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            openURL(url)
+        }
+    }
+
+    /// What VoiceOver reads: who says what.
+    private var words: String {
+        if !panel.title.isEmpty { return panel.title }
+        return panel.balloons.map { b in
+            let who = b.actor >= 0 && Int(b.actor) < panel.actors.count ? panel.actors[Int(b.actor)].nick + ": " : ""
+            return who + b.lines.joined(separator: " ")
+        }.joined(separator: ". ")
+    }
+}

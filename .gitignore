@@ -10,3 +10,4 @@ __pycache__/
 /apple/BalloonCore/Sources/BalloonCore/balloon_core.swift
 /apple/BalloonCore/.build/
 /apple/BalloonCore/.swiftpm/
+/apple/SloppyBalloon/SloppyBalloon.xcodeproj/

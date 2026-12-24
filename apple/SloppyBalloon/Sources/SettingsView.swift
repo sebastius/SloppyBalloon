@@ -1,0 +1,278 @@
+// The settings, the Matrix keys of each account, finding rooms and verifying devices.
+import BalloonCore
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(tr("Appearance")) {
+                    picker("language", tr("Language"), [("auto", tr("System"))] + languages().map { ($0, languageName($0)) })
+                    picker("default_view", tr("Show channels as"), [("comic", tr("Comic")), ("text", tr("Text"))])
+                    toggle("show_timestamps", tr("Show times"))
+                    picker("joins", tr("Joins and parts"), [("show", tr("Show")), ("compact", tr("Compact")), ("hide", tr("Hide"))])
+                    toggle("show_motd", tr("Show the message of the day"))
+                }
+                Section(tr("Comic")) {
+                    NavigationLink {
+                        CharacterPicker()
+                    } label: {
+                        LabeledContent(tr("My character"), value: model.string("my_character").capitalized)
+                    }
+                    Stepper(
+                        trf("Panels per row: {n}", ["n": "\(Int(model.double("comic_panels_per_row")))"]),
+                        value: Binding(get: { model.double("comic_panels_per_row") }, set: { model.set("comic_panels_per_row", Int($0)) }),
+                        in: 1...6)
+                    toggle("name_tags", tr("Name tags"))
+                    toggle("extra_rules", tr("Extra mood rules"))
+                }
+                Section(tr("Privacy")) {
+                    toggle("send_typing", tr("Let others see when I am typing"))
+                }
+                ForEach(model.matrixAccounts(), id: \.0) { id, name in
+                    MatrixKeys(configId: id, name: name)
+                }
+                Section(tr("About")) {
+                    LabeledContent(tr("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    LabeledContent(tr("Core"), value: coreVersion())
+                    Link(tr("Website"), destination: URL(string: "https://sebastius.github.io/SloppyBalloon/")!)
+                    Text(tr("The characters come from Microsoft Comic Chat, released by Microsoft under the MIT licence. Sloppy Balloon is not made by Microsoft."))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle(tr("Settings"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(tr("Done")) { dismiss() } }
+        }
+    }
+
+    private func languageName(_ code: String) -> String {
+        Locale(identifier: code).localizedString(forLanguageCode: code)?.capitalized ?? code
+    }
+
+    private func toggle(_ key: String, _ label: String) -> some View {
+        Toggle(label, isOn: Binding(get: { model.bool(key) }, set: { model.set(key, $0) }))
+    }
+
+    private func picker(_ key: String, _ label: String, _ options: [(String, String)]) -> some View {
+        Picker(label, selection: Binding(get: { model.string(key) }, set: { new in
+            model.set(key, new)
+            if key == "language" { I18n.set(new) }
+        })) {
+            ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
+        }
+    }
+}
+
+struct CharacterPicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
+                ForEach(model.art.names(), id: \.self) { name in
+                    Button {
+                        model.cast.setSelfLook(look: name)
+                        model.set("my_character", name)
+                        dismiss()
+                    } label: {
+                        VStack {
+                            Portrait(look: name, side: 88)
+                            Text(name.capitalized).font(.caption)
+                        }
+                        .padding(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(model.string("my_character") == name ? Color.accentColor : .clear, lineWidth: 3))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding()
+        }
+        .navigationTitle(tr("My character"))
+    }
+}
+
+struct Portrait: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.displayScale) private var scale
+    let look: String
+    let side: CGFloat
+    @State private var image: CGImage?
+
+    var body: some View {
+        Group {
+            if let image { Image(decorative: image, scale: scale).resizable() } else { Color.white }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .task(id: look) {
+            let k = Double(scale)
+            let px = UInt32((side * scale).rounded())
+            let r = model.comicRenderer
+            let d = await Task.detached { r.portrait(look: look, width: px, height: px, scale: k) }.value
+            if let d { image = cgImage(d) }
+        }
+    }
+}
+
+/// A Matrix account's keys: recovery, and whether this device is verified.
+struct MatrixKeys: View {
+    @Environment(AppModel.self) private var model
+    let configId: String
+    let name: String
+    @State private var key = ""
+    @State private var askingKey = false
+
+    var body: some View {
+        let s = model.security[configId] ?? Security()
+        Section {
+            LabeledContent(tr("Recovery"), value: recoveryWords(s.recovery))
+            LabeledContent(tr("This device"), value: s.verified ? tr("Verified") : tr("Not verified"))
+            if s.recovery == "incomplete" {
+                Button(tr("Enter Recovery Key…")) { askingKey = true }
+            }
+            if s.recovery == "disabled" {
+                Button(tr("Set Up Recovery")) { model.matrix(configId)?.enableRecovery() }
+            }
+            if !s.verified {
+                Button(tr("Verify with Another Device")) { model.matrix(configId)?.verifySelf() }
+            }
+        } header: {
+            Text(trf("Keys of {name}", ["name": name]))
+        }
+        .alert(tr("Recovery key"), isPresented: $askingKey) {
+            TextField(tr("Recovery key"), text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button(tr("Unlock")) {
+                model.matrix(configId)?.recover(key: key)
+                key = ""
+            }
+            Button(tr("Cancel"), role: .cancel) { key = "" }
+        } message: {
+            Text(tr("The key you wrote down when you set up recovery. It unlocks your encrypted messages on this device."))
+        }
+    }
+
+    private func recoveryWords(_ r: String) -> String {
+        switch r {
+        case "enabled": return tr("Set up")
+        case "disabled": return tr("Not set up")
+        case "incomplete": return tr("Key needed")
+        default: return tr("Unknown")
+        }
+    }
+}
+
+struct VerificationView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let verification: Verification
+
+    var body: some View {
+        let a = model.matrix(verification.configId)
+        NavigationStack {
+            VStack(spacing: 20) {
+                switch verification.state {
+                case "requested":
+                    Text(trf("{device} wants to verify this device.", ["device": verification.device]))
+                    Button(tr("Accept")) { a?.verifyAccept(flow: verification.flow) }.buttonStyle(.borderedProminent)
+                case "emojis":
+                    Text(tr("Do these emoji appear on the other device, in the same order?"))
+                    Text(verification.emojis.joined(separator: "  ")).font(.system(size: 40))
+                    HStack {
+                        Button(tr("They Differ"), role: .destructive) { a?.verifyMismatch(flow: verification.flow) }
+                        Button(tr("They Match")) { a?.verifyConfirm(flow: verification.flow) }.buttonStyle(.borderedProminent)
+                    }
+                case "done":
+                    Label(tr("This device is verified."), systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                case "cancelled":
+                    Text(trf("Verification stopped: {reason}", ["reason": verification.reason]))
+                default:
+                    ProgressView()
+                    Text(tr("Waiting for the other device…"))
+                }
+            }
+            .multilineTextAlignment(.center)
+            .padding()
+            .navigationTitle(tr("Verify"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button(["done", "cancelled"].contains(verification.state) ? tr("Done") : tr("Cancel")) {
+                    if !["done", "cancelled"].contains(verification.state) { a?.verifyCancel(flow: verification.flow) }
+                    model.verification = nil
+                    dismiss()
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+/// A server's room directory, to join a room; or a new room.
+struct FindRoom: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let configId: String
+    @State private var search = ""
+    @State private var creating = false
+    @State private var newName = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !model.roomsError.isEmpty {
+                    Text(model.roomsError).foregroundStyle(.red)
+                }
+                ForEach(model.foundRooms, id: \.address) { r in
+                    Button {
+                        model.matrix(configId)?.joinRoom(address: r.address)
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(r.name.isEmpty ? r.address : r.name).font(.headline)
+                            if !r.topic.isEmpty { Text(r.topic).font(.caption).lineLimit(2).foregroundStyle(.secondary) }
+                            Text(trf("{n} people", ["n": "\(r.members)"])).font(.caption2).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .searchable(text: $search, prompt: tr("Room name or address"))
+            .onSubmit(of: .search) {
+                if search.hasPrefix("#") || search.hasPrefix("!") {
+                    model.matrix(configId)?.joinRoom(address: search)
+                    dismiss()
+                } else {
+                    model.matrix(configId)?.findRooms(search: search, server: "")
+                }
+            }
+            .onAppear {
+                model.foundRooms = []
+                model.roomsError = ""
+                model.matrix(configId)?.findRooms(search: "", server: "")
+            }
+            .navigationTitle(tr("Find a Room"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { Button(tr("New Room…")) { creating = true } }
+            }
+            .alert(tr("New Room"), isPresented: $creating) {
+                TextField(tr("Name"), text: $newName)
+                Button(tr("Create")) {
+                    model.matrix(configId)?.createRoom(name: newName, topic: "", public: false, encrypted: true)
+                    dismiss()
+                }
+                Button(tr("Cancel"), role: .cancel) {}
+            } message: {
+                Text(tr("A private, encrypted room. Invite people with /invite."))
+            }
+        }
+    }
+}
