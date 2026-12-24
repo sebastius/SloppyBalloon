@@ -83,20 +83,23 @@ extension AppModel {
         return false
     }
 
-    /// The comic, drawn whole: its panels in rows of cols, as a picture to share.
-    func comicPicture(_ buffer: UInt64, cols: Int = 2) -> UIImage? {
-        guard let c = comic(buffer), !c.panels.isEmpty else { return nil }
+    /// The panels of the comic on the screen now, in rows as there, as a picture to share.
+    func comicPicture(_ buffer: UInt64) -> UIImage? {
+        guard let whole = comic(buffer) else { return nil }
+        let panels = whole.panels.filter { whole.onScreen.contains($0.seq) }
+        guard !panels.isEmpty else { return nil }
+        let cols = max(1, min(whole.columns, panels.count))
         let side = 600, gap = 24
         let dark = string("comic_dark") == "dark"
         let r = renderer(for: background(buffer), dark: dark)
-        let rows = (c.panels.count + cols - 1) / cols
+        let rows = (panels.count + cols - 1) / cols
         let size = CGSize(width: cols * side + (cols + 1) * gap, height: rows * side + (rows + 1) * gap)
         let f = UIGraphicsImageRendererFormat()
         f.scale = 1
         return UIGraphicsImageRenderer(size: size, format: f).image { ctx in
             UIColor(comicPaper.page(dark: dark)).setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
-            for (i, p) in c.panels.enumerated() {
+            for (i, p) in panels.enumerated() {
                 let picture = p.kind == "image" ? previews[p.url]?.picture : nil
                 guard let d = r.panel(panel: p, width: UInt32(side), height: UInt32(side), picture: picture, loading: false),
                     let img = cgImage(d)
@@ -123,17 +126,19 @@ struct BufferMenu: View {
             Button(tr("Search…"), systemImage: "magnifyingglass") { searching = true }
             if kind != .server, model.comic(buffer) != nil {
                 Section {
+                    if model.showsComic(buffer) {
+                        Button(tr("Save These Panels as a Picture…"), systemImage: "square.and.arrow.up") {
+                            if let img = model.comicPicture(buffer) {
+                                sharing = SharedPicture(image: img, name: model.bufs[buffer]?.name ?? "comic")
+                            }
+                        }
+                    }
                     Picker(selection: Binding(get: { model.background(buffer) }, set: { model.setBackground(buffer, $0) })) {
                         ForEach(model.art.backgrounds(), id: \.self) { Text($0.capitalized).tag($0) }
                     } label: {
                         Label(tr("Background"), systemImage: "photo.artframe")
                     }
                     .pickerStyle(.menu)
-                    Button(tr("Save the comic as a picture…"), systemImage: "square.and.arrow.up") {
-                        if let img = model.comicPicture(buffer) {
-                            sharing = SharedPicture(image: img, name: model.bufs[buffer]?.name ?? "comic")
-                        }
-                    }
                 }
             }
             if kind == .channel {

@@ -18,6 +18,7 @@ struct ComicView: View {
     var body: some View {
         GeometryReader { geo in
             let cols = columns(geo.size.width)
+            let _ = comic.columns = cols
             let side = (geo.size.width - Self.gap * CGFloat(cols + 1)) / CGFloat(cols)
             if comic.panels.isEmpty {
                 ContentUnavailableView(
@@ -31,7 +32,11 @@ struct ComicView: View {
                             spacing: Self.gap
                         ) {
                             ForEach(comic.panels, id: \.seq) { p in
-                                PanelView(panel: p, side: side, buffer: comic.buffer, restyled: comic.restyled, reporting: $reporting).id(p.seq)
+                                PanelView(panel: p, side: side, buffer: comic.buffer, restyled: comic.restyled, reporting: $reporting)
+                                    .id(p.seq)
+                                    .modifier(OnScreen { on in
+                                        if on { comic.onScreen.insert(p.seq) } else { comic.onScreen.remove(p.seq) }
+                                    })
                             }
                         }
                         .padding(Self.gap)
@@ -177,5 +182,20 @@ final class PanelImage {
     init(image: CGImage, links: [LinkArea]) {
         self.image = image
         self.links = links
+    }
+}
+
+/// Tells whether a panel is on the screen (at least half of it); before iOS 18, whether the
+/// grid has made it.
+struct OnScreen: ViewModifier {
+    let changed: (Bool) -> Void
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .onScrollVisibilityChange(threshold: 0.5, changed)
+                .onDisappear { changed(false) }
+        } else {
+            content.onAppear { changed(true) }.onDisappear { changed(false) }
+        }
     }
 }

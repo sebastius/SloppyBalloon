@@ -46,6 +46,10 @@ final class ComicBuf {
     var panels: [Panel] = []
     /// goes up when the panels are to be drawn anew (another background)
     var restyled = 0
+    /// the panels on the screen now (their seq), and in how many columns: what "save as a
+    /// picture" saves
+    @ObservationIgnored var onScreen: Set<UInt64> = []
+    @ObservationIgnored var columns = 2
 
     init(model: AppModel, buffer: UInt64, network: UInt64) {
         self.buffer = buffer
