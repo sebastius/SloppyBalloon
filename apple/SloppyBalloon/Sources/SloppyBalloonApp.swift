@@ -83,6 +83,7 @@ struct ContentView: View {
                 }
             }
         }
+        .preferredColorScheme(model.string("color_scheme") == "dark" ? .dark : model.string("color_scheme") == "light" ? .light : nil)
         .sheet(isPresented: $addingNetwork) { NetworkForm(configId: nil) }
         .sheet(isPresented: $model.showingSettings) { SettingsView() }
         .sheet(item: $model.verification) { v in VerificationView(verification: v) }

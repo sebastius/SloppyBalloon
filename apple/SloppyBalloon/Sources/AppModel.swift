@@ -707,6 +707,24 @@ final class AppModel {
     }
 
     func myNick(_ network: UInt64) -> String { nets[network]?.info.nick ?? "" }
+
+    /// The user picks a character: drawn so from now on, kept in the Matrix profiles, and (when
+    /// the setting says so) announced where the user is, so other Comic Chat programs draw it too.
+    func pickCharacter(_ name: String) {
+        cast.setSelfLook(look: name)
+        set("my_character", name)
+        for n in nets.values where !n.info.nick.isEmpty {
+            if let got = cast.setLook(nick: n.info.nick, name: name) {
+                for c in comics.values { c.comic.relook(nick: n.info.nick, look: got) }
+            }
+        }
+        for b in backends.values { if case .matrix(let a) = b { a.setCharacter(character: name) } }
+        if bool("announce_character"), let b = selected, bufs[b]?.info.kind != .server,
+            let n = bufs[b]?.info.network, nets[n]?.info.status == .connected
+        {
+            input(b, "# Appears as \(name.uppercased()).")
+        }
+    }
 }
 
 // ---------------------------------------------------------------- listeners

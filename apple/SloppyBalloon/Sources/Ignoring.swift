@@ -59,6 +59,25 @@ extension AppModel {
         return config(id)?["ignore"] as? [String] ?? []
     }
 
+    /// Whether the user is an operator (or half-op) in buffer: as on Linux, ranked against the
+    /// network's prefixes.
+    func amOperator(_ buffer: UInt64) -> Bool {
+        guard let network = bufs[buffer]?.info.network, isIrc(network) || isLounge(network),
+            let isup = session.isupport(network: network)
+        else { return false }
+        let chars = isup.prefixChars()
+        let opRank = UInt32(chars.firstIndex(of: "%").map { chars.distance(from: chars.startIndex, to: $0) }
+            ?? chars.firstIndex(of: "@").map { chars.distance(from: chars.startIndex, to: $0) } ?? 0)
+        let me = myNick(network)
+        guard let mine = members[buffer]?.first(where: { lower(network, $0.nick) == lower(network, me) }) else { return false }
+        return !mine.prefix.isEmpty && isup.rank(prefixes: mine.prefix) <= opRank
+    }
+
+    private func isLounge(_ network: UInt64) -> Bool {
+        if case .lounge = backend(ofNetwork: network)?.1 { return true }
+        return false
+    }
+
     /// Whether the network's ignore list is ours to show (not The Lounge's).
     func canListIgnored(_ network: UInt64) -> Bool { isIrc(network) || isMatrix(network) }
 

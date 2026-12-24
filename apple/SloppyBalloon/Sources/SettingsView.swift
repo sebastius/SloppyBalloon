@@ -10,6 +10,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section(tr("Appearance")) {
+                    picker("color_scheme", tr("Colour scheme"), [("system", tr("Follow the system")), ("light", tr("Light")), ("dark", tr("Dark"))])
                     picker("language", tr("Language"), [("auto", tr("System"))] + languages().map { ($0, languageName($0)) })
                     picker("default_view", tr("Show channels as"), [("comic", tr("Comic")), ("text", tr("Text"))])
                     picker("joins", tr("Joins and parts"), [("show", tr("Show")), ("compact", tr("Compact")), ("hide", tr("Hide"))])
@@ -68,6 +69,7 @@ struct SettingsView: View {
                     picker("default_background", tr("Default background"),
                            model.art.backgrounds().map { ($0, $0.capitalized) })
                     toggle("name_tags", tr("Name tags"))
+                    toggle("announce_character", tr("Announce your character"))
                     toggle("extra_rules", tr("Extra mood rules"))
                 }
                 Section {
@@ -76,6 +78,17 @@ struct SettingsView: View {
                     HighlightWords()
                 } header: {
                     Text(tr("Notifications"))
+                }
+                Section {
+                    picker("upload_host", tr("File host"), [("catbox", "catbox.moe"), ("litterbox", tr("Litterbox (temporary)"))])
+                    if model.string("upload_host") == "litterbox" {
+                        picker("litterbox_time", tr("Litterbox keeps files for"),
+                               ["1h", "12h", "24h", "72h"].map { ($0, "\($0.dropLast()) " + tr("hours")) })
+                    }
+                } header: {
+                    Text(tr("Sending files"))
+                } footer: {
+                    Text(tr("Networks of The Lounge use its own uploader when the server allows it; other IRC networks use this file host. Anyone with the link can open the file. Matrix sends files through your own server."))
                 }
                 Section(tr("Privacy")) {
                     toggle("send_typing", tr("Let others see when I am typing"))
@@ -126,7 +139,8 @@ struct SettingsView: View {
     }
 
     private func picker(_ key: String, _ label: String, _ options: [(String, String)]) -> some View {
-        Picker(label, selection: Binding(get: { model.string(key) }, set: { new in
+        // not set yet: the first choice, which is the default
+        Picker(label, selection: Binding(get: { model.string(key).isEmpty ? options.first?.0 ?? "" : model.string(key) }, set: { new in
             model.set(key, new)
             if key == "language" { I18n.set(new) }
         })) {
@@ -145,8 +159,7 @@ struct CharacterPicker: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
                 ForEach(model.art.names(), id: \.self) { name in
                     Button {
-                        model.cast.setSelfLook(look: name)
-                        model.set("my_character", name)
+                        model.pickCharacter(name)
                         dismiss()
                     } label: {
                         VStack {

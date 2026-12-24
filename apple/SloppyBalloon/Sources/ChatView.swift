@@ -17,6 +17,7 @@ struct ChatView: View {
     @State private var editingTopic = false
     @State private var showingBans = false
     @FocusState private var typing: Bool
+    @FocusState private var findFocus: Bool
 
     var body: some View {
         let buf = model.bufs[buffer]
@@ -49,21 +50,35 @@ struct ChatView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding()
-                .background(.thinMaterial)
+                .modifier(Glass(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
+                .padding(.horizontal)
+                .padding(.vertical, 6)
             }
             if searching {
+                // a capsule of glass, as the system's own search fields
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(tr("Search"), text: $query)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($findFocus)
+                        .onAppear { findFocus = true }
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .accessibilityLabel(tr("Clear"))
+                    }
                     Button(tr("Done")) {
-                        searching = false
-                        query = ""
+                        withAnimation(.snappy) {
+                            searching = false
+                            query = ""
+                        }
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .modifier(Glass(shape: Capsule()))
                 .padding(.horizontal)
                 .padding(.vertical, 6)
-                Divider()
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
             Group {
                 if showsComic, !searching, let comic = model.comic(buffer) {
@@ -547,6 +562,8 @@ struct LineRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    // in line with the words
+                    .padding(.leading, (timeColumn ? layout.timeWidth + 6 : 0) + (layout.column ? TextLayout.nickWidth + 6 : 0))
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if timeColumn {
@@ -730,6 +747,10 @@ struct MembersView: View {
     @Environment(AppModel.self) private var model
     let buffer: UInt64
     let close: () -> Void
+    /// someone to kick or ban, and how
+    @State private var removing: Removal?
+    @State private var reason = ""
+    @State private var mask = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -758,9 +779,35 @@ struct MembersView: View {
                         model.whois(buffer, m.nick)
                     }
                     if m.nick != model.myNick(model.bufs[buffer]?.info.network ?? 0) {
+                        Button(tr("Private message"), systemImage: "bubble.left") {
+                            close()
+                            model.input(buffer, "/query \(m.nick)")
+                        }
                         let on = model.isIgnored(buffer, m.nick)
                         Button(on ? tr("Stop ignoring") : tr("Ignore"), systemImage: on ? "speaker.wave.2" : "speaker.slash") {
                             model.ignore(buffer, m.nick, !on)
+                        }
+                    }
+                    if model.amOperator(buffer) {
+                        // as on Linux: what an operator can do about someone
+                        Section {
+                            if m.prefix.contains("@") {
+                                Button(tr("Take operator")) { model.input(buffer, "/mode -o \(m.nick)") }
+                            } else {
+                                Button(tr("Make operator")) { model.input(buffer, "/mode +o \(m.nick)") }
+                            }
+                            if m.prefix.contains("+") {
+                                Button(tr("Take voice")) { model.input(buffer, "/mode -v \(m.nick)") }
+                            } else {
+                                Button(tr("Give voice")) { model.input(buffer, "/mode +v \(m.nick)") }
+                            }
+                        }
+                        if m.nick != model.myNick(model.bufs[buffer]?.info.network ?? 0) {
+                            Section {
+                                Button(tr("Kick…"), role: .destructive) { remove(m, kick: true, ban: false) }
+                                Button(tr("Ban…"), role: .destructive) { remove(m, kick: false, ban: true) }
+                                Button(tr("Kick and ban…"), role: .destructive) { remove(m, kick: true, ban: true) }
+                            }
                         }
                     }
                 }
@@ -768,6 +815,50 @@ struct MembersView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+        }
+        .alert(removing.map { $0.title } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            if removing?.ban == true {
+                TextField(tr("Ban mask"), text: $mask).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
+            if removing?.kick == true {
+                TextField(tr("Reason (optional)"), text: $reason)
+            }
+            Button(removing?.kick == true ? tr("Kick") : tr("Ban"), role: .destructive) {
+                guard let r = removing else { return }
+                if r.ban, !mask.isEmpty { model.input(buffer, "/mode +b \(mask)") }
+                if r.kick { model.input(buffer, "/kick \(r.nick) \(reason)".trimmingCharacters(in: .whitespaces)) }
+                removing = nil
+            }
+            Button(tr("Cancel"), role: .cancel) { removing = nil }
+        } message: {
+            if let r = removing, r.ban, r.masks.count > 1 {
+                Text(trf("Other masks: {masks}", ["masks": r.masks.dropFirst().joined(separator: "  ")]))
+            }
+        }
+    }
+
+    private func remove(_ m: Member, kick: Bool, ban: Bool) {
+        let masks = Self.banMasks(m.nick, m.host)
+        mask = masks[0]
+        reason = ""
+        removing = Removal(nick: m.nick, kick: kick, ban: ban, masks: masks)
+    }
+
+    /// As on Linux: the host, the user at the host, the nick, all of it.
+    static func banMasks(_ nick: String, _ host: String?) -> [String] {
+        guard let host, let at = host.firstIndex(of: "@") else { return ["\(nick)!*@*"] }
+        let user = host[..<at], h = host[host.index(after: at)...]
+        return ["*!*@\(h)", "*!\(user)@\(h)", "\(nick)!*@*", "\(nick)!\(user)@\(h)"]
+    }
+
+    struct Removal {
+        let nick: String
+        let kick: Bool
+        let ban: Bool
+        let masks: [String]
+        var title: String {
+            kick && ban ? trf("Kick and ban {nick}", ["nick": nick])
+                : kick ? trf("Kick {nick}", ["nick": nick]) : trf("Ban {nick}", ["nick": nick])
         }
     }
 }

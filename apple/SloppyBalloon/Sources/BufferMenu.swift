@@ -158,6 +158,7 @@ struct BufferMenu: View {
                     model.setMuted(buffer, !muted)
                 }
                 Section {
+                    Button(tr("Clear"), systemImage: "eraser") { model.input(buffer, "/clear") }
                     Button(kind == .channel ? tr("Leave") : tr("Close"), systemImage: "xmark", role: .destructive) {
                         model.close(buffer)
                     }
