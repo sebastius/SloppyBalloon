@@ -478,7 +478,9 @@ final class AppModel {
             let (net, name) = want.contains("/")
                 ? (String(want.prefix { $0 != "/" }), String(want.drop { $0 != "/" }.dropFirst()))
                 : ("", want)
-            if selected == nil, info.name == name || info.title == name, net.isEmpty || nets[info.network]?.info.name == net {
+            // the network ("BalloonTest/#test") or the account ("Test Lounge/#test")
+            let of = nets[info.network]?.info.name == net || configOf(info.network).flatMap { config($0)?["name"] as? String } == net
+            if selected == nil, info.name == name || info.title == name, net.isEmpty || of {
                 if let v = UserDefaults.standard.string(forKey: "view") { comicView[info.id] = v != "text" }
                 selected = info.id
             }
@@ -672,8 +674,22 @@ final class AppModel {
         }
     }
 
+    /// Older messages, before the oldest shown (Matrix, The Lounge); they come as Rewritten.
     func more(_ buffer: UInt64) {
-        if case .matrix(let a) = backend(ofBuffer: buffer)?.1 { a.more(buffer: buffer) }
+        switch backend(ofBuffer: buffer)?.1 {
+        case .matrix(let a): a.more(buffer: buffer)
+        case .lounge(let a): a.more(buffer: buffer)
+        default: break
+        }
+    }
+
+    /// Whether a buffer has older messages to load: a Matrix room, a Lounge channel.
+    func hasHistory(_ buffer: UInt64) -> Bool {
+        guard bufs[buffer]?.info.kind != .server else { return false }
+        switch backend(ofBuffer: buffer)?.1 {
+        case .matrix, .lounge: return true
+        default: return false
+        }
     }
 
     func matrix(_ configId: String) -> MatrixAccount? {

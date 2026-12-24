@@ -379,6 +379,12 @@ struct LinesView: View {
     let startEditing: (Line) -> Void
     /// folds of joins and parts opened by the user (by their first line)
     @State private var opened: Set<UInt64> = []
+    /// the button for older messages, to scroll to
+    static let top = "older"
+    /// the row at the top when older lines were asked for
+    @State private var loadingFrom: UInt64?
+    /// the newest line is in sight (else the user is reading back)
+    @State private var atEnd = true
 
     var body: some View {
         // only what is shown: a line without words would still take a row
@@ -387,16 +393,20 @@ struct LinesView: View {
             model.words(l, buffer).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Shown(line: l, words: $0) }
         }.filter { q.isEmpty || $0.words.localizedCaseInsensitiveContains(q) || $0.line.nick.localizedCaseInsensitiveContains(q) }
         let layout = model.textLayout
+        let rows = Self.folded(lines, compact: model.string("joins") == "compact" && q.isEmpty)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2 + layout.spacing) {
-                    if isMatrix, model.bufs[buffer]?.info.kind != .server {
-                        Button(tr("Load Older Messages")) { model.more(buffer) }
+                    if model.hasHistory(buffer), q.isEmpty {
+                        // at the top: older messages, by hand or by scrolling there (as on Linux)
+                        Button(tr("Load Older Messages")) { older(rows) }
                             .font(.footnote)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
+                            .onAppear { older(rows) }
+                            .id(Self.top)
                     }
-                    ForEach(Self.folded(lines, compact: model.string("joins") == "compact" && q.isEmpty), id: \.id) { row in
+                    ForEach(rows, id: \.id) { row in
                         if row.lines.count == 1 || opened.contains(row.id) {
                             ForEach(row.lines, id: \.line.id) { s in
                                 VStack(alignment: .leading, spacing: 4) {
@@ -416,6 +426,10 @@ struct LinesView: View {
                             foldRow(row, layout: layout, open: false).id(row.lines.last?.line.id ?? row.id)
                         }
                     }
+                    // whether the end is in sight: only then do new lines take the view along
+                    Color.clear.frame(height: 1)
+                        .onAppear { atEnd = true }
+                        .onDisappear { atEnd = false }
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 6)
@@ -423,9 +437,39 @@ struct LinesView: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: lines.last?.line.id) { _, last in
-                if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
+                if let last, atEnd { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
+            }
+            #if DEBUG
+                // -top: scrolled to the top, as by hand (to try loading older messages)
+                .task {
+                    guard UserDefaults.standard.bool(forKey: "top") else { return }
+                    try? await Task.sleep(for: .seconds(3))
+                    proxy.scrollTo(Self.top, anchor: .top)
+                }
+            #endif
+            // the older lines came above: what was at the top stays in sight
+            .onChange(of: lines.first?.line.id) { _, _ in
+                if let top = loadingFrom {
+                    loadingFrom = nil
+                    // once the new rows are laid out, and again once they are measured (a lazy
+                    // stack guesses the height of rows it has not drawn)
+                    Task {
+                        for wait in [0, 100, 250] {
+                            try? await Task.sleep(for: .milliseconds(wait))
+                            proxy.scrollTo(top, anchor: .top)
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /// Ask for the lines before the first row, and remember that row to keep it in sight.
+    private func older(_ rows: [Row]) {
+        if let r = rows.first {
+            loadingFrom = r.lines.count == 1 || opened.contains(r.id) ? r.id : (r.lines.last?.line.id ?? r.id)
+        }
+        model.more(buffer)
     }
 
     private var isMatrix: Bool {
