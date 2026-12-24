@@ -29,6 +29,14 @@ struct ChatView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
                     .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                    // a long press: change it
+                    .onLongPressGesture {
+                        guard buf?.info.kind == .channel else { return }
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        editingTopic = true
+                    }
+                    .accessibilityAction(named: tr("Change topic…")) { editingTopic = true }
                 Divider()
             }
             if buf?.info.group == "invites", case .matrix(let a) = model.backend(ofBuffer: buffer)?.1 {
@@ -347,6 +355,8 @@ struct LinesView: View {
     /// only the lines with these words (searching), "" all
     var query = ""
     let startEditing: (Line) -> Void
+    /// folds of joins and parts opened by the user (by their first line)
+    @State private var opened: Set<UInt64> = []
 
     var body: some View {
         // only what is shown: a line without words would still take a row
@@ -364,16 +374,25 @@ struct LinesView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                     }
-                    ForEach(lines, id: \.line.id) { s in
-                        VStack(alignment: .leading, spacing: 4) {
-                            LineRow(
-                                line: s.line, words: s.words, timestamps: model.bool("show_timestamps"),
-                                formatting: model.bool("mirc_colors"), nickColors: model.bool("nick_colors"),
-                                layout: layout)
-                                .contextMenu { menu(s.line) }
-                            LinePreviews(buffer: buffer, line: s.line)
+                    ForEach(Self.folded(lines, compact: model.string("joins") == "compact" && q.isEmpty), id: \.id) { row in
+                        if row.lines.count == 1 || opened.contains(row.id) {
+                            ForEach(row.lines, id: \.line.id) { s in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    LineRow(
+                                        line: s.line, words: s.words, timestamps: model.bool("show_timestamps"),
+                                        formatting: model.bool("mirc_colors"), nickColors: model.bool("nick_colors"),
+                                        layout: layout)
+                                        .contextMenu { menu(s.line) }
+                                    LinePreviews(buffer: buffer, line: s.line)
+                                }
+                                .id(s.line.id)
+                            }
+                            if row.lines.count > 1 {
+                                foldRow(row, layout: layout, open: true)
+                            }
+                        } else {
+                            foldRow(row, layout: layout, open: false).id(row.lines.last?.line.id ?? row.id)
                         }
-                        .id(s.line.id)
                     }
                 }
                 .padding(.horizontal)
@@ -390,6 +409,85 @@ struct LinesView: View {
     private var isMatrix: Bool {
         if case .matrix = model.backend(ofBuffer: buffer)?.1 { return true }
         return false
+    }
+
+    /// A row of the text: a line, or (compact) a run of joins, parts, quits and nick changes.
+    struct Row {
+        let lines: [Shown]
+        var id: UInt64 { lines.first?.line.id ?? 0 }
+    }
+
+    static func folds(_ l: Line) -> Bool { [.join, .part, .quit, .nick].contains(l.kind) && !l.own }
+
+    static func folded(_ lines: [Shown], compact: Bool) -> [Row] {
+        guard compact else { return lines.map { Row(lines: [$0]) } }
+        var out: [Row] = []
+        var run: [Shown] = []
+        for s in lines {
+            if folds(s.line) {
+                run.append(s)
+                continue
+            }
+            if !run.isEmpty { out.append(Row(lines: run)) }
+            run = []
+            out.append(Row(lines: [s]))
+        }
+        if !run.isEmpty { out.append(Row(lines: run)) }
+        return out
+    }
+
+    /// A fold in one line, as on Linux: who came, went and changed names; a tap opens it.
+    private func foldRow(_ row: Row, layout: TextLayout, open: Bool) -> some View {
+        Button {
+            withAnimation(.snappy) {
+                if open { opened.remove(row.id) } else { opened.insert(row.id) }
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if model.bool("show_timestamps"), layout.time == .column, let t = row.lines.first?.line.time {
+                    Text(Date(timeIntervalSince1970: t), format: .dateTime.hour().minute())
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                        .frame(width: layout.timeWidth, alignment: .leading)
+                }
+                Text(open ? "⊖" : "⊕").foregroundStyle(.tint)
+                Text(open ? tr("Fold") : Self.summary(row.lines.map(\.line)))
+                    .font(layout.font)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// "alice, bob came in · carol left · dave is now known as d": the Linux app's words.
+    static func summary(_ lines: [Line]) -> String {
+        func names(_ nicks: [String]) -> String {
+            var seen: [String] = []
+            for n in nicks where !seen.contains(n) { seen.append(n) }
+            if seen.count <= 4 { return seen.joined(separator: ", ") }
+            return trf("{names} and {n} more", ["names": seen.prefix(3).joined(separator: ", "), "n": "\(seen.count - 3)"])
+        }
+        var parts: [String] = []
+        for (kind, one, many) in [
+            (LineKind.join, "{n} joined", "{names} joined"), (.part, "{n} left", "{names} left"),
+            (.quit, "{n} quit", "{names} quit"),
+        ] {
+            let who = lines.filter { $0.kind == kind }.map(\.nick)
+            if Set(who).count == 1 {
+                parts.append(trf(one, ["n": who[0]]))
+            } else if !who.isEmpty {
+                parts.append(trf(many, ["names": names(who)]))
+            }
+        }
+        let nicks = lines.filter { $0.kind == .nick }
+        for l in nicks.prefix(3) {
+            parts.append(trf("{o} is now known as {n}", ["o": l.nick, "n": l.args.first ?? ""]))
+        }
+        if nicks.count > 3 { parts.append(trf("{n} more nick changes", ["n": "\(nicks.count - 3)"])) }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder

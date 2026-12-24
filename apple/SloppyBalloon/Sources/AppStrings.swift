@@ -9,6 +9,7 @@ enum AppStrings {
         "{device} wants to verify this device.": "{device} wil dit apparaat verifiëren.",
         "{nick} is typing…": "{nick} typt…",
         "{name}: more": "{name}: meer",
+        "Fold": "Inklappen",
         "Save These Panels as a Picture…": "Deze panelen als afbeelding bewaren…",
         "Channels": "Kanalen",
         "Alignment": "Uitlijning",
