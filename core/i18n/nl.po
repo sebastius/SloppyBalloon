@@ -150,11 +150,11 @@ msgstr "Niet verbonden"
 msgid ""
 "Commands: /join /part /msg /query /me /nick /topic /whois /mode /op /voice "
 "/kick /ban /invite /away /back /notice /ctcp /ping /names /list /quote "
-"/close /clear /appear <character> /connect /quit"
+"/close /clear /ignore /unignore /appear <character> /connect /quit"
 msgstr ""
 "Commando's: /join /part /msg /query /me /nick /topic /whois /mode /op "
 "/voice /kick /ban /invite /away /back /notice /ctcp /ping /names /list "
-"/quote /close /clear /appear <personage> /connect /quit"
+"/quote /close /clear /ignore /unignore /appear <personage> /connect /quit"
 
 #. lounge
 msgid "Not logged in to The Lounge"
@@ -1373,3 +1373,135 @@ msgstr "Alleen de mensen in de kamer kunnen meelezen. Dit kan later niet meer ui
 
 msgid "Create"
 msgstr "Maken"
+
+msgid "{size}. It is sent to the room through your Matrix server, encrypted: only the people in the room can open it."
+msgstr "{size}. Het gaat via je Matrix-server naar de kamer, versleuteld: alleen de mensen in de kamer kunnen het openen."
+
+msgid "{size}. It is sent to the room through your Matrix server. The room is not encrypted: the server and the people in the room can open it."
+msgstr "{size}. Het gaat via je Matrix-server naar de kamer. De kamer is niet versleuteld: de server en de mensen in de kamer kunnen het openen."
+
+msgid "Sending {name}…"
+msgstr "{name} versturen…"
+
+msgid "Sending {name} failed: {e}"
+msgstr "{name} versturen is mislukt: {e}"
+
+msgid "Ignoring {m}"
+msgstr "{m} wordt genegeerd"
+
+msgid "No longer ignoring {m}"
+msgstr "{m} wordt niet meer genegeerd"
+
+msgid "{m} was not ignored"
+msgstr "{m} werd niet genegeerd"
+
+msgid "Ignored: {m}"
+msgstr "Genegeerd: {m}"
+
+msgid "Nobody is ignored"
+msgstr "Er wordt niemand genegeerd"
+
+msgid "Reported to the administrators of your server"
+msgstr "Gemeld bij de beheerders van je server"
+
+msgid "Ignore"
+msgstr "Negeren"
+
+msgid "Stop ignoring"
+msgstr "Niet meer negeren"
+
+msgid "Report…"
+msgstr "Melden…"
+
+msgid "Report"
+msgstr "Melden"
+
+msgid "Report this message?"
+msgstr "Dit bericht melden?"
+
+msgid "The administrators of your server get the message and your reason. The writer is not told who reported it."
+msgstr "De beheerders van je server krijgen het bericht en je reden. De schrijver hoort niet wie het meldde."
+
+msgid "Reason (for example: spam, abuse)"
+msgstr "Reden (bijvoorbeeld: spam, misbruik)"
+
+msgid "Also ignore this person"
+msgstr "Deze persoon ook negeren"
+
+msgid "Open"
+msgstr "Openen"
+
+msgid "Save…"
+msgstr "Opslaan…"
+
+msgid "Save the file"
+msgstr "Het bestand opslaan"
+
+msgid "Could not get {name}: {e}"
+msgstr "{name} ophalen is mislukt: {e}"
+
+msgid "{name} saved"
+msgstr "{name} opgeslagen"
+
+msgid "Ignored people…"
+msgstr "Genegeerde mensen…"
+
+msgid "Ignored people"
+msgstr "Genegeerde mensen"
+
+msgid "Ignored"
+msgstr "Genegeerd"
+
+msgid "Ignore someone (@name:server)"
+msgstr "Iemand negeren (@naam:server)"
+
+msgid "Ignore someone (nick or mask)"
+msgstr "Iemand negeren (nick of masker)"
+
+msgid "Your server sends nothing more of theirs, on all your devices: no messages, no invitations. What they said before is hidden too."
+msgstr "Je server stuurt niets meer van deze persoon, op al je apparaten: geen berichten, geen uitnodigingen. Wat ze eerder zeiden, wordt ook verborgen."
+
+msgid "What they say, their notices and their invitations do not come in, and what they said before is hidden. A mask like nick!user@host may have * and ?."
+msgstr "Wat ze zeggen, hun notices en hun uitnodigingen komen niet binnen, en wat ze eerder zeiden wordt verborgen. Een masker zoals nick!user@host mag * en ? bevatten."
+
+msgid "Search, or type a channel on {net}"
+msgstr "Zoek, of typ een kanaal op {net}"
+
+msgid "Getting the channel list…"
+msgstr "De kanalenlijst ophalen…"
+
+msgid "No channels found"
+msgstr "Geen kanalen gevonden"
+
+msgid "Press Enter to join the channel you typed"
+msgstr "Druk op Enter om naar het getypte kanaal te gaan"
+
+msgid "People in the channel"
+msgstr "Mensen in het kanaal"
+
+msgid "{n} more: search to find them"
+msgstr "Nog {n}: zoek om ze te vinden"
+
+msgid "Save the comic as a picture…"
+msgstr "De strip opslaan als afbeelding…"
+
+msgid "Save the comic as a picture"
+msgstr "De strip opslaan als afbeelding"
+
+msgid "Could not save the picture: {e}"
+msgstr "De afbeelding opslaan is mislukt: {e}"
+
+msgid "Search in this window"
+msgstr "Zoeken in dit venster"
+
+msgid "Older"
+msgstr "Ouder"
+
+msgid "Newer"
+msgstr "Nieuwer"
+
+msgid "Not found"
+msgstr "Niet gevonden"
+
+msgid "{n} found"
+msgstr "{n} gevonden"

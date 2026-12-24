@@ -187,6 +187,8 @@ pub struct App {
     pub previews: Rc<Previews>,
     pub mentions: RefCell<Vec<Mention>>,
     pub mentions_unseen: Cell<u32>,
+    /// Per Matrix account (its config id): the user ids it ignores.
+    matrix_ignored: RefCell<HashMap<String, Vec<String>>>,
     /// a mention's line id -> its panel
     pub mention_panels: RefCell<HashMap<u64, u64>>,
     whois_pending: RefCell<HashMap<(u64, String), Instant>>,
@@ -245,6 +247,7 @@ impl App {
             previews: Previews::new(),
             mentions: RefCell::new(Vec::new()),
             mentions_unseen: Cell::new(0),
+            matrix_ignored: RefCell::default(),
             mention_panels: RefCell::new(HashMap::new()),
             whois_pending: RefCell::new(HashMap::new()),
             bans: RefCell::new(HashMap::new()),
@@ -271,6 +274,12 @@ impl App {
                     Event::Matrix(id, e) => app.on_matrix(&id, e),
                     Event::Upload(f) => f(),
                 }
+            }
+        });
+        let weak = Rc::downgrade(&app);
+        crate::preview::set_media_handler(move |buffer, msgid, preview| {
+            if let Some(app) = weak.upgrade() {
+                app.fetch_media(buffer, msgid, preview);
             }
         });
         let weak = Rc::downgrade(&app);
@@ -502,6 +511,7 @@ impl App {
             show_motd: self.settings.bool("show_motd"),
             highlight_words: list(&self.settings.get("highlight_words")),
             version: VERSION.into(),
+            ignore: list(cfg.get("ignore").unwrap_or(&Value::Null)),
         }
     }
 
@@ -741,7 +751,80 @@ impl App {
             let skip = l.len().saturating_sub(count as usize);
             return l.into_iter().skip(skip).collect();
         }
-        self.session.lines(buffer, count)
+        let lines = self.session.lines(buffer, count);
+        match self.ignore_filter(buffer) {
+            Some(hide) => lines.into_iter().filter(|l| !hide(l)).collect(),
+            None => lines,
+        }
+    }
+
+    /// What hides, in buffer, what people the user ignores said (none: nobody is ignored).
+    fn ignore_filter(&self, buffer: u64) -> Option<Box<dyn Fn(&Line) -> bool>> {
+        let network = self.network_of(buffer)?;
+        let id = self.config_id_of(network)?;
+        let said = |l: &Line| {
+            !l.own
+                && matches!(
+                    l.kind,
+                    LineKind::Privmsg | LineKind::Action | LineKind::Notice
+                )
+        };
+        if self.is_matrix(network) {
+            let users = self
+                .matrix_ignored
+                .borrow()
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            if users.is_empty() {
+                return None;
+            }
+            return Some(Box::new(move |l| {
+                said(l) && l.tags.get("account").is_some_and(|a| users.contains(a))
+            }));
+        }
+        if !self.is_irc(network) {
+            return None;
+        }
+        let masks = list(
+            self.settings
+                .network(&id)?
+                .get("ignore")
+                .unwrap_or(&Value::Null),
+        );
+        if masks.is_empty() {
+            return None;
+        }
+        let isup = self.isupport(network);
+        let lower = move |t: &str| match &isup {
+            Some(i) => i.lower(t.to_string()),
+            None => t.to_lowercase(),
+        };
+        let hosts: HashMap<String, String> = self
+            .session
+            .members(buffer)
+            .into_iter()
+            .filter_map(|m| Some((lower(&m.nick), m.host?)))
+            .collect();
+        Some(Box::new(move |l| {
+            if !said(l) {
+                return false;
+            }
+            let host = hosts.get(&lower(&l.nick)).map_or("*@*", |h| h.as_str());
+            balloon_core::ignore::ignored(&masks, &format!("{}!{host}", l.nick), &lower)
+        }))
+    }
+
+    /// Who is ignored on network changed: its windows and comics again, without them.
+    fn ignoring_changed(&self, network: u64) {
+        crate::ignored::changed(network);
+        let win = self.window();
+        for b in self.session.buffers(network) {
+            self.replay(b.id);
+            if let Some(w) = &win {
+                w.buffer_rewritten(b.id);
+            }
+        }
     }
 
     // ------------------------------------------------------------ what the core tells
@@ -871,6 +954,9 @@ impl App {
                 }
             }
             ModelEvent::Whois { network, info } => self.on_whois(network, info),
+            ModelEvent::Channels { network, channels } => {
+                crate::channels::came(network, channels);
+            }
             ModelEvent::Bans { buffer, bans } => {
                 self.bans.borrow_mut().insert(buffer, bans);
                 if let Some(win) = win {
@@ -935,6 +1021,9 @@ impl App {
     }
 
     fn on_line(self: &Rc<Self>, buffer: u64, line: Line) {
+        if self.ignore_filter(buffer).is_some_and(|hide| hide(&line)) {
+            return;
+        }
         let win = self.window();
         if let Some(w) = &win {
             w.line_added(buffer, &line);
@@ -1054,6 +1143,14 @@ impl App {
                     {
                         self.mention_panels.borrow_mut().insert(line.id, p.seq);
                     }
+                    // through our own server: no other site learns of it, so always
+                    if shows_picture(line) {
+                        comic.image(
+                            line.nick.clone(),
+                            crate::preview::media_url(buffer, &line.msgid),
+                            when,
+                        );
+                    }
                     if self.settings.bool("image_previews") {
                         for (_a, _b, url) in
                             find_urls(&strip(line.text.clone())).into_iter().take(3)
@@ -1164,7 +1261,7 @@ impl App {
             self.title_panel(buffer);
         }
         let name = self.title_of(buffer);
-        for line in self.session.lines(buffer, 3000) {
+        for line in self.lines(buffer, 3000) {
             if let Some(text) = line_words(line.clone(), name.clone(), language()) {
                 self.comic_line(buffer, &line, &text);
             }
@@ -1289,6 +1386,60 @@ impl App {
                     && let Some(got) = self.cast.set_look(nick.clone(), character)
                 {
                     self.relook(&nick, &got);
+                }
+            }
+            MatrixEvent::FileSent {
+                buffer,
+                name,
+                error,
+            } => {
+                if std::env::var("SLOPPY_BALLOON_UPLOAD").is_ok() {
+                    eprintln!(
+                        "upload: {name} sent{}",
+                        if error.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {error}")
+                        }
+                    );
+                }
+                if let Some(w) = self.window() {
+                    crate::dialogs::file_sent(&w, buffer, &name, &error);
+                }
+            }
+            MatrixEvent::Media {
+                buffer,
+                msgid,
+                preview,
+                data,
+                mime,
+                name,
+                error,
+            } => {
+                if !error.is_empty() {
+                    eprintln!("[{id}] Matrix file {msgid}: {error}");
+                }
+                if preview {
+                    let url = crate::preview::media_url(buffer, &msgid);
+                    let ok = error.is_empty() && !data.is_empty();
+                    self.previews.got_media(&url, ok.then_some(data));
+                } else {
+                    crate::message::media_got(self, buffer, &msgid, &name, &mime, data, &error);
+                }
+            }
+            MatrixEvent::Ignored { users } => {
+                let changed = self.matrix_ignored.borrow().get(id) != Some(&users);
+                self.matrix_ignored
+                    .borrow_mut()
+                    .insert(id.to_string(), users);
+                let net = self
+                    .nets
+                    .borrow()
+                    .iter()
+                    .find(|(_, n)| n.config_id == id)
+                    .map(|(k, _)| *k);
+                if changed && let Some(net) = net {
+                    self.ignoring_changed(net);
                 }
             }
             MatrixEvent::RoomsFound {
@@ -1895,6 +2046,17 @@ impl App {
                 let key = (network, self.lower(network, &nick));
                 self.whois_pending.borrow_mut().insert(key, Instant::now());
             }
+            Input::Ignore { network, masks } => {
+                if let Some(id) = self.config_id_of(network) {
+                    self.settings.edit_network(&id, move |n| {
+                        n.insert(
+                            "ignore".into(),
+                            Value::Array(masks.into_iter().map(Value::String).collect()),
+                        );
+                    });
+                    self.ignoring_changed(network);
+                }
+            }
             Input::Nick { nick } => {
                 if let Some(id) = self
                     .nets
@@ -2055,6 +2217,13 @@ impl App {
             .is_some_and(|b| b.info.group == "invites")
     }
 
+    /// Send a file to a Matrix room (encrypted if the room is).
+    pub fn send_file(&self, buffer: u64, name: &str, mime: &str, data: Vec<u8>) {
+        self.matrix_of(buffer, |a| {
+            a.send_file(buffer, name.into(), mime.into(), data)
+        });
+    }
+
     pub fn accept_invite(&self, buffer: u64) {
         self.matrix_of(buffer, |a| a.accept_invite(buffer));
     }
@@ -2085,6 +2254,101 @@ impl App {
     }
 
     /// React with key (an emoji), or take that reaction back.
+    /// Whether nick in buffer is ignored: on IRC by a mask of the network, on Matrix by the
+    /// account's list (the member's user id).
+    pub fn is_ignored(&self, buffer: u64, nick: &str) -> bool {
+        let Some(network) = self.network_of(buffer) else {
+            return false;
+        };
+        let Some(id) = self.config_id_of(network) else {
+            return false;
+        };
+        let member = self
+            .session
+            .members(buffer)
+            .into_iter()
+            .find(|m| self.lower(network, &m.nick) == self.lower(network, nick));
+        if self.is_irc(network) {
+            let masks = self
+                .settings
+                .network(&id)
+                .map(|n| list(n.get("ignore").unwrap_or(&Value::Null)))
+                .unwrap_or_default();
+            let host = member.and_then(|m| m.host).unwrap_or_else(|| "*@*".into());
+            let who = format!("{nick}!{host}");
+            return balloon_core::ignore::ignored(&masks, &who, |t| self.lower(network, t));
+        }
+        let user = member
+            .and_then(|m| m.account)
+            .unwrap_or_else(|| nick.to_string());
+        self.matrix_ignored
+            .borrow()
+            .get(&id)
+            .is_some_and(|l| l.contains(&user))
+    }
+
+    /// Who network ignores: IRC masks, or Matrix user ids.
+    pub fn ignored_list(&self, network: u64) -> Vec<String> {
+        let Some(id) = self.config_id_of(network) else {
+            return vec![];
+        };
+        if self.is_matrix(network) {
+            return self
+                .matrix_ignored
+                .borrow()
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+        }
+        self.settings
+            .network(&id)
+            .map(|n| list(n.get("ignore").unwrap_or(&Value::Null)))
+            .unwrap_or_default()
+    }
+
+    /// Ignore nick in buffer (on), or stop. IRC and The Lounge: their /ignore; Matrix: the
+    /// account's ignore list, so the server sends nothing more of theirs.
+    pub fn ignore(self: &Rc<Self>, buffer: u64, nick: &str, on: bool) {
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        if self.is_matrix(network) {
+            let user = self
+                .session
+                .members(buffer)
+                .into_iter()
+                .find(|m| m.nick == nick)
+                .and_then(|m| m.account)
+                .unwrap_or_else(|| nick.to_string());
+            self.matrix_of(buffer, |a| a.ignore_user(buffer, user, on));
+        } else {
+            self.send_input(
+                buffer,
+                &format!("/{}ignore {nick}", if on { "" } else { "un" }),
+            );
+        }
+    }
+
+    /// Older messages in buffer, where the protocol has them (Matrix); asked when the user
+    /// scrolls to the top, so the core asks the server at most once at a time.
+    pub fn more(&self, buffer: u64) {
+        self.matrix_of(buffer, |a| a.more(buffer));
+    }
+
+    /// The file of a Matrix message (preview: a small picture of it); a Media event.
+    pub fn fetch_media(&self, buffer: u64, msgid: &str, preview: bool) {
+        let got = self.matrix_of(buffer, |a| a.fetch_media(buffer, msgid.into(), preview));
+        if got.is_none() && preview {
+            self.previews
+                .got_media(&crate::preview::media_url(buffer, msgid), None);
+        }
+    }
+
+    /// Report the message msgid (Matrix) to the administrators of the user's server.
+    pub fn report(&self, buffer: u64, msgid: &str, reason: &str) {
+        self.matrix_of(buffer, |a| a.report(buffer, msgid.into(), reason.into()));
+    }
+
     pub fn react(&self, buffer: u64, msgid: &str, key: &str) {
         self.matrix_of(buffer, |a| a.react(buffer, msgid.into(), key.into()));
     }
@@ -2434,6 +2698,16 @@ impl App {
             }
         }
     }
+}
+
+/// A Matrix message with a picture to show: an image, or a video with a small picture.
+pub fn shows_picture(line: &Line) -> bool {
+    line.code == "media"
+        && !line.msgid.is_empty()
+        && matches!(
+            line.tags.get("media").map(String::as_str),
+            Some("image" | "video")
+        )
 }
 
 fn list(v: &Value) -> Vec<String> {

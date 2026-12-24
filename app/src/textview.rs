@@ -152,6 +152,10 @@ pub struct TextPage {
     hl_marks: RefCell<HashMap<u64, gtk::TextMark>>,
     /// a line that can change (it has a message id) -> where it starts and ends
     line_marks: RefCell<HashMap<u64, (gtk::TextMark, gtk::TextMark)>>,
+    /// The newest line shown (its id): a line the view got already from a reload is not added again.
+    newest: Cell<u64>,
+    /// What the search bar looks for: marked again when the text is made again.
+    searching: RefCell<String>,
 }
 
 impl TextPage {
@@ -194,6 +198,8 @@ impl TextPage {
             ins: RefCell::new(None),
             hl_marks: RefCell::new(HashMap::new()),
             line_marks: RefCell::new(HashMap::new()),
+            newest: Cell::new(0),
+            searching: RefCell::new(String::new()),
         });
         page.wire();
         page.reload();
@@ -227,6 +233,13 @@ impl TextPage {
             } else if value >= upper - a.page_size() - 24.0 && !me.pending.get() {
                 me.stick.set(true);
             }
+            // at the top: older messages, where there are (Matrix)
+            if value < 40.0
+                && upper > a.page_size()
+                && let Some(app) = me.app.upgrade()
+            {
+                app.more(me.buffer);
+            }
         });
         let me = Rc::downgrade(self);
         adj.connect_changed(move |_| {
@@ -258,12 +271,7 @@ impl TextPage {
                     }
                     return;
                 }
-                let parent = me.widget.root().and_downcast::<gtk::Window>();
-                gtk::UriLauncher::new(&url).launch(
-                    parent.as_ref(),
-                    gtk::gio::Cancellable::NONE,
-                    |_| {},
-                );
+                crate::preview::open(&me.widget, &url);
             } else if let Some(f) = me.fold_at(x, y) {
                 me.toggle_fold(&f);
             }
@@ -609,6 +617,7 @@ impl TextPage {
         *self.fold.borrow_mut() = None;
         self.hl_marks.borrow_mut().clear();
         self.line_marks.borrow_mut().clear();
+        self.newest.set(0);
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -617,6 +626,8 @@ impl TextPage {
         for (i, line) in lines.iter().enumerate() {
             self.add(line, i + PREVIEW_BACKLOG >= n);
         }
+        let q = self.searching.borrow().clone();
+        self.mark_matches(&q);
         self.stick.set(true);
         let me = self.widget.clone();
         glib::idle_add_local_once(move || {
@@ -664,10 +675,14 @@ impl TextPage {
     }
 
     pub fn add_line(&self, line: &Line) {
+        if line.id != 0 && line.id <= self.newest.get() {
+            return;
+        }
         self.add(line, true);
     }
 
     fn add(&self, line: &Line, preview: bool) {
+        self.newest.set(self.newest.get().max(line.id));
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -960,20 +975,26 @@ impl TextPage {
             app.settings.bool("image_previews"),
             app.settings.bool("link_previews"),
         );
-        if !(pics || links) {
-            return;
-        }
-        let urls: Vec<String> = find_urls(&strip(line.text.clone()))
+        let mut urls: Vec<String> = find_urls(&strip(line.text.clone()))
             .into_iter()
             .take(3)
             .map(|u| u.2)
             .collect();
+        if !(pics || links) {
+            urls.clear();
+        }
+        // a Matrix picture comes through our own server: always shown
+        if crate::app::shows_picture(line) {
+            urls.insert(0, crate::preview::media_url(self.buffer, &line.msgid));
+        }
         if urls.is_empty() {
             return;
         }
         let mark = self.tb.create_mark(None, &self.tb.end_iter(), true);
         for url in urls {
-            let link = if links {
+            let link = if crate::preview::media_of(&url).is_some() {
+                false
+            } else if links {
                 true
             } else if pics && is_image_url(&url) {
                 false
@@ -992,7 +1013,11 @@ impl TextPage {
                 let (Some(res), Some(app)) = (res, a.upgrade()) else {
                     return;
                 };
-                if mark.is_deleted() || (res.image_only && !app.settings.bool("image_previews")) {
+                if mark.is_deleted()
+                    || (res.image_only
+                        && !app.settings.bool("image_previews")
+                        && crate::preview::media_of(&u).is_none())
+                {
                     return;
                 }
                 let Some(w) = crate::preview::widget(&u, &res) else {
@@ -1007,6 +1032,76 @@ impl TextPage {
                 tb.move_mark(&mark, &it);
             });
         }
+    }
+
+    // ------------------------------------------------------------ search
+
+    /// Mark everything that matches q (case ignored) and go to the newest; how many there are.
+    pub fn search(&self, q: &str) -> usize {
+        self.search_clear();
+        *self.searching.borrow_mut() = q.to_string();
+        let n = self.mark_matches(q);
+        if n > 0 {
+            self.tb.place_cursor(&self.tb.end_iter());
+            self.search_step(q, true);
+        }
+        n
+    }
+
+    /// Mark what matches q; how many.
+    fn mark_matches(&self, q: &str) -> usize {
+        if q.is_empty() {
+            return 0;
+        }
+        let table = self.tb.tag_table();
+        let tag = table.lookup("search").unwrap_or_else(|| {
+            let t = gtk::TextTag::builder()
+                .name("search")
+                .background_rgba(&gtk::gdk::RGBA::new(0.96, 0.83, 0.18, 0.55))
+                .build();
+            table.add(&t);
+            t
+        });
+        let flags = gtk::TextSearchFlags::CASE_INSENSITIVE | gtk::TextSearchFlags::VISIBLE_ONLY;
+        let mut it = self.tb.start_iter();
+        let mut n = 0;
+        while let Some((a, b)) = it.forward_search(q, flags, None) {
+            self.tb.apply_tag(&tag, &a, &b);
+            n += 1;
+            it = b;
+        }
+        n
+    }
+
+    /// The match before (older) or after the one shown.
+    pub fn search_step(&self, q: &str, older: bool) -> bool {
+        let flags = gtk::TextSearchFlags::CASE_INSENSITIVE | gtk::TextSearchFlags::VISIBLE_ONLY;
+        let (from, to) = self.tb.selection_bounds().unwrap_or_else(|| {
+            let c = self.tb.iter_at_mark(&self.tb.get_insert());
+            (c, c)
+        });
+        let hit = if older {
+            from.backward_search(q, flags, None)
+        } else {
+            to.forward_search(q, flags, None)
+        };
+        let Some((a, b)) = hit else { return false };
+        self.tb.select_range(&a, &b);
+        self.stick.set(false);
+        let mark = self.tb.create_mark(None, &a, true);
+        self.view.scroll_to_mark(&mark, 0.1, true, 0.0, 0.4);
+        self.tb.delete_mark(&mark);
+        true
+    }
+
+    pub fn search_clear(&self) {
+        self.searching.borrow_mut().clear();
+        if let Some(t) = self.tb.tag_table().lookup("search") {
+            self.tb
+                .remove_tag(&t, &self.tb.start_iter(), &self.tb.end_iter());
+        }
+        let end = self.tb.end_iter();
+        self.tb.select_range(&end, &end);
     }
 
     /// Scroll a mention into view.

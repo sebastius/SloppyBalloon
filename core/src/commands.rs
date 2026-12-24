@@ -25,6 +25,8 @@ pub enum Input {
     Whois { nick: String },
     /// /nick before the server let us in: the nick to keep in the settings.
     Nick { nick: String },
+    /// /ignore or /unignore: the network's ignore list now, to keep in the settings.
+    Ignore { network: u64, masks: Vec<String> },
 }
 
 /// A typed line as a command: (the command in lower case, the rest). None: a message ("//" too:

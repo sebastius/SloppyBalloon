@@ -9,9 +9,13 @@ use crate::commands::{self, Input};
 use crate::conn::{ConnConfig, ConnEvent, ConnListener, Connection, LostReason};
 use crate::format::{split_utf8, strip};
 use crate::model::{
-    Ban, BufferKind, Edit, Line, LineKind, Member, ModelEvent, NetStatus, Session, WhoisInfo,
+    Ban, BufferKind, ChannelInfo, Edit, Line, LineKind, Member, ModelEvent, NetStatus, Session,
+    WhoisInfo,
 };
 use crate::proto::{ISupport, Message, build, server_time};
+
+/// The most channels kept from a channel list (big networks have tens of thousands).
+const MAX_CHANNELS: usize = 20000;
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct IrcConfig {
@@ -30,12 +34,18 @@ pub struct IrcConfig {
     /// Our answer to CTCP VERSION.
     #[uniffi(default = "Sloppy Balloon")]
     pub version: String,
+    /// People to ignore (nick!user@host masks): their messages, notices, CTCP and
+    /// invitations do not show.
+    #[uniffi(default = [])]
+    pub ignore: Vec<String>,
 }
 
 #[derive(Default)]
 struct State {
     names_pending: HashSet<u64>,
     bans_pending: HashMap<u64, Vec<Ban>>,
+    /// The channel list being received (request_channels), not shown as lines.
+    channels_pending: Option<Vec<ChannelInfo>>,
     host_lookups: HashSet<String>,
     whois: HashMap<String, WhoisInfo>,
     whois_target: Option<u64>,
@@ -605,10 +615,50 @@ impl IrcNetwork {
                 };
             }
             "help" => line(buffer, Line::coded(LineKind::Info, "help", vec![])),
+            "ignore" | "unignore" => {
+                let on = cmd == "ignore";
+                let mut cfg = inner.cfg.lock().unwrap_or_else(|e| e.into_inner());
+                if first.is_empty() {
+                    let l = if cfg.ignore.is_empty() {
+                        Line::coded(LineKind::Info, "ignore-none", vec![])
+                    } else {
+                        Line::coded(LineKind::Info, "ignore-list", vec![cfg.ignore.join(", ")])
+                    };
+                    drop(cfg);
+                    line(buffer, l);
+                    return Input::Done;
+                }
+                let mask = crate::ignore::mask_for(first);
+                let low = |m: &str| isup.lower(m.to_string());
+                let had = cfg.ignore.iter().any(|m| low(m) == low(&mask));
+                if on && !had {
+                    cfg.ignore.push(mask.clone());
+                } else if !on {
+                    cfg.ignore.retain(|m| low(m) != low(&mask));
+                }
+                let masks = cfg.ignore.clone();
+                drop(cfg);
+                let code = match (on, had) {
+                    (true, _) => "ignoring",
+                    (false, true) => "not-ignoring",
+                    (false, false) => "was-not-ignored",
+                };
+                line(buffer, Line::coded(LineKind::Info, code, vec![mask]));
+                return Input::Ignore {
+                    network: server,
+                    masks,
+                };
+            }
             // unknown (or without what it needs): as a raw command, as most clients do
             _ => inner.send(text[1..].to_string()),
         }
         Input::Done
+    }
+
+    /// Ask for the network's channels; a Channels event when the list is in.
+    pub fn request_channels(&self) {
+        self.inner.state().channels_pending = Some(Vec::new());
+        self.inner.send("LIST".into());
     }
 
     /// Ask for a channel's ban list; a Bans event.
@@ -753,6 +803,15 @@ impl Inner {
         let ss = &self.session;
         let line =
             |kind: LineKind, nick: &str, args: Vec<String>| Line::event(kind, nick, args).at(time);
+        // someone ignored: what they say or ask does not come in
+        if matches!(
+            m.command.as_str(),
+            "PRIVMSG" | "NOTICE" | "INVITE" | "TAGMSG"
+        ) && crate::ignore::ignored(&cfg.ignore, m.prefix.as_deref().unwrap_or(""), |t| {
+            isup.lower(t.to_string())
+        }) {
+            return;
+        }
         match m.command.as_str() {
             "PRIVMSG" | "NOTICE" => self.on_privmsg(&m, &isup, &cfg),
             "JOIN" => {
@@ -1225,6 +1284,29 @@ impl Inner {
                     }),
                     None => server_line(LineKind::Info, rest()),
                 }
+            }
+            321 if self.state().channels_pending.is_some() => {}
+            322 if self.state().channels_pending.is_some() => {
+                let info = ChannelInfo {
+                    name: param(m, 1).to_string(),
+                    users: param(m, 2).parse().unwrap_or(0),
+                    topic: crate::format::strip(p.get(3).cloned().unwrap_or_default()),
+                };
+                if let Some(l) = self.state().channels_pending.as_mut()
+                    && l.len() < MAX_CHANNELS
+                {
+                    l.push(info);
+                }
+            }
+            323 if self.state().channels_pending.is_some() => {
+                let mut channels = self.state().channels_pending.take().unwrap_or_default();
+                channels.sort_by(|a, b| b.users.cmp(&a.users).then(a.name.cmp(&b.name)));
+                ss.edit(|e| {
+                    e.emit(ModelEvent::Channels {
+                        network: net,
+                        channels,
+                    })
+                });
             }
             368 => {
                 let b = ss.read(|s| {

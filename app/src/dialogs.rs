@@ -1690,10 +1690,6 @@ pub fn test_upload(w: &Rc<Window>, path: &str) {
     let (Some(app), Some(b)) = (w.app(), w.current()) else {
         return;
     };
-    if app.lounge_uploads(b).is_none() {
-        eprintln!("upload: not a The Lounge buffer, not uploading");
-        return;
-    }
     let Ok(data) = std::fs::read(path) else {
         return;
     };
@@ -1701,6 +1697,35 @@ pub fn test_upload(w: &Rc<Window>, path: &str) {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
+    // a Matrix room: only on a test server on this machine
+    if app.acts_on_messages(b) {
+        let hs = app
+            .network_of(b)
+            .and_then(|n| app.config_id_of(n))
+            .and_then(|id| app.settings.network(&id))
+            .and_then(|n| {
+                n.get("homeserver")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+            })
+            .unwrap_or_default();
+        if !(hs.contains("://127.0.0.1") || hs.contains("://localhost")) {
+            eprintln!("upload: {hs} is not a local test server, not uploading");
+            return;
+        }
+        let mime = if name.ends_with(".png") {
+            "image/png"
+        } else {
+            "image/jpeg"
+        };
+        eprintln!("upload: sending {name} to the room");
+        app.send_file(b, &name, mime, data);
+        return;
+    }
+    if app.lounge_uploads(b).is_none() {
+        eprintln!("upload: not a The Lounge buffer, not uploading");
+        return;
+    }
     let w2 = Rc::downgrade(w);
     upload(&app, b, &name, "image/png", data, move |r| {
         eprintln!(
@@ -1860,7 +1885,34 @@ pub fn send_picture(w: &Rc<Window>, texture: &gdk::Texture) {
     offer_upload(w, &name, "image/png", data, None);
 }
 
-/// Ask first: the file goes to a server, and anyone with the link can open it.
+thread_local! {
+    /// Files on their way to a Matrix room: their buffer, name and the toast that says so.
+    static SENDING: RefCell<Vec<(u64, String, adw::Toast)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A file sent to a Matrix room arrived (error empty) or did not.
+pub fn file_sent(w: &Window, buffer: u64, name: &str, error: &str) {
+    let toast = SENDING.with(|s| {
+        let mut s = s.borrow_mut();
+        let i = s.iter().position(|(b, n, _)| *b == buffer && n == name)?;
+        Some(s.remove(i).2)
+    });
+    if let Some(t) = toast {
+        t.dismiss();
+    }
+    if !error.is_empty() {
+        let t = adw::Toast::builder()
+            .title(esc(&trf(
+                "Sending {name} failed: {e}",
+                &[("name", name), ("e", error)],
+            )))
+            .timeout(8)
+            .build();
+        w.toasts.add_toast(t);
+    }
+}
+
+/// Ask first: where the file goes, and who can open it.
 pub fn offer_upload(
     w: &Rc<Window>,
     name: &str,
@@ -1871,6 +1923,9 @@ pub fn offer_upload(
     let (Some(app), Some(b)) = (w.app(), w.current()) else {
         return;
     };
+    // Matrix: the file goes to the room itself, through the account's own server
+    let matrix = app.acts_on_messages(b);
+    let encrypted = app.bufs.borrow().get(&b).is_some_and(|x| x.info.encrypted);
     let dest = if app.lounge_uploads(b).is_some() {
         tr("your The Lounge server")
     } else if app.settings.str("upload_host") == "litterbox" {
@@ -1879,12 +1934,25 @@ pub fn offer_upload(
         "catbox.moe".into()
     };
     let size = glib::format_size(data.len() as u64).to_string();
-    let d = adw::AlertDialog::builder()
-        .heading(trf("Send {name}?", &[("name", name)]))
-        .body(trf(
+    let body = if matrix && encrypted {
+        trf(
+            "{size}. It is sent to the room through your Matrix server, encrypted: only the people in the room can open it.",
+            &[("size", &size)],
+        )
+    } else if matrix {
+        trf(
+            "{size}. It is sent to the room through your Matrix server. The room is not encrypted: the server and the people in the room can open it.",
+            &[("size", &size)],
+        )
+    } else {
+        trf(
             "{size}. It is uploaded to {dest}; anyone with the link can open it. The link is put in your message line, so you can add text before you send it.",
             &[("size", &size), ("dest", &dest)],
-        ))
+        )
+    };
+    let d = adw::AlertDialog::builder()
+        .heading(trf("Send {name}?", &[("name", name)]))
+        .body(body)
         .build();
     let extra = gtk::Box::new(gtk::Orientation::Vertical, 12);
     if ctype.starts_with("image/")
@@ -1911,7 +1979,8 @@ pub fn offer_upload(
     if extra.first_child().is_some() {
         d.set_extra_child(Some(&extra));
     }
-    d.add_responses(&[("cancel", &tr("Cancel")), ("send", &tr("Upload"))]);
+    let send = if matrix { tr("Send") } else { tr("Upload") };
+    d.add_responses(&[("cancel", &tr("Cancel")), ("send", &send)]);
     d.set_response_appearance("send", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("send"));
     d.set_close_response("cancel");
@@ -1925,6 +1994,22 @@ pub fn offer_upload(
         {
             if strip.as_ref().is_some_and(|c| c.is_active()) {
                 data = balloon_core::exif::without_location(data);
+            }
+            if matrix {
+                let file = std::path::Path::new(&name)
+                    .file_name()
+                    .map_or(name.clone(), |f| f.to_string_lossy().into_owned());
+                let busy = adw::Toast::builder()
+                    .title(esc(&trf("Sending {name}…", &[("name", &file)])))
+                    .timeout(0)
+                    .build();
+                w2.toasts.add_toast(busy.clone());
+                SENDING.with(|s| s.borrow_mut().push((b, file.clone(), busy)));
+                app.send_file(b, &file, &ctype, data);
+                if let Some(f) = then.borrow_mut().take() {
+                    f();
+                }
+                return;
             }
             let busy = adw::Toast::builder()
                 .title(esc(&trf("Uploading {name}…", &[("name", &name)])))

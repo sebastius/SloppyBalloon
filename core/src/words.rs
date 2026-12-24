@@ -160,12 +160,18 @@ pub fn line_words(line: Line, buffer_name: String, language: String) -> Option<S
                 &[("why", arg(a, 0))],
             ),
             "no-one-for-mode" => tr(lang, "Nobody to give or take that mode", &[]),
+            "ignoring" => tr(lang, "Ignoring {m}", &[("m", arg(a, 0))]),
+            "not-ignoring" => tr(lang, "No longer ignoring {m}", &[("m", arg(a, 0))]),
+            "was-not-ignored" => tr(lang, "{m} was not ignored", &[("m", arg(a, 0))]),
+            "ignore-list" => tr(lang, "Ignored: {m}", &[("m", arg(a, 0))]),
+            "ignore-none" => tr(lang, "Nobody is ignored", &[]),
+            "reported" => tr(lang, "Reported to the administrators of your server", &[]),
             "sent" => format!("→ {}: {}", arg(a, 0), arg(a, 1)),
             "help" => tr(
                 lang,
                 "Commands: /join /part /msg /query /me /nick /topic /whois /mode /op /voice /kick /ban \
                  /invite /away /back /notice /ctcp /ping /names /list /quote /close /clear \
-                 /appear <character> /connect /quit",
+                 /ignore /unignore /appear <character> /connect /quit",
                 &[],
             ),
             _ if !line.text.is_empty() => line.text,

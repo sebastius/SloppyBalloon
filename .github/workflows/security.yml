@@ -1,0 +1,26 @@
+# Known security problems in the crates the core and the app use (the RustSec advisories):
+# on every change to a Cargo.lock, and every Monday, as new advisories come out.
+name: Security
+
+on:
+  push:
+    branches: [main]
+    paths: ["core/Cargo.lock", "app/Cargo.lock", ".github/workflows/security.yml"]
+  pull_request:
+    paths: ["core/Cargo.lock", "app/Cargo.lock"]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: The core's crates
+        run: cargo audit --file core/Cargo.lock
+      - name: The app's crates
+        run: cargo audit --file app/Cargo.lock

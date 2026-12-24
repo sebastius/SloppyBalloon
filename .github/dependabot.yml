@@ -1,0 +1,13 @@
+# Dependabot: newer versions of the workflows' actions every week; for the crates, only
+# security updates (a crate update also needs flatpak/cargo-sources.json made again).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+  - package-ecosystem: cargo
+    directories: ["/core", "/app"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0

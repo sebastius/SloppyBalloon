@@ -188,12 +188,7 @@ impl ComicView {
                     }
                     return;
                 }
-                let parent = me.widget.root().and_downcast::<gtk::Window>();
-                gtk::UriLauncher::new(&url).launch(
-                    parent.as_ref(),
-                    gtk::gio::Cancellable::NONE,
-                    |_| {},
-                );
+                crate::preview::open(&me.widget, &url);
             }
         });
         self.area.add_controller(click);
@@ -228,6 +223,13 @@ impl ComicView {
             if let Some(me) = me.upgrade() {
                 me.stick.set(a.value() >= a.upper() - a.page_size() - 24.0);
                 me.area.queue_draw();
+                // at the top: older messages, where there are (Matrix)
+                if a.value() < 40.0
+                    && a.upper() > a.page_size()
+                    && let Some(app) = me.app.upgrade()
+                {
+                    app.more(me.buffer);
+                }
             }
         });
     }
@@ -242,6 +244,16 @@ impl ComicView {
                     .map(|c| c.panels.clone())
             })
             .unwrap_or_default()
+    }
+
+    /// Panels came in before others (older messages): drawn again, the same panels kept in
+    /// view.
+    pub fn restyle_in_place(&self) {
+        let from_end = self.adj.upper() - self.adj.value();
+        self.restyle();
+        if !self.stick.get() {
+            self.adj.set_value((self.adj.upper() - from_end).max(0.0));
+        }
     }
 
     /// Settings changed: everything drawn again.
@@ -298,6 +310,59 @@ impl ComicView {
         }
         self.x0
             .set((w - (cols as f64 * pw + (cols as f64 - 1.0) * GAP)) / 2.0);
+    }
+
+    /// The panels in view (whole rows), as a picture at twice the size: to save or share.
+    pub fn picture_of_view(&self) -> Option<cairo::ImageSurface> {
+        let app = self.app.upgrade()?;
+        let panels = self.panels();
+        let panels = panels.borrow();
+        if panels.is_empty() {
+            return None;
+        }
+        let (cols, pw, ph) = (self.cols.get().max(1), self.pw.get(), self.ph.get());
+        let (y0, y1) = (self.adj.value(), self.adj.value() + self.adj.page_size());
+        let rows: Vec<usize> = (0..panels.len().div_ceil(cols))
+            .filter(|r| {
+                let y = GAP + *r as f64 * (ph + GAP);
+                y + ph > y0 + ph / 3.0 && y < y1 - ph / 3.0
+            })
+            .collect();
+        let (first, last) = match (rows.first(), rows.last()) {
+            (Some(f), Some(l)) => (*f, *l),
+            _ => {
+                let l = (panels.len() - 1) / cols;
+                (l, l)
+            }
+        };
+        let n_rows = last - first + 1;
+        let used = (first * cols..((last + 1) * cols).min(panels.len())).count();
+        let n_cols = used.min(cols);
+        const K: i32 = 2;
+        let width = ((n_cols as f64 * (pw + GAP) + GAP) * K as f64).round() as i32;
+        let height = ((n_rows as f64 * (ph + GAP) + GAP) * K as f64).round() as i32;
+        let out = cairo::ImageSurface::create(cairo::Format::Rgb24, width, height).ok()?;
+        let cr = cairo::Context::new(&out).ok()?;
+        let th = comic_theme(&app.settings.str("comic_theme"));
+        let page = if adw::StyleManager::default().is_dark() {
+            th.page_dark
+        } else {
+            th.page_light
+        };
+        cr.set_source_rgb(page[0], page[1], page[2]);
+        let _ = cr.paint();
+        for i in first * cols..((last + 1) * cols).min(panels.len()) {
+            let Some(s) = self.surface_of(&app, &panels[i], K) else {
+                continue;
+            };
+            let (r, c) = (i / cols - first, i % cols);
+            let x = (GAP + c as f64 * (pw + GAP)) * K as f64;
+            let y = (GAP + r as f64 * (ph + GAP)) * K as f64;
+            let _ = cr.set_source_surface(&s, x.round(), y.round());
+            let _ = cr.paint();
+        }
+        drop(cr);
+        Some(out)
     }
 
     fn rect(&self, i: usize) -> (f64, f64) {

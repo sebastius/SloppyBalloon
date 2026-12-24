@@ -75,6 +75,9 @@ enum Compose {
 
 pub struct Window {
     app: Weak<App>,
+    search_bar: gtk::SearchBar,
+    search: gtk::SearchEntry,
+    search_count: gtk::Label,
     pub win: adw::ApplicationWindow,
     sidebar: Sidebar,
     title: adw::WindowTitle,
@@ -408,10 +411,42 @@ impl Window {
         input_box.append(&entry);
         input_box.append(&send);
 
+        // searching the text of the window shown
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text(tr("Search in this window"))
+            .width_chars(30)
+            .build();
+        let search_count = gtk::Label::builder()
+            .css_classes(["dim-label", "numeric"])
+            .build();
+        let search_up = gtk::Button::builder()
+            .icon_name("go-up-symbolic")
+            .tooltip_text(tr("Older"))
+            .css_classes(["flat"])
+            .build();
+        let search_down = gtk::Button::builder()
+            .icon_name("go-down-symbolic")
+            .tooltip_text(tr("Newer"))
+            .css_classes(["flat"])
+            .build();
+        let search_row = gtk::Box::builder().spacing(6).build();
+        search_row.append(&search);
+        search_row.append(&search_count);
+        search_row.append(&search_up);
+        search_row.append(&search_down);
+        let search_bar = gtk::SearchBar::builder()
+            .child(&search_row)
+            .show_close_button(true)
+            .build();
+        search_bar.connect_entry(&search);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&search_bar);
+        content.append(&stack);
+
         let members = Members::new();
         let split = adw::OverlaySplitView::builder()
             .sidebar_position(gtk::PackType::End)
-            .content(&stack)
+            .content(&content)
             .min_sidebar_width(180.0)
             .max_sidebar_width(260.0)
             .show_sidebar(members_btn.is_active())
@@ -499,6 +534,9 @@ impl Window {
 
         let w = Rc::new(Window {
             app: Rc::downgrade(app),
+            search_bar: search_bar.clone(),
+            search: search.clone(),
+            search_count: search_count.clone(),
             win,
             sidebar,
             title,
@@ -904,6 +942,46 @@ impl Window {
             }
         };
         add(
+            "find",
+            &["<Control>f"],
+            Box::new(|w| {
+                w.search_bar.set_search_mode(true);
+                w.search.grab_focus();
+            }),
+        );
+        {
+            let me = Rc::downgrade(self);
+            self.search.connect_search_changed(move |_| {
+                if let Some(me) = me.upgrade() {
+                    me.do_search();
+                }
+            });
+            let me = Rc::downgrade(self);
+            let step = move |older: bool| {
+                if let Some(me) = me.upgrade() {
+                    me.search_step(older);
+                }
+            };
+            let s = step.clone();
+            self.search.connect_activate(move |_| s(true));
+            let s = step.clone();
+            self.search.connect_previous_match(move |_| s(true));
+            let s = step.clone();
+            self.search.connect_next_match(move |_| s(false));
+            let s = step.clone();
+            self.search_up_down(s);
+            let me = Rc::downgrade(self);
+            self.search_bar
+                .connect_search_mode_enabled_notify(move |b| {
+                    if !b.is_search_mode()
+                        && let Some(me) = me.upgrade()
+                        && let Some(t) = me.current_text()
+                    {
+                        t.search_clear();
+                    }
+                });
+        }
+        add(
             "toggle-view",
             &["<Control>e"],
             Box::new(|w| w.toggle_view()),
@@ -1031,6 +1109,16 @@ impl Window {
                 }
             }),
         );
+        add("save-comic", &[], target(|w, a, b| w.save_comic(a, b)));
+        add(
+            "ignored",
+            &[],
+            target(|_, a, b| {
+                if let Some(n) = a.network_of(b) {
+                    crate::ignored::dialog(a, n);
+                }
+            }),
+        );
         add(
             "new-room",
             &[],
@@ -1049,6 +1137,10 @@ impl Window {
                     if let Some(id) = a.config_id_of(n) {
                         crate::rooms::find_dialog(a, &id);
                     }
+                    return;
+                }
+                if a.is_irc(n) {
+                    crate::channels::dialog(a, n);
                     return;
                 }
                 let a2 = Rc::downgrade(a);
@@ -1182,6 +1274,15 @@ impl Window {
     pub fn show_buffer(&self, b: Option<u64>) {
         let Some(app) = self.app() else { return };
         let b = b.filter(|b| app.bufs.borrow().contains_key(b));
+        // another window: the search starts again there
+        if self.buffer.get() != b
+            && self.search_bar.is_search_mode()
+            && let Some(t) = self.current_text()
+        {
+            t.search_clear();
+            let me = self.search.clone();
+            glib::idle_add_local_once(move || me.emit_by_name::<()>("search-changed", &[]));
+        }
         if self.buffer.get() != b
             && self.typing_sent.replace(false)
             && let Some(o) = self.buffer.get()
@@ -2059,6 +2160,105 @@ impl Window {
 
     // ------------------------------------------------------------ menus
 
+    /// The text view of the window shown.
+    fn current_text(&self) -> Option<Rc<TextPage>> {
+        let b = self.buffer.get()?;
+        self.pages.borrow().get(&b).map(|p| p.text.clone())
+    }
+
+    /// The up and down buttons of the search bar: older and newer matches.
+    fn search_up_down(&self, f: impl Fn(bool) + Clone + 'static) {
+        let row = self.search_bar.child().and_downcast::<gtk::Box>();
+        let Some(row) = row else { return };
+        let mut c = row.first_child();
+        let mut n = 0;
+        while let Some(w) = c {
+            if let Some(b) = w.downcast_ref::<gtk::Button>() {
+                let f = f.clone();
+                let older = n == 0;
+                b.connect_clicked(move |_| f(older));
+                n += 1;
+            }
+            c = w.next_sibling();
+        }
+    }
+
+    /// Search the text of the window shown for what the search bar says (the text view,
+    /// where the matches can be marked).
+    fn do_search(&self) {
+        let Some(t) = self.current_text() else { return };
+        let q = self.search.text().to_string();
+        if !q.is_empty() && self.view_comic.is_active() {
+            self.view_text.set_active(true);
+        }
+        let n = t.search(&q);
+        self.search_count.set_label(&match (q.is_empty(), n) {
+            (true, _) => String::new(),
+            (false, 0) => tr("Not found"),
+            (false, n) => trf("{n} found", &[("n", &n.to_string())]),
+        });
+    }
+
+    fn search_step(&self, older: bool) {
+        if let Some(t) = self.current_text() {
+            t.search_step(&self.search.text(), older);
+        }
+    }
+
+    /// The comic panels in view of buffer b, as a picture.
+    pub fn comic_picture(&self, b: u64) -> Option<gdk::MemoryTexture> {
+        let comic = self.pages.borrow().get(&b).and_then(|p| p.comic.clone())?;
+        let mut pic = comic.picture_of_view()?;
+        let (w, h, stride) = (pic.width(), pic.height(), pic.stride() as usize);
+        let data = pic.data().map(|d| glib::Bytes::from(&d[..])).ok()?;
+        Some(gdk::MemoryTexture::new(
+            w,
+            h,
+            gdk::MemoryFormat::B8g8r8x8,
+            &data,
+            stride,
+        ))
+    }
+
+    /// The comic panels in view, saved as a PNG where the user says.
+    pub fn save_comic(&self, app: &App, b: u64) {
+        let Some(pic) = self.comic_picture(b) else {
+            return;
+        };
+        let name: String = app
+            .title_of(b)
+            .chars()
+            .map(|c| {
+                if c == '/' || c == '\\' || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let d = gtk::FileDialog::builder()
+            .title(tr("Save the comic as a picture"))
+            .initial_name(format!("{name}.png"))
+            .build();
+        let toasts = self.toasts.clone();
+        d.save(Some(&self.win), gio::Cancellable::NONE, move |r| {
+            let Ok(f) = r else { return };
+            let Some(path) = f.path() else { return };
+            let ok = pic.save_to_png(&path).map_err(|e| e.to_string());
+            let msg = match ok {
+                Ok(()) => trf(
+                    "{name} saved",
+                    &[(
+                        "name",
+                        &path.file_name().unwrap_or_default().to_string_lossy(),
+                    )],
+                ),
+                Err(e) => trf("Could not save the picture: {e}", &[("e", &e)]),
+            };
+            toasts.add_toast(adw::Toast::new(&msg));
+        });
+    }
+
     fn buffer_menu_model(&self, app: &App, b: u64) -> gio::Menu {
         let m = gio::Menu::new();
         let zoom = gio::MenuItem::new(None, None);
@@ -2077,6 +2277,10 @@ impl Window {
             }
             let sec = gio::Menu::new();
             sec.append_submenu(Some(&tr("Background")), &bgm);
+            sec.append(
+                Some(&tr("Save the comic as a picture…")),
+                Some("win.save-comic"),
+            );
             if kind == BufferKind::Channel {
                 sec.append(Some(&tr("Change topic…")), Some("win.edit-topic"));
                 sec.append(Some(&tr("Bans…")), Some("win.bans"));
@@ -2109,6 +2313,9 @@ impl Window {
             net.append(Some(&tr("New room…")), Some("win.new-room"));
         } else {
             net.append(Some(&tr("Join a channel…")), Some("win.join"));
+        }
+        if app.is_matrix(network) || app.is_irc(network) {
+            net.append(Some(&tr("Ignored people…")), Some("win.ignored"));
         }
         if app.is_connected(network) {
             net.append(Some(&tr("Disconnect")), Some("win.disconnect"));
@@ -2206,6 +2413,9 @@ impl Window {
         };
         let n = nick.clone();
         act("query", Box::new(move |_, a| a.open_query(network, &n)));
+        let ignored = app.is_ignored(b, &nick);
+        let n = nick.clone();
+        act("ignore", Box::new(move |_, a| a.ignore(b, &n, !ignored)));
         for cmd in ["whois", "op", "deop", "voice", "devoice"] {
             let n = nick.clone();
             act(
@@ -2234,6 +2444,14 @@ impl Window {
         }
         talk.append(Some(&tr("Who is this? (whois)")), Some("member.whois"));
         m.append_section(Some(&nick), &talk);
+        if !app.is_self(network, &nick) {
+            let block = gio::Menu::new();
+            block.append(
+                Some(&tr(if ignored { "Stop ignoring" } else { "Ignore" })),
+                Some("member.ignore"),
+            );
+            m.append_section(None, &block);
+        }
         let isup = app.isupport(network);
         let chars = isup.as_ref().map_or("@+".to_string(), |i| i.prefix_chars());
         let op_rank = chars.find('%').or_else(|| chars.find('@')).unwrap_or(0) as u32;
@@ -2476,7 +2694,7 @@ impl Window {
         if let Some((text, comic)) = page {
             text.reload_in_place();
             if let Some(c) = comic {
-                c.restyle();
+                c.restyle_in_place();
             }
         }
     }
@@ -3078,6 +3296,7 @@ const SHORTCUTS_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;p</property><property name="title">Show or hide people</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">F9</property><property name="title">Show or hide networks and channels</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;&lt;Shift&gt;m</property><property name="title">Mentions</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;f</property><property name="title">Search in this window</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;plus &lt;Control&gt;minus</property><property name="title">Bigger / smaller (letters or comic panels)</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;0</property><property name="title">Normal size</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="accelerator">&lt;Control&gt;comma</property><property name="title">Preferences</property></object></child>
@@ -3164,7 +3383,8 @@ pub fn test_hook(app: &Rc<App>) {
         if let Ok(f) = std::env::var("SLOPPY_BALLOON_UPLOAD") {
             dialogs::test_upload(&w, &f);
         }
-        // SLOPPY_BALLOON_MESSAGE=menu|reply:text|edit:text|react:key|delete: act on the last
+        // SLOPPY_BALLOON_MESSAGE=menu|reply:text|edit:text|react:key|delete|menu-theirs|
+        // report:why|ask-report|ignore[:off]|open (its file): act on the last
         // message in the buffer shown (edit, delete: the last one of ours)
         // SLOPPY_BALLOON_CREATE=name: make a private, encrypted room (Matrix)
         if let (Some(b), Ok(name)) = (found, std::env::var("SLOPPY_BALLOON_CREATE"))
@@ -3172,6 +3392,38 @@ pub fn test_hook(app: &Rc<App>) {
             && let Some(crate::app::Backend::Matrix(a)) = app.backends.borrow().get(&id)
         {
             a.create_room(name, "Made by a test".into(), false, true);
+        }
+        // SLOPPY_BALLOON_SAVE_COMIC=path: the comic in view as a picture
+        if let (Some(b), Ok(path)) = (found, std::env::var("SLOPPY_BALLOON_SAVE_COMIC")) {
+            let pic = w.comic_picture(b);
+            eprintln!("save-comic: {:?}", pic.map(|p| p.save_to_png(&path)));
+        }
+        // SLOPPY_BALLOON_FIND=text: search the window shown
+        if let (Some(_), Ok(q)) = (found, std::env::var("SLOPPY_BALLOON_FIND")) {
+            w.search_bar.set_search_mode(true);
+            w.search.set_text(&q);
+            w.do_search();
+        }
+        // SLOPPY_BALLOON_SCROLL=top: the user scrolls to the top, a few times
+        if let (Some(b), Ok(_)) = (found, std::env::var("SLOPPY_BALLOON_SCROLL")) {
+            let ww = Rc::downgrade(&w);
+            let n = Cell::new(0);
+            glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+                let Some(w) = ww.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if let Some(p) = w.pages.borrow().get(&b) {
+                    let adj = p.text.widget.vadjustment();
+                    adj.set_value(1.0);
+                    adj.set_value(0.0);
+                }
+                n.set(n.get() + 1);
+                if n.get() < 4 {
+                    glib::ControlFlow::Continue
+                } else {
+                    glib::ControlFlow::Break
+                }
+            });
         }
         // SLOPPY_BALLOON_INVITE=accept|decline: the invitation shown (Matrix)
         if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_INVITE")) {
@@ -3184,14 +3436,15 @@ pub fn test_hook(app: &Rc<App>) {
         if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_MESSAGE")) {
             let (what, arg) = m.split_once(':').unwrap_or((&m, ""));
             let mine = matches!(what, "edit" | "delete");
-            if let Some(l) = app
-                .lines(b, 1000)
-                .into_iter()
-                .rev()
-                .find(|l| !l.msgid.is_empty() && !l.deleted && (l.own || !mine))
-            {
+            let theirs = matches!(
+                what,
+                "menu-theirs" | "report" | "ask-report" | "ignore" | "open"
+            );
+            if let Some(l) = app.lines(b, 1000).into_iter().rev().find(|l| {
+                !l.msgid.is_empty() && !l.deleted && (l.own || !mine) && !(theirs && l.own)
+            }) {
                 match what {
-                    "menu" => {
+                    "menu" | "menu-theirs" => {
                         let page = w.stack.visible_child().unwrap_or(w.stack.clone().upcast());
                         let (x, y) = (page.width() as f64 / 2.0, page.height() as f64 - 40.0);
                         crate::message::menu(&w, &page, x, y, b, l);
@@ -3208,6 +3461,10 @@ pub fn test_hook(app: &Rc<App>) {
                     }
                     "react" => app.react(b, &l.msgid, arg),
                     "delete" => app.delete(b, &l.msgid),
+                    "report" => app.report(b, &l.msgid, arg),
+                    "ask-report" => crate::message::ask_report(&w, b, &l),
+                    "ignore" => app.ignore(b, &l.nick, arg != "off"),
+                    "open" => app.fetch_media(b, &l.msgid, false),
                     _ => {}
                 }
             }

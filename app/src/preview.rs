@@ -32,6 +32,36 @@ pub struct Shown {
 
 type Done = Box<dyn FnOnce(Option<Rc<Shown>>)>;
 
+/// The file in a Matrix message, as a link: balloon-media:<buffer>/<msgid>.
+pub const MEDIA_LINK: &str = "balloon-media:";
+
+pub fn media_url(buffer: u64, msgid: &str) -> String {
+    format!("{MEDIA_LINK}{buffer}/{msgid}")
+}
+
+/// The buffer and message of a media link.
+pub fn media_of(url: &str) -> Option<(u64, String)> {
+    let (b, id) = url.strip_prefix(MEDIA_LINK)?.split_once('/')?;
+    Some((b.parse().ok()?, id.to_string()))
+}
+
+type MediaHandler = Rc<dyn Fn(u64, &str, bool)>;
+
+thread_local! {
+    /// What gets a message's file: (buffer, msgid, only a small picture).
+    static MEDIA: RefCell<Option<MediaHandler>> = const { RefCell::new(None) };
+}
+
+pub fn set_media_handler(f: impl Fn(u64, &str, bool) + 'static) {
+    MEDIA.with(|m| *m.borrow_mut() = Some(Rc::new(f)));
+}
+
+fn media(buffer: u64, msgid: &str, preview: bool) {
+    if let Some(f) = MEDIA.with(|m| m.borrow().clone()) {
+        f(buffer, msgid, preview);
+    }
+}
+
 #[derive(Default)]
 pub struct Previews {
     cache: RefCell<HashMap<(String, bool), Option<Rc<Shown>>>>,
@@ -132,6 +162,10 @@ impl Previews {
         }
         waiting.insert(key, vec![Box::new(done)]);
         drop(waiting);
+        if let Some((b, id)) = media_of(url) {
+            media(b, &id, true);
+            return;
+        }
         if let Some(tx) = self.tx.borrow().clone() {
             let kind = if link {
                 PreviewKind::Link
@@ -140,6 +174,18 @@ impl Previews {
             };
             fetch_preview(url.to_string(), kind, Arc::new(ToMain(tx)));
         }
+    }
+
+    /// A Matrix message's small picture came (None: there is none).
+    pub fn got_media(&self, url: &str, data: Option<Vec<u8>>) {
+        let p = data.map(|d| Preview {
+            kind: PreviewKind::Image,
+            title: String::new(),
+            description: String::new(),
+            site: String::new(),
+            image: Some(d),
+        });
+        self.got(url.to_string(), false, p);
     }
 
     fn got(&self, url: String, link: bool, p: Option<Preview>) {
@@ -181,7 +227,12 @@ impl Previews {
 const PIC_W: f64 = 360.0;
 const PIC_H: f64 = 240.0;
 
-fn open(w: &impl IsA<gtk::Widget>, url: &str) {
+/// Open a link: a Matrix message's file is fetched and opened.
+pub fn open(w: &impl IsA<gtk::Widget>, url: &str) {
+    if let Some((b, id)) = media_of(url) {
+        media(b, &id, false);
+        return;
+    }
     let parent = w.root().and_downcast::<gtk::Window>();
     gtk::UriLauncher::new(url).launch(parent.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
 }
