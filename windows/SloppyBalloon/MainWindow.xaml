@@ -91,6 +91,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
                         <TextBlock x:Name="BufferTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
@@ -105,59 +106,97 @@
                             <TextBlock x:Name="ComicText" />
                         </StackPanel>
                     </ToggleButton>
-                    <Button x:Name="MoreButton" Grid.Column="2" VerticalAlignment="Center" Click="OnMore"
+                    <ToggleButton x:Name="MembersToggle" Grid.Column="2" VerticalAlignment="Center" Click="OnMembersToggled"
+                                  Background="Transparent" BorderThickness="0" Padding="8">
+                        <FontIcon Glyph="&#xE716;" FontSize="16" />
+                    </ToggleButton>
+                    <Button x:Name="MoreButton" Grid.Column="3" VerticalAlignment="Center" Click="OnMore"
                             Background="Transparent" BorderThickness="0" Padding="8">
                         <FontIcon Glyph="&#xE712;" FontSize="16" />
                     </Button>
                 </Grid>
-                <ListView x:Name="LineList" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"
-                          IsItemClickEnabled="False" ContainerContentChanging="OnLineShown">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="MinHeight" Value="0" />
-                            <Setter Property="Padding" Value="4,0,4,0" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" />
-                        </ItemsPanelTemplate>
-                    </ListView.ItemsPanel>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="m:LineItem">
-                            <Grid ColumnSpacing="12" Padding="8,2,8,2" CornerRadius="4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}"
-                                           VerticalAlignment="Top" Margin="0,3,0,0" MinWidth="36" />
-                                <RichTextBlock Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-                <GridView x:Name="ComicGrid" Grid.Row="1" SelectionMode="None" Padding="16,0,16,8"
-                          Background="{ThemeResource LayerFillColorAltBrush}"
-                          ContainerContentChanging="OnPanelShown" SizeChanged="OnComicResized">
-                    <GridView.ItemContainerStyle>
-                        <Style TargetType="GridViewItem">
-                            <Setter Property="Margin" Value="4" />
-                            <Setter Property="Padding" Value="0" />
-                        </Style>
-                    </GridView.ItemContainerStyle>
-                    <GridView.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <ItemsWrapGrid Orientation="Horizontal" />
-                        </ItemsPanelTemplate>
-                    </GridView.ItemsPanel>
-                    <GridView.ItemTemplate>
-                        <DataTemplate x:DataType="m:PanelItem">
-                            <Image Stretch="Uniform" />
-                        </DataTemplate>
-                    </GridView.ItemTemplate>
-                </GridView>
-                <Grid Grid.Row="2" Padding="16,8,16,16" ColumnSpacing="8">
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ListView x:Name="LineList" SelectionMode="None" Padding="8,0,8,8"
+                              IsItemClickEnabled="False" ContainerContentChanging="OnLineShown">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="Padding" Value="4,0,4,0" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="m:LineItem">
+                                <Grid ColumnSpacing="12" Padding="8,2,8,2" CornerRadius="4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}"
+                                               VerticalAlignment="Top" Margin="0,3,0,0" MinWidth="36" />
+                                    <RichTextBlock Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <GridView x:Name="ComicGrid" SelectionMode="None" Padding="16,0,16,8"
+                              Background="{ThemeResource LayerFillColorAltBrush}"
+                              ContainerContentChanging="OnPanelShown" SizeChanged="OnComicResized">
+                        <GridView.ItemContainerStyle>
+                            <Style TargetType="GridViewItem">
+                                <Setter Property="Margin" Value="4" />
+                                <Setter Property="Padding" Value="0" />
+                            </Style>
+                        </GridView.ItemContainerStyle>
+                        <GridView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsWrapGrid Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </GridView.ItemsPanel>
+                        <GridView.ItemTemplate>
+                            <DataTemplate x:DataType="m:PanelItem">
+                                <Image Stretch="Uniform" />
+                            </DataTemplate>
+                        </GridView.ItemTemplate>
+                    </GridView>
+                    <!-- who is here -->
+                    <Grid x:Name="MemberPane" Grid.Column="1" Width="190" BorderThickness="1,0,0,0"
+                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="MemberCount" Margin="14,6,8,6" Opacity="0.7"
+                                   Style="{StaticResource CaptionTextBlockStyle}" />
+                        <ListView x:Name="MemberList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True"
+                                  ItemClick="OnMemberClick" RightTapped="OnMemberRightTapped">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="MinHeight" Value="28" />
+                                    <Setter Property="Padding" Value="12,0,8,0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="m:MemberItem">
+                                    <TextBlock Opacity="{x:Bind Dim}" TextTrimming="CharacterEllipsis">
+                                        <Run Text="{x:Bind Prefix}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" FontWeight="SemiBold" /><Run Text="{x:Bind Nick}" />
+                                    </TextBlock>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Grid>
+                </Grid>
+                <TextBlock x:Name="TypingText" Grid.Row="2" Margin="20,0,0,0" Opacity="0.6"
+                           Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Top" />
+                <Grid Grid.Row="2" Padding="16,16,16,16" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />

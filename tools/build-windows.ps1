@@ -22,6 +22,8 @@ try {
     $profile = if ($Debug) { "debug" } else { "release" }
     $flags = if ($Debug) { @() } else { @("--release") }
     Write-Host "== core ($profile)"
+    # rustc's incremental mode has hit internal compiler errors on Windows
+    $env:CARGO_INCREMENTAL = "0"
     cargo build --lib @flags
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location) "target" }

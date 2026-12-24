@@ -208,3 +208,16 @@ public sealed class LineItem
         return Colors[h % (uint)Colors.Length];
     }
 }
+
+/// <summary>Someone in a channel, as the member list shows them.</summary>
+public sealed class MemberItem
+{
+    internal MemberItem(Member m) => Member = m;
+
+    internal Member Member { get; }
+    public string Nick => Member.Nick;
+    /// <summary>The highest of their modes (@, +...), if any.</summary>
+    public string Prefix => Member.Prefix.Length > 0 ? Member.Prefix[..1] : "";
+    /// <summary>Away: dimmed.</summary>
+    public double Dim => Member.Away ? 0.5 : 1.0;
+}

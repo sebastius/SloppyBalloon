@@ -90,6 +90,39 @@ internal sealed class AppModel
 
     internal Member[] Members(ulong buffer) => session.Members(buffer);
 
+    /// <summary>The members of a buffer in the order of the list: by rank, then by name.</summary>
+    public List<MemberItem> SortedMembers(ulong buffer)
+    {
+        var network = Buffers.FirstOrDefault(b => b.Id == buffer)?.Network ?? 0;
+        var isup = session.Isupport(network);
+        return session.Members(buffer)
+            .OrderBy(m => isup?.Rank(m.Prefix) ?? (m.Prefix.Length > 0 ? 0u : 99u))
+            .ThenBy(m => m.Nick.ToLowerInvariant())
+            .Select(m => new MemberItem(m)).ToList();
+    }
+
+    /// <summary>Whether the user may op, kick and ban where buffer is (half-op or more).</summary>
+    public bool IsOperator(ulong buffer)
+    {
+        var network = Buffers.FirstOrDefault(b => b.Id == buffer)?.Network ?? 0;
+        var me = MyNick(network);
+        var p = session.Members(buffer).FirstOrDefault(m => string.Equals(m.Nick, me, StringComparison.OrdinalIgnoreCase))?.Prefix ?? "";
+        return p.IndexOfAny(new[] { '~', '&', '@', '%' }) >= 0;
+    }
+
+    /// <summary>Who is in a buffer changed.</summary>
+    public event Action<ulong>? MembersChanged;
+
+    /// <summary>Who is typing in a buffer (nicks; empty: nobody).</summary>
+    public event Action<ulong, string[]>? Typing;
+
+    /// <summary>The user types in buffer (or stopped): told to those who show it (Matrix).</summary>
+    public void SetTyping(ulong buffer, bool typing)
+    {
+        if (!Bool("send_typing")) return;
+        if (BackendOf(buffer) is MatrixAccount m) m.Typing(buffer, typing);
+    }
+
     internal ISupport? Isupport(ulong network) => session.Isupport(network);
 
     internal string BufferName(ulong buffer) => Buffers.FirstOrDefault(b => b.Id == buffer)?.info.Name ?? "";
@@ -759,6 +792,19 @@ internal sealed class AppModel
                 break;
             case ModelEvent.MembersReset m:
                 if (comics.TryGetValue(m.Buffer, out var mc)) mc.TitleIfNew();
+                MembersChanged?.Invoke(m.Buffer);
+                break;
+            case ModelEvent.MemberChanged mch:
+                MembersChanged?.Invoke(mch.Buffer);
+                break;
+            case ModelEvent.MemberRemoved mr:
+                MembersChanged?.Invoke(mr.Buffer);
+                break;
+            case ModelEvent.MemberRenamed mrn:
+                MembersChanged?.Invoke(mrn.Buffer);
+                break;
+            case ModelEvent.Typing t:
+                Typing?.Invoke(t.Buffer, t.Nicks);
                 break;
             case ModelEvent.NetworkChanged n:
                 Cast.AddSelfNick(n.Network.Nick);

@@ -30,7 +30,9 @@ public partial class App : Application
     {
         try
         {
+            Model.Notifier.Start();
             window = new MainWindow();
+            window.Closed += (_, _) => Model.Notifier.Stop();
             window.Activate();
         }
         catch (Exception e)

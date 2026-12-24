@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -21,6 +22,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "SloppyBalloon.ico"));
         SetTitleBar(TitleBar);
         // a good size, in the middle of the screen's work area (not under the taskbar)
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id,
@@ -33,6 +35,17 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         model.SettingChanged += OnSetting;
         model.MatrixNews += OnMatrixNews;
+        model.MembersChanged += b => { if (b == shown) ShowMembers(); };
+        model.Typing += (b, nicks) => { if (b == shown) ShowTyping(nicks); };
+        model.LineHeard += Notify;
+        Notifier.Opened += b => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (model.Buffers.FirstOrDefault(x => x.Id == b) is { } item) BufferList.SelectedItem = item;
+            Activate();
+        });
+        InputBox.TextChanged += OnInputChanged;
+        InputBox.PreviewKeyDown += OnInputPreviewKey;
+        ToolTipService.SetToolTip(MembersToggle, model.T("Members"));
         model.SignInFailed += (id, text) =>
         {
             StatusBar.Title = model.Configs.FirstOrDefault(c => c["id"]?.ToString() == id)?["name"]?.ToString() ?? "";
@@ -141,11 +154,17 @@ public sealed partial class MainWindow : Window
         var comic = model.Comic(buffer);
         shownComic = comic;
         comic.Panels.CollectionChanged += OnPanelsChanged;
+        SizeCells();
         ComicGrid.ItemsSource = comic.Panels;
-        if (comic.Panels.Count > 0) ComicGrid.ScrollIntoView(comic.Panels[^1]);
+        ComicToEnd();
         InputBox.IsEnabled = SendButton.IsEnabled = true;
         InputBox.PlaceholderText = item == null ? "" : model.T("Message") + " " + item.Name;
         model.Opened(buffer);
+        Notifier.Clear(buffer);
+        ShowMembers();
+        ShowTyping(Array.Empty<string>());
+        completing = null;
+        historyAt = -1;
         InputBox.Focus(FocusState.Programmatic);
 #if DEBUG
         // --say TEXT: said in the first channel shown, once it is joined (to try sending)
@@ -180,8 +199,20 @@ public sealed partial class MainWindow : Window
     {
         if (e.Action != System.Collections.Specialized.NotifyCollectionChangedAction.Add || shownComic == null) return;
         var sv = FindScroller(ComicGrid);
-        if (sv == null || sv.VerticalOffset >= sv.ScrollableHeight - side)
-            ComicGrid.ScrollIntoView(shownComic.Panels[^1]);
+        if (sv != null && sv.VerticalOffset < sv.ScrollableHeight - side) return;
+        ComicToEnd();
+    }
+
+    /// <summary>The comic at its end, once the grid has laid its panels out at their size
+    /// (before that it would scroll past them).</summary>
+    private void ComicToEnd()
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            SizeCells();
+            ComicGrid.UpdateLayout();
+            if (FindScroller(ComicGrid) is { } sv) sv.ChangeView(null, sv.ScrollableHeight, null, true);
+        });
     }
 
     private static ScrollViewer? FindScroller(DependencyObject d)
@@ -213,24 +244,29 @@ public sealed partial class MainWindow : Window
     private void Resize(double viewWidth, bool always)
     {
         const double gap = 8, padding = 32, wanted = 340;
-        var width = viewWidth - padding - 20; // the scroll bar
+        var width = viewWidth - padding - 36; // the scroll bar, and the cells' rounding
         var per = (int)model.Num("comic_panels_per_row");
         var cols = per > 0 ? per : Math.Max(1, (int)(width / wanted));
         var s = Math.Floor(width / cols - gap);
         if (Math.Abs(s - side) < 1 && !always) return;
         side = Math.Max(120, s);
-        if (ComicGrid.ItemsPanelRoot is ItemsWrapGrid g)
-        {
-            g.ItemWidth = side + gap;
-            g.ItemHeight = side + gap;
-        }
+        SizeCells();
         // drawn again at the new size
         if (ComicGrid.ItemsSource is System.Collections.IList items && items.Count > 0)
         {
-            var last = items[items.Count - 1];
             ComicGrid.ItemsSource = null;
             ComicGrid.ItemsSource = items;
-            ComicGrid.ScrollIntoView(last);
+            ComicToEnd();
+        }
+    }
+
+    /// <summary>The grid's cells as big as a panel (the grid may be made anew after a resize).</summary>
+    private void SizeCells()
+    {
+        if (ComicGrid.ItemsPanelRoot is ItemsWrapGrid g && Math.Abs(g.ItemWidth - (side + 8)) > 0.5)
+        {
+            g.ItemWidth = side + 8;
+            g.ItemHeight = side + 8;
         }
     }
 
@@ -272,8 +308,13 @@ public sealed partial class MainWindow : Window
     private void OnSend(object sender, RoutedEventArgs e)
     {
         if (shown is not { } b || string.IsNullOrWhiteSpace(InputBox.Text)) return;
-        model.Input(b, InputBox.Text);
-        InputBox.Text = "";
+        var text = InputBox.Text;
+        StopTyping();
+        model.Input(b, text);
+        if (sent.Count == 0 || sent[^1] != text) sent.Add(text);
+        if (sent.Count > 100) sent.RemoveAt(0);
+        historyAt = -1;
+        SetInput("");
     }
 
     private async void OnAddNetwork(object sender, RoutedEventArgs e)
@@ -648,5 +689,193 @@ public sealed partial class MainWindow : Window
         {
             return null;
         }
+    }
+
+    // ------------------------------------------------------------ members
+
+    private void OnMembersToggled(object sender, RoutedEventArgs e)
+    {
+        model.Set("show_members", System.Text.Json.Nodes.JsonValue.Create(MembersToggle.IsChecked == true));
+        ShowMembers();
+    }
+
+    private void ShowMembers()
+    {
+        var item = shown is { } b ? model.Buffers.FirstOrDefault(x => x.Id == b) : null;
+        var channel = item is { IsChannel: true };
+        MembersToggle.Visibility = channel ? Visibility.Visible : Visibility.Collapsed;
+        MembersToggle.IsChecked = model.Bool("show_members");
+        var show = channel && model.Bool("show_members");
+        MemberPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show || item == null) return;
+        var list = model.SortedMembers(item.Id);
+        MemberList.ItemsSource = list;
+        MemberCount.Text = model.T("{n} people").Replace("{n}", list.Count.ToString());
+    }
+
+    /// <summary>A member clicked: their nick into what the user types.</summary>
+    private void OnMemberClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not MemberItem m) return;
+        InputBox.Text = InputBox.Text.Length == 0 ? m.Nick + ": " : InputBox.Text.TrimEnd() + " " + m.Nick + " ";
+        InputBox.SelectionStart = InputBox.Text.Length;
+        InputBox.Focus(FocusState.Programmatic);
+    }
+
+    private void OnMemberRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if ((e.OriginalSource as FrameworkElement)?.DataContext is not MemberItem m || shown is not { } b) return;
+        var f = new MenuFlyout();
+        var nick = m.Nick;
+        if (!model.IsMatrix(b))
+        {
+            Item(f.Items, "Open a Conversation", "\uE8BD", () => model.Input(b, "/query " + nick));
+            Item(f.Items, "Who Is This?", "\uE946", () => model.Input(b, "/whois " + nick));
+        }
+        var ignored = model.IsIgnored(b, nick);
+        Item(f.Items, ignored ? "Stop Ignoring" : "Ignore", "\uE7BA", () => model.Ignore(b, nick, !ignored));
+        if (model.IsOperator(b) && !model.IsMatrix(b))
+        {
+            f.Items.Add(new MenuFlyoutSeparator());
+            var op = m.Member.Prefix.Contains('@');
+            Item(f.Items, op ? "Take Operator" : "Make Operator", "\uE7EF", () => model.Input(b, $"/mode {(op ? "-" : "+")}o {nick}"));
+            var voice = m.Member.Prefix.Contains('+');
+            Item(f.Items, voice ? "Take Voice" : "Give Voice", "\uE720", () => model.Input(b, $"/mode {(voice ? "-" : "+")}v {nick}"));
+            Item(f.Items, "Kick", "\uE711", () => model.Input(b, "/kick " + nick));
+            Item(f.Items, "Ban", "\uE733", () =>
+            {
+                model.Input(b, $"/mode +b {nick}!*@*");
+                model.Input(b, "/kick " + nick);
+            });
+        }
+        f.ShowAt(MemberList, e.GetPosition(MemberList));
+        e.Handled = true;
+    }
+
+    private void ShowTyping(string[] nicks)
+    {
+        TypingText.Text = nicks.Length switch
+        {
+            0 => "",
+            1 => model.T("{nick} is typing…").Replace("{nick}", nicks[0]),
+            _ => model.T("{nicks} are typing…").Replace("{nicks}", string.Join(", ", nicks)),
+        };
+    }
+
+    // ------------------------------------------------------------ notifications
+
+    private void Notify(BufferItem b, uniffi.balloon_core.Line line)
+    {
+        var mention = line.Highlight && model.Bool("notifications");
+        var query = b.IsQuery && model.Bool("notify_queries") && !model.IsMuted(b.Id);
+        if (!mention && !query) return;
+        var words = uniffi.balloon_core.BalloonCoreMethods.Strip(line.Text);
+        var text = line.Kind == uniffi.balloon_core.LineKind.Action ? $"* {line.Nick} {words}" : $"{line.Nick}: {words}";
+        Notifier.Show(b.Id, b.Name, text);
+    }
+
+    // ------------------------------------------------------------ typing
+
+    /// <summary>Tab completes a nick (Tab again: the next); Up and Down go through what was sent.</summary>
+    private void OnInputPreviewKey(object sender, KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case VirtualKey.Tab when shown is { } b:
+                e.Handled = true;
+                Complete(b);
+                break;
+            case VirtualKey.Up when sent.Count > 0 && !InputBox.Text.Contains('\n'):
+                e.Handled = true;
+                historyAt = historyAt < 0 ? sent.Count - 1 : Math.Max(0, historyAt - 1);
+                SetInput(sent[historyAt]);
+                break;
+            case VirtualKey.Down when historyAt >= 0:
+                e.Handled = true;
+                historyAt++;
+                if (historyAt >= sent.Count)
+                {
+                    historyAt = -1;
+                    SetInput("");
+                }
+                else SetInput(sent[historyAt]);
+                break;
+        }
+    }
+
+    private readonly List<string> sent = new();
+    private int historyAt = -1;
+    private (string Start, string Prefix, List<string> Nicks, int At)? completing;
+    private bool settingInput;
+
+    private void SetInput(string text)
+    {
+        settingInput = true;
+        InputBox.Text = text;
+        InputBox.SelectionStart = text.Length;
+        settingInput = false;
+    }
+
+    private void Complete(ulong buffer)
+    {
+        if (completing is { } c)
+        {
+            var at = (c.At + 1) % c.Nicks.Count;
+            completing = c with { At = at };
+            SetInput(c.Start + c.Nicks[at] + (c.Start.Length == 0 ? ": " : " "));
+            return;
+        }
+        var text = InputBox.Text[..InputBox.SelectionStart];
+        var space = text.LastIndexOf(' ');
+        var start = text[..(space + 1)];
+        var prefix = text[(space + 1)..];
+        if (prefix.Length == 0) return;
+        var nicks = model.SortedMembers(buffer).Select(m => m.Nick)
+            .Where(n => n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(n => n.ToLowerInvariant()).ToList();
+        if (nicks.Count == 0) return;
+        completing = (start, prefix, nicks, 0);
+        SetInput(start + nicks[0] + (start.Length == 0 ? ": " : " "));
+    }
+
+    private DateTime typingSince;
+    private DispatcherQueueTimer? typingTimer;
+
+    private void OnInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (settingInput) return;
+        completing = null;
+        if (shown is not { } b) return;
+        if (InputBox.Text.Length == 0 || InputBox.Text.StartsWith('/'))
+        {
+            StopTyping();
+            return;
+        }
+        // told at most every few seconds, and stopped after a while of no typing
+        if (DateTime.Now - typingSince > TimeSpan.FromSeconds(4))
+        {
+            typingSince = DateTime.Now;
+            model.SetTyping(b, true);
+        }
+        typingTimer ??= MakeTypingTimer();
+        typingTimer.Stop();
+        typingTimer.Start();
+    }
+
+    private DispatcherQueueTimer MakeTypingTimer()
+    {
+        var t = DispatcherQueue.CreateTimer();
+        t.Interval = TimeSpan.FromSeconds(6);
+        t.IsRepeating = false;
+        t.Tick += (_, _) => StopTyping();
+        return t;
+    }
+
+    private void StopTyping()
+    {
+        typingTimer?.Stop();
+        if (typingSince == default || shown is not { } b) return;
+        typingSince = default;
+        model.SetTyping(b, false);
     }
 }

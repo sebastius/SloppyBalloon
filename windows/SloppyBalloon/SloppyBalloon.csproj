@@ -10,6 +10,7 @@
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
+    <ApplicationIcon>Assets\SloppyBalloon.ico</ApplicationIcon>
     <!-- for now an app that runs from its folder; an installer (MSIX) comes later -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
@@ -28,6 +29,8 @@
   <ItemGroup>
     <Compile Include="$(CoreBuild)balloon_core.cs" Link="Core\balloon_core.cs" />
     <None Include="$(CoreBuild)balloon_core.dll" Link="balloon_core.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\SloppyBalloon.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\SloppyBalloon.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- the characters and backgrounds of the comic, next to the app -->
     <None Include="..\..\data\art\**\*" Link="art\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
