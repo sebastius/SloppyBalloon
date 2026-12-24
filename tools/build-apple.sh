@@ -9,6 +9,7 @@
 #   tools/build-apple.sh --debug   quicker, for working on the app
 #   tools/build-apple.sh --sim     quicker still: debug, for the iPhone simulator only, without
 #                                  debug information (it takes gigabytes)
+#   tools/build-apple.sh --phone   the same, for an iPhone itself
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -19,12 +20,13 @@ work=$root/apple/build
 profile=release
 cargo_flags=--release
 targets="aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin"
-if [ "${1:-}" = "--debug" ] || [ "${1:-}" = "--sim" ]; then
+if [ "${1:-}" = "--debug" ] || [ "${1:-}" = "--sim" ] || [ "${1:-}" = "--phone" ]; then
     profile=debug
     cargo_flags=
 fi
-if [ "${1:-}" = "--sim" ]; then
+if [ "${1:-}" = "--sim" ] || [ "${1:-}" = "--phone" ]; then
     targets="aarch64-apple-ios-sim"
+    [ "$1" = "--phone" ] && targets="aarch64-apple-ios"
     export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 fi
 
@@ -54,7 +56,7 @@ rm -rf "$work"
 mkdir -p "$work/headers" "$pkg/Sources/BalloonCore"
 # the bindings come from the metadata in the library itself
 meta=aarch64-apple-darwin
-case "$targets" in *darwin*) ;; *) meta=aarch64-apple-ios-sim ;; esac
+case "$targets" in *darwin*) ;; *) meta=${targets%% *} ;; esac
 if ! cargo run --quiet --bin uniffi-bindgen -- generate --library "$(lib $meta)" \
         --language swift --out-dir "$work/swift"; then
     # older tools cannot read a static library: use a dynamic one for this
