@@ -33,9 +33,19 @@ own on top of it.
 |---|---|---|
 | Linux | GTK 4 and libadwaita | **Released**: a signed Flatpak, see [Installing](#installing) |
 | iPhone and iPad | SwiftUI | In development, see [apple/README.md](apple/README.md); TestFlight comes first |
-| Mac | the iPhone app on the Mac (Mac Catalyst) | In development, together with the iPhone app |
+| Mac | SwiftUI: a macOS app of its own, on the same sources as the iPhone app | In development, together with the iPhone app |
 | Windows | WinUI | Planned |
 | Android | Jetpack Compose | Planned |
+
+On the iPhone and the Mac (in `apple/`, on the same core):
+
+| iPhone: comic | iPhone: dark | iPhone: text | iPhone: channels |
+|---|---|---|---|
+| ![iPhone, comic view](docs/screenshot-iphone-comic.png) | ![iPhone, comic view, dark](docs/screenshot-iphone-comic-dark.png) | ![iPhone, text view](docs/screenshot-iphone-text.png) | ![iPhone, the channels over the comic](docs/screenshot-iphone-channels.png) |
+
+| Mac: comic | Mac: text |
+|---|---|
+| ![Mac, comic view](docs/screenshot-mac-comic.png) | ![Mac, text view](docs/screenshot-mac-text.png) |
 
 ## Features
 

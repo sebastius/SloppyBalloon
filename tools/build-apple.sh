@@ -7,6 +7,9 @@
 #
 #   tools/build-apple.sh           optimised, as for a release (slow: link-time optimisation)
 #   tools/build-apple.sh --debug   quicker, for working on the app
+#   tools/build-apple.sh --sim     quicker still: for the iPhone simulator only, optimised but
+#                                  without debug information (it takes gigabytes)
+#   tools/build-apple.sh --phone   the same, for an iPhone itself, the simulator and the Mac
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -16,9 +19,19 @@ work=$root/apple/build
 
 profile=release
 cargo_flags=--release
-if [ "${1:-}" = "--debug" ]; then
+targets="aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin"
+if [ "${1:-}" = "--debug" ] || [ "${1:-}" = "--sim" ] || [ "${1:-}" = "--phone" ]; then
     profile=debug
     cargo_flags=
+fi
+if [ "${1:-}" = "--sim" ] || [ "${1:-}" = "--phone" ]; then
+    targets="aarch64-apple-ios-sim"
+    # an iPhone, and its simulator alongside (one XCFramework for both)
+    [ "$1" = "--phone" ] && targets="aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    # the core itself optimised too (its dependencies always are): drawing the comic in an
+    # unoptimised core makes switching channels slow
+    export CARGO_PROFILE_DEV_OPT_LEVEL=2
 fi
 
 for tool in cargo rustup xcodebuild; do
@@ -28,7 +41,6 @@ for tool in cargo rustup xcodebuild; do
     fi
 done
 
-targets="aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin"
 rustup target add $targets
 
 # the oldest systems the app supports
@@ -47,7 +59,9 @@ echo "== Swift bindings"
 rm -rf "$work"
 mkdir -p "$work/headers" "$pkg/Sources/BalloonCore"
 # the bindings come from the metadata in the library itself
-if ! cargo run --quiet --bin uniffi-bindgen -- generate --library "$(lib aarch64-apple-darwin)" \
+meta=aarch64-apple-darwin
+case "$targets" in *darwin*) ;; *) meta=${targets%% *} ;; esac
+if ! cargo run --quiet --bin uniffi-bindgen -- generate --library "$(lib $meta)" \
         --language swift --out-dir "$work/swift"; then
     # older tools cannot read a static library: use a dynamic one for this
     cargo build --lib
@@ -60,10 +74,10 @@ cp "$work/swift/balloon_core.swift" "$pkg/Sources/BalloonCore/"
 
 echo "== XCFramework"
 rm -rf "$pkg/balloon_coreFFI.xcframework"
-xcodebuild -create-xcframework \
-    -library "$(lib aarch64-apple-ios)" -headers "$work/headers" \
-    -library "$(lib aarch64-apple-ios-sim)" -headers "$work/headers" \
-    -library "$(lib aarch64-apple-darwin)" -headers "$work/headers" \
-    -output "$pkg/balloon_coreFFI.xcframework"
+set --
+for target in $targets; do
+    set -- "$@" -library "$(lib "$target")" -headers "$work/headers"
+done
+xcodebuild -create-xcframework "$@" -output "$pkg/balloon_coreFFI.xcframework"
 
 echo "== done: $pkg"
