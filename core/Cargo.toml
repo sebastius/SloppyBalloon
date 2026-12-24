@@ -38,7 +38,8 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "io-util", "
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 unicode-general-category = "1.1.0"
-uniffi = { version = "0.33.0", features = ["cli"] }
+# 0.32: the C# bindings for Windows (uniffi-bindgen-cs) read no newer yet
+uniffi = { version = "=0.32.2", features = ["cli"] }
 harfrust = "0.16.2"
 
 # the drawing (resvg, tiny-skia) and the shaping are slow unoptimised: optimise the
