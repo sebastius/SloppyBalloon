@@ -997,6 +997,15 @@ impl MatrixAccount {
     }
 }
 
+/// The SDK's files in a store directory, removed (only those: the directory may hold more).
+fn fresh_store(dir: &std::path::Path) {
+    for name in ["state", "crypto", "event-cache", "media"] {
+        for end in ["", "-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(dir.join(format!("matrix-sdk-{name}.sqlite3{end}")));
+        }
+    }
+}
+
 impl Inner {
     fn client(&self) -> Option<Client> {
         lock(&self.client).clone()
@@ -1529,6 +1538,11 @@ impl Inner {
     /// heard LoginFailed). Err: try again later.
     async fn login(&self, config: &MatrixConfig) -> Result<Option<Client>, String> {
         let passphrase = Some(config.store_passphrase.as_str()).filter(|p| !p.is_empty());
+        if config.session.is_empty() {
+            // signing in anew makes a new device: the store of the one before cannot be used
+            // by it (the SDK refuses a store of another device)
+            fresh_store(std::path::Path::new(&config.store_dir));
+        }
         let client = Client::builder()
             .server_name_or_homeserver_url(&config.homeserver)
             .sqlite_store(&config.store_dir, passphrase)
@@ -2384,4 +2398,30 @@ fn line_of(ev: &EventTimelineItem, me: &UserId) -> Option<Line> {
         })
         .collect();
     Some(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fresh_store;
+
+    #[test]
+    fn fresh_store_takes_only_the_sdk_files() {
+        let dir = std::env::temp_dir().join(format!("balloon-store-{}", crate::settings::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "matrix-sdk-crypto.sqlite3",
+            "matrix-sdk-crypto.sqlite3-wal",
+            "matrix-sdk-state.sqlite3",
+            "notes.txt",
+        ] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        fresh_store(&dir);
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(left, ["notes.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
