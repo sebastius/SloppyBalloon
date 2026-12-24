@@ -235,3 +235,40 @@ extension AttributedString {
         #endif
     }
 }
+
+/// A password, hidden, with an eye to show it while typing.
+struct PasswordField: View {
+    let label: String
+    @Binding var text: String
+    @State private var shown = false
+
+    init(_ label: String, text: Binding<String>) {
+        self.label = label
+        _text = text
+    }
+
+    var body: some View {
+        HStack {
+            Group {
+                if shown {
+                    TextField(label, text: $text).plainTyping()
+                } else {
+                    SecureField(label, text: $text)
+                }
+            }
+            Button { shown.toggle() } label: {
+                Image(systemName: shown ? "eye.slash" : "eye").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(shown ? tr("Hide Password") : tr("Show Password"))
+        }
+    }
+}
+
+extension View {
+    /// Forms as the system's settings have them: on the Mac labels on the left, fields on the
+    /// right, in groups.
+    func appForm() -> some View {
+        formStyle(.grouped)
+    }
+}

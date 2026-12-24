@@ -62,6 +62,7 @@ struct ReportSheet: View {
                     Text(tr("You no longer see what they say, here or in the comic."))
                 }
             }
+            .appForm()
             .navigationTitle(tr("Report"))
             .inlineTitle()
             .toolbar {

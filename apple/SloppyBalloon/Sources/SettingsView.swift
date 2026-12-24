@@ -7,126 +7,201 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section(tr("Appearance")) {
-                    picker("color_scheme", tr("Colour scheme"), [("system", tr("Follow the system")), ("light", tr("Light")), ("dark", tr("Dark"))])
-                    picker("language", tr("Language"), [("auto", tr("System"))] + languages().map { ($0, languageName($0)) })
-                    picker("default_view", tr("Show channels as"), [("comic", tr("Comic")), ("text", tr("Text"))])
-                    picker("joins", tr("Joins and parts"), [("show", tr("Show")), ("compact", tr("Compact")), ("hide", tr("Hide"))])
-                    toggle("show_motd", tr("Show the message of the day"))
-                    toggle("nick_colors", tr("Coloured nicknames"))
-                    toggle("mirc_colors", tr("mIRC colours"))
+        #if os(macOS)
+            // the Mac's settings window: a tab for each part
+            TabView {
+                tab(tr("General"), "gearshape") { general; privacy }
+                tab(tr("Text"), "textformat") { text }
+                tab(tr("Comic"), "photo.artframe") { comic }
+                tab(tr("Notifications"), "bell") { notifications }
+                tab(tr("Files"), "paperclip") { previews; files }
+                tab(tr("Accounts"), "person.crop.circle") { accounts }
+                tab(tr("About"), "info.circle") { about }
+            }
+            .frame(width: 620, height: 600)
+        #else
+            NavigationStack {
+                Form {
+                    general
+                    text
+                    comic
+                    notifications
+                    previews
+                    files
+                    privacy
+                    accounts
+                    about
                 }
-                Section(tr("Text")) {
-                    picker("apple_text_font", tr("Font"), TextFont.kinds.map { ($0.0, tr($0.1)) })
-                    Picker(tr("Text size"), selection: Binding(get: { model.double("apple_text_size") }, set: { model.set("apple_text_size", $0) })) {
-                        ForEach(TextFont.sizes, id: \.self) { size in
-                            Text(size == 0 ? tr("System") : "\(Int(size)) pt").tag(size)
-                        }
-                    }
-                    Picker(tr("Line spacing"), selection: Binding(get: { model.double("apple_line_spacing") }, set: { model.set("apple_line_spacing", $0) })) {
-                        ForEach(TextFont.spacings, id: \.self) { sp in
-                            Text(sp == 0 ? tr("Tight") : "\(Int(sp)) pt").tag(sp)
-                        }
-                    }
-                    picker("apple_text_alignment", tr("Alignment"), [
-                        ("leading", tr("Left")), ("justified", tr("Justified")), ("center", tr("Centred")), ("trailing", tr("Right")),
-                    ])
-                    picker("apple_text_align", tr("Nicks"), [("inline", tr("Before the words")), ("column", tr("In a column"))])
-                    Toggle(tr("Brackets around nicks"), isOn: Binding(
-                        get: { model.value("apple_nick_brackets") as? Bool ?? true }, set: { model.set("apple_nick_brackets", $0) }))
-                    toggle("show_timestamps", tr("Show times"))
-                    if model.bool("show_timestamps") {
-                        picker("apple_time_place", tr("Times"), [("column", tr("In a column")), ("inline", tr("In the line"))])
-                        toggle("apple_time_seconds", tr("With seconds"))
-                    }
-                    VStack(alignment: .leading, spacing: 2 + model.textLayout.spacing) {
-                        LineRow(
-                            line: Line.sample, words: tr("The quick brown fox jumps over the lazy dog"),
-                            timestamps: model.bool("show_timestamps"), formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
-                        LineRow(
-                            line: Line.sample2, words: tr("Pack my box with five dozen liquor jugs, and then some more of them."),
-                            timestamps: model.bool("show_timestamps"), formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
-                    }
-                }
-                Section(tr("Comic")) {
-                    NavigationLink {
-                        CharacterPicker()
-                    } label: {
-                        LabeledContent(tr("My character"), value: model.string("my_character").capitalized)
-                    }
-                    Stepper(
-                        trf("Panels per row: {n}", ["n": "\(Int(model.double("comic_panels_per_row")))"]),
-                        value: Binding(get: { model.double("comic_panels_per_row") }, set: { model.set("comic_panels_per_row", Int($0)) }),
-                        in: 1...6)
-                    picker("comic_theme", tr("Paper"), ComicPaper.all.map { ($0.key, tr($0.name)) })
-                    picker("comic_dark", tr("Dark comic"), [("system", tr("Follow the system")), ("dark", tr("Always")), ("light", tr("Never"))])
-                    Stepper(
-                        trf("Lettering size: {n}", ["n": String(format: "%.1f", model.comicSize)]),
-                        value: Binding(get: { model.comicSize }, set: { model.set("comic_font_size", $0) }),
-                        in: 8...16, step: 0.5)
-                    picker("default_background", tr("Default background"),
-                           model.art.backgrounds().map { ($0, $0.capitalized) })
-                    toggle("name_tags", tr("Name tags"))
-                    toggle("announce_character", tr("Announce your character"))
-                    toggle("extra_rules", tr("Extra mood rules"))
-                }
-                Section {
-                    toggle("notifications", tr("Notify when someone mentions you"))
-                    toggle("notify_queries", tr("Notify on private messages"))
-                    HighlightWords()
-                } header: {
-                    Text(tr("Notifications"))
-                }
-                Section {
-                    picker("upload_host", tr("File host"), [("catbox", "catbox.moe"), ("litterbox", tr("Litterbox (temporary)"))])
-                    if model.string("upload_host") == "litterbox" {
-                        picker("litterbox_time", tr("Litterbox keeps files for"),
-                               ["1h", "12h", "24h", "72h"].map { ($0, "\($0.dropLast()) " + tr("hours")) })
-                    }
-                } header: {
-                    Text(tr("Sending files"))
-                } footer: {
-                    Text(tr("Networks of The Lounge use its own uploader when the server allows it; other IRC networks use this file host. Anyone with the link can open the file. Matrix sends files through your own server."))
-                }
-                Section(tr("Privacy")) {
-                    toggle("send_typing", tr("Let others see when I am typing"))
-                    Toggle(tr("Show pictures"), isOn: Binding(get: { model.bool("image_previews") }, set: {
-                        model.set("image_previews", $0)
-                        model.previewsChanged()
-                    }))
-                    Toggle(tr("Show link previews"), isOn: Binding(get: { model.bool("link_previews") }, set: {
-                        model.set("link_previews", $0)
-                        model.previewsChanged()
-                    }))
-                }
-                let lists = model.nets.values.filter { $0.info.server != 0 || model.canListIgnored($0.id) }.sorted { $0.id < $1.id }
-                if !lists.isEmpty {
-                    Section(tr("Ignored people")) {
-                        ForEach(lists) { n in
-                            NavigationLink {
-                                IgnoredList(network: n.id)
-                            } label: {
-                                LabeledContent(n.info.name, value: "\(model.ignoredList(n.id).count)")
-                            }
-                        }
-                    }
-                }
-                ForEach(model.matrixAccounts(), id: \.0) { id, name in
-                    MatrixKeys(configId: id, name: name)
-                }
-                Section(tr("About")) {
-                    LabeledContent(tr("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                    LabeledContent(tr("Core"), value: coreVersion())
-                    Link(tr("Website"), destination: URL(string: "https://sebastius.github.io/SloppyBalloon/")!)
-                    Text(tr("The characters come from Microsoft Comic Chat, released by Microsoft under the MIT licence. Sloppy Balloon is not made by Microsoft."))
-                        .font(.footnote).foregroundStyle(.secondary)
+                .appForm()
+                .navigationTitle(tr("Settings"))
+                .inlineTitle()
+                .toolbar { Button(tr("Done")) { dismiss() } }
+            }
+        #endif
+    }
+
+    #if os(macOS)
+        private func tab<C: View>(_ title: String, _ icon: String, @ViewBuilder _ content: () -> C) -> some View {
+            NavigationStack {
+                Form { content() }.appForm()
+            }
+            .tabItem { Label(title, systemImage: icon) }
+        }
+    #endif
+
+    /// Appearance, language, what a channel shows.
+    @ViewBuilder private var general: some View {
+        Section(tr("Appearance")) {
+            picker("color_scheme", tr("Colour scheme"), [("system", tr("Follow the system")), ("light", tr("Light")), ("dark", tr("Dark"))])
+            picker("language", tr("Language"), [("auto", tr("System"))] + languages().map { ($0, languageName($0)) })
+            picker("default_view", tr("Show channels as"), [("comic", tr("Comic")), ("text", tr("Text"))])
+            picker("joins", tr("Joins and parts"), [("show", tr("Show")), ("compact", tr("Compact")), ("hide", tr("Hide"))])
+            toggle("show_motd", tr("Show the message of the day"))
+            toggle("nick_colors", tr("Coloured nicknames"))
+            toggle("mirc_colors", tr("mIRC colours"))
+        }
+    }
+
+    /// The text view: font, layout, times.
+    @ViewBuilder private var text: some View {
+        Section(tr("Text")) {
+            picker("apple_text_font", tr("Font"), TextFont.kinds.map { ($0.0, tr($0.1)) })
+            Picker(tr("Text size"), selection: Binding(get: { model.double("apple_text_size") }, set: { model.set("apple_text_size", $0) })) {
+                ForEach(TextFont.sizes, id: \.self) { size in
+                    Text(size == 0 ? tr("System") : "\(Int(size)) pt").tag(size)
                 }
             }
-            .navigationTitle(tr("Settings"))
-            .inlineTitle()
-            .toolbar { Button(tr("Done")) { dismiss() } }
+            Picker(tr("Line spacing"), selection: Binding(get: { model.double("apple_line_spacing") }, set: { model.set("apple_line_spacing", $0) })) {
+                ForEach(TextFont.spacings, id: \.self) { sp in
+                    Text(sp == 0 ? tr("Tight") : "\(Int(sp)) pt").tag(sp)
+                }
+            }
+            picker("apple_text_alignment", tr("Alignment"), [
+                ("leading", tr("Left")), ("justified", tr("Justified")), ("center", tr("Centred")), ("trailing", tr("Right")),
+            ])
+            picker("apple_text_align", tr("Nicks"), [("inline", tr("Before the words")), ("column", tr("In a column"))])
+            Toggle(tr("Brackets around nicks"), isOn: Binding(
+                get: { model.value("apple_nick_brackets") as? Bool ?? true }, set: { model.set("apple_nick_brackets", $0) }))
+            toggle("show_timestamps", tr("Show times"))
+            if model.bool("show_timestamps") {
+                picker("apple_time_place", tr("Times"), [("column", tr("In a column")), ("inline", tr("In the line"))])
+                toggle("apple_time_seconds", tr("With seconds"))
+            }
+            VStack(alignment: .leading, spacing: 2 + model.textLayout.spacing) {
+                LineRow(
+                    line: Line.sample, words: tr("The quick brown fox jumps over the lazy dog"),
+                    timestamps: model.bool("show_timestamps"), formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
+                LineRow(
+                    line: Line.sample2, words: tr("Pack my box with five dozen liquor jugs, and then some more of them."),
+                    timestamps: model.bool("show_timestamps"), formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
+            }
+        }
+    }
+
+    /// The comic.
+    @ViewBuilder private var comic: some View {
+        Section(tr("Comic")) {
+            NavigationLink {
+                CharacterPicker()
+            } label: {
+                LabeledContent(tr("My character"), value: model.string("my_character").capitalized)
+            }
+            Stepper(
+                trf("Panels per row: {n}", ["n": "\(Int(model.double("comic_panels_per_row")))"]),
+                value: Binding(get: { model.double("comic_panels_per_row") }, set: { model.set("comic_panels_per_row", Int($0)) }),
+                in: 1...6)
+            picker("comic_theme", tr("Paper"), ComicPaper.all.map { ($0.key, tr($0.name)) })
+            picker("comic_dark", tr("Dark comic"), [("system", tr("Follow the system")), ("dark", tr("Always")), ("light", tr("Never"))])
+            Stepper(
+                trf("Lettering size: {n}", ["n": String(format: "%.1f", model.comicSize)]),
+                value: Binding(get: { model.comicSize }, set: { model.set("comic_font_size", $0) }),
+                in: 8...16, step: 0.5)
+            picker("default_background", tr("Default background"),
+                   model.art.backgrounds().map { ($0, $0.capitalized) })
+            toggle("name_tags", tr("Name tags"))
+            toggle("announce_character", tr("Announce your character"))
+            toggle("extra_rules", tr("Extra mood rules"))
+        }
+    }
+
+    /// Mentions and notifications.
+    @ViewBuilder private var notifications: some View {
+        Section {
+            toggle("notifications", tr("Notify when someone mentions you"))
+            toggle("notify_queries", tr("Notify on private messages"))
+            HighlightWords()
+        } header: {
+            Text(tr("Notifications"))
+        }
+    }
+
+    /// Pictures and link previews (off: fetching a link tells its site).
+    @ViewBuilder private var previews: some View {
+        Section {
+            Toggle(tr("Show pictures"), isOn: Binding(get: { model.bool("image_previews") }, set: {
+                model.set("image_previews", $0)
+                model.previewsChanged()
+            }))
+            Toggle(tr("Show link previews"), isOn: Binding(get: { model.bool("link_previews") }, set: {
+                model.set("link_previews", $0)
+                model.previewsChanged()
+            }))
+        } header: {
+            Text(tr("Previews"))
+        } footer: {
+            Text(tr("To show a preview, Sloppy Balloon fetches the link. That tells the site that you saw it, so previews are off unless you turn them on."))
+        }
+    }
+
+    /// Where files go.
+    @ViewBuilder private var files: some View {
+        Section {
+            picker("upload_host", tr("File host"), [("catbox", "catbox.moe"), ("litterbox", tr("Litterbox (temporary)"))])
+            if model.string("upload_host") == "litterbox" {
+                picker("litterbox_time", tr("Litterbox keeps files for"),
+                       ["1h", "12h", "24h", "72h"].map { ($0, "\($0.dropLast()) " + tr("hours")) })
+            }
+        } header: {
+            Text(tr("Sending files"))
+        } footer: {
+            Text(tr("Networks of The Lounge use its own uploader when the server allows it; other IRC networks use this file host. Anyone with the link can open the file. Matrix sends files through your own server."))
+        }
+    }
+
+    /// What others see of you.
+    @ViewBuilder private var privacy: some View {
+        Section(tr("Privacy")) {
+            toggle("send_typing", tr("Let others see when I am typing"))
+        }
+    }
+
+    /// Per account: who is ignored, the Matrix keys.
+    @ViewBuilder private var accounts: some View {
+        let lists = model.nets.values.filter { $0.info.server != 0 || model.canListIgnored($0.id) }.sorted { $0.id < $1.id }
+        if !lists.isEmpty {
+            Section(tr("Ignored people")) {
+                ForEach(lists) { n in
+                    NavigationLink {
+                        IgnoredList(network: n.id)
+                    } label: {
+                        LabeledContent(n.info.name, value: "\(model.ignoredList(n.id).count)")
+                    }
+                }
+            }
+        }
+        ForEach(model.matrixAccounts(), id: \.0) { id, name in
+            MatrixKeys(configId: id, name: name)
+        }
+    }
+
+    /// Versions and where the art comes from.
+    @ViewBuilder private var about: some View {
+        Section(tr("About")) {
+            LabeledContent(tr("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+            LabeledContent(tr("Core"), value: coreVersion())
+            Link(tr("Website"), destination: URL(string: "https://sebastius.github.io/SloppyBalloon/")!)
+            Text(tr("The characters come from Microsoft Comic Chat, released by Microsoft under the MIT licence. Sloppy Balloon is not made by Microsoft."))
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 

@@ -292,6 +292,7 @@ struct WhoisView: View {
                     row(tr("Operator"), info.operator)
                 }
             }
+            .appForm()
             .navigationTitle(info.nick)
             .inlineTitle()
             .toolbar { Button(tr("Done")) { dismiss() } }

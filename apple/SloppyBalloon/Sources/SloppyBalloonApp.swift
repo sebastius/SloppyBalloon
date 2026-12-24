@@ -152,7 +152,7 @@ struct ContentView: View {
     private func sheets(_ content: some View) -> some View {
         @Bindable var model = model
         return content
-        .sheet(isPresented: $model.addingNetwork) { NetworkForm(configId: nil).sheetSize() }
+        .sheet(isPresented: $model.addingNetwork) { NetworkForm(configId: nil) }
         #if os(macOS)
             // the Mac has a settings window of its own
             .onChange(of: model.showingSettings) { _, on in

@@ -144,6 +144,7 @@ struct UploadOffer: View {
                     }
                 }
             }
+            .appForm()
             .navigationTitle(trf("Send {name}?", ["name": file.name]))
             .inlineTitle()
             .toolbar {

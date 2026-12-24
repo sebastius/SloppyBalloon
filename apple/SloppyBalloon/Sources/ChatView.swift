@@ -134,7 +134,10 @@ struct ChatView: View {
             }
             if buf?.info.kind == .channel {
                 ToolbarItem(placement: .barTrailing) {
-                    Button { withAnimation(.snappy) { showingMembers = true } } label: { Image(systemName: "person.2") }
+                    // a second press closes the panel again
+                    Button { withAnimation(.snappy) { showingMembers.toggle() } } label: {
+                        Image(systemName: showingMembers ? "person.2.fill" : "person.2")
+                    }
                         .accessibilityLabel(tr("People"))
                 }
             }
@@ -345,6 +348,7 @@ struct TopicEditor: View {
                     .lineLimit(4...12)
                     .focused($focused)
             }
+            .appForm()
             .navigationTitle(trf("Topic of {channel}", ["channel": name]))
             .inlineTitle()
             .toolbar {

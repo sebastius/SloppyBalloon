@@ -64,6 +64,7 @@ struct NetworkForm: View {
                 case .irc: ircFields
                 }
             }
+            .appForm()
             .navigationTitle(configId == nil ? tr("New Network") : tr("Edit Network"))
             .inlineTitle()
             .toolbar {
@@ -78,6 +79,7 @@ struct NetworkForm: View {
             }
             .onAppear(perform: load)
         }
+        .sheetSize(width: 520, height: 640)
     }
 
     private var explanation: String {
@@ -115,7 +117,7 @@ struct NetworkForm: View {
         }
         Section(tr("Login")) {
             TextField(tr("User name"), text: $luser).plainTyping()
-            SecureField(configId == nil ? tr("Password") : tr("New password (empty: keep)"), text: $lpassword)
+            PasswordField(configId == nil ? tr("Password") : tr("New password (empty: keep)"), text: $lpassword)
         }
     }
 
@@ -127,7 +129,7 @@ struct NetworkForm: View {
         Section {
             TextField(tr("User name"), text: $muser, prompt: Text("@alice:matrix.org"))
                 .plainTyping()
-            SecureField(tr("Password"), text: $mpassword)
+            PasswordField(tr("Password"), text: $mpassword)
         } header: {
             Text(tr("Login"))
         } footer: {
@@ -146,7 +148,7 @@ struct NetworkForm: View {
                     if !on, port == "6697" { port = "6667" }
                 }
             if tls { Toggle(tr("Check the certificate"), isOn: $verify) }
-            SecureField(tr("Server password"), text: $serverPassword)
+            PasswordField(tr("Server password"), text: $serverPassword)
         }
         Section(tr("You")) {
             TextField(tr("Nickname"), text: $nick).plainTyping()
@@ -156,7 +158,7 @@ struct NetworkForm: View {
         }
         Section(tr("SASL")) {
             TextField(tr("Account"), text: $saslUser).plainTyping()
-            SecureField(tr("Password"), text: $saslPassword)
+            PasswordField(tr("Password"), text: $saslPassword)
         }
         Section {
             TextField(tr("Channels"), text: $autojoin, prompt: Text("#balloon #help"))
