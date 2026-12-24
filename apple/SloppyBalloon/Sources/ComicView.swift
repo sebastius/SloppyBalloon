@@ -84,15 +84,17 @@ struct PanelView: View {
         }
         .accessibilityElement()
         .accessibilityLabel(words)
-        .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))") { await draw() }
+        .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))/\(pictureState)") { await draw() }
     }
 
     private func draw() async {
         let px = UInt32(max(1, side * scale))
         let renderer = model.comicRenderer
         let p = panel
+        let picture = panel.kind == "image" ? model.preview(panel.url)?.picture : nil
+        let loading = panel.kind == "image" && model.previewPending(panel.url)
         let drawing = await Task.detached(priority: .userInitiated) {
-            renderer.panel(panel: p, width: px, height: px, picture: nil, loading: false)
+            renderer.panel(panel: p, width: px, height: px, picture: picture, loading: loading)
         }.value
         guard let drawing, !Task.isCancelled else { return }
         image = cgImage(drawing)
@@ -119,6 +121,13 @@ struct PanelView: View {
         } else if let url = URL(string: l.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             openURL(url)
         }
+    }
+
+    /// An image panel draws again when its picture comes.
+    private var pictureState: String {
+        guard panel.kind == "image" else { return "" }
+        if model.previews[panel.url] != nil { return "got" }
+        return model.previewPending(panel.url) ? "loading" : "none"
     }
 
     /// The lines of others the panel's balloons say (a balloon knows its line by id).

@@ -140,6 +140,13 @@ final class ComicBuf {
                     msgid: String(line.id), raw: line.text, edited: line.edited, deleted: line.deleted,
                     reactions: Self.stickers(line), quote: "", thread: Self.threadSticker(line))
             }
+            // through our own server: no other site learns of it, so always
+            if Media.shows(line) {
+                comic.image(nick: line.nick, url: Media.url(buffer, line.msgid), when: when)
+            }
+            if model.bool("image_previews"), !line.deleted {
+                for url in AppModel.imageLinks(line.text) { comic.image(nick: line.nick, url: url, when: when) }
+            }
         case .notice where !line.nick.isEmpty:
             let t = line.text.hasPrefix("(") ? line.text : "(\(line.text))"
             comic.say(nick: line.nick, raw: t, action: false, when: when, hl: false)

@@ -83,6 +83,8 @@ struct ChatView: View {
                 {
                     picked = Picked(name: "clouds.png", mime: "image/png", data: data)
                 }
+                // -say "text": typed in the buffer, as if by the user
+                if let say = UserDefaults.standard.string(forKey: "say") { model.input(buffer, say) }
             }
         #endif
         .onChange(of: text) { old, new in
@@ -207,11 +209,14 @@ struct LinesView: View {
                             .padding(.vertical, 8)
                     }
                     ForEach(lines, id: \.line.id) { s in
-                        LineRow(
-                            line: s.line, words: s.words, timestamps: model.bool("show_timestamps"),
-                            formatting: model.bool("mirc_colors"), nickColors: model.bool("nick_colors"))
-                            .id(s.line.id)
-                            .contextMenu { menu(s.line) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            LineRow(
+                                line: s.line, words: s.words, timestamps: model.bool("show_timestamps"),
+                                formatting: model.bool("mirc_colors"), nickColors: model.bool("nick_colors"))
+                                .contextMenu { menu(s.line) }
+                            LinePreviews(buffer: buffer, line: s.line)
+                        }
+                        .id(s.line.id)
                     }
                 }
                 .padding(.horizontal)

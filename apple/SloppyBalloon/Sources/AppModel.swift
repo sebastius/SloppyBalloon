@@ -85,6 +85,9 @@ final class AppModel {
     /// the people each Matrix account ignores (user ids), by settings id
     var matrixIgnored: [String: [String]] = [:]
     var mentions: [Mention] = []
+    /// pictures and link previews, by url
+    var previews: [String: Loaded] = [:]
+    @ObservationIgnored var previewsAsked: Set<String> = []
     var mentionsUnseen = 0
     var showingMentions = false
     @ObservationIgnored let notifier = Notifier()
@@ -475,6 +478,8 @@ final class AppModel {
             if let got = cast.setLook(nick: nick, name: character) {
                 for c in comics.values { c.comic.relook(nick: nick, look: got) }
             }
+        case .media(let buffer, let msgid, let preview, let data, _, _, _) where preview:
+            gotMedia(Media.url(buffer, msgid), data.isEmpty ? nil : data)
         case .fileSent(_, let name, let error) where !error.isEmpty:
             alert = trf("Sending {name} failed: {e}", ["name": name, "e": error])
         case .ignored(let users):
@@ -591,6 +596,8 @@ final class AppModel {
     // ------------------------------------------------------------ the comic
 
     func comic(_ buffer: UInt64) -> ComicBuf? { comics[buffer] }
+
+    var allComics: [ComicBuf] { Array(comics.values) }
 
     /// Who is ignored changed: the comics of that account again, without them.
     func ignoringChanged(configId: String) {

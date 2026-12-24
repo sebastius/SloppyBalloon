@@ -40,6 +40,14 @@ struct SettingsView: View {
                 }
                 Section(tr("Privacy")) {
                     toggle("send_typing", tr("Let others see when I am typing"))
+                    Toggle(tr("Show pictures"), isOn: Binding(get: { model.bool("image_previews") }, set: {
+                        model.set("image_previews", $0)
+                        model.previewsChanged()
+                    }))
+                    Toggle(tr("Show link previews"), isOn: Binding(get: { model.bool("link_previews") }, set: {
+                        model.set("link_previews", $0)
+                        model.previewsChanged()
+                    }))
                 }
                 let lists = model.nets.values.filter { model.canListIgnored($0.id) }.sorted { $0.id < $1.id }
                 if !lists.isEmpty {
