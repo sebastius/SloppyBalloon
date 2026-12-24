@@ -43,6 +43,22 @@ public sealed partial class MainWindow : Window
             if (BufferList.SelectedItem == null && model.Buffers.FirstOrDefault(x => !x.IsServer) is { } first)
                 BufferList.SelectedItem = first;
         };
+        model.Status += (account, text, error) =>
+        {
+            StatusBar.Title = account;
+            StatusBar.Message = text;
+            StatusBar.Severity = error ? InfoBarSeverity.Error : InfoBarSeverity.Informational;
+            StatusBar.IsOpen = !string.IsNullOrEmpty(text);
+        };
+        // at the top of the text: older messages, where there are (Matrix, The Lounge)
+        LineList.Loaded += (_, _) =>
+        {
+            if (FindScroller(LineList) is { } sv)
+                sv.ViewChanged += (_, _) =>
+                {
+                    if (sv.VerticalOffset < 40 && sv.ScrollableHeight > 0 && shown is { } b) model.More(b);
+                };
+        };
         model.Start();
         // no networks yet: ask for one, once the window is there (a dialog needs it)
         if (model.Configs.Count == 0 && Content is FrameworkElement root)

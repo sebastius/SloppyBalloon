@@ -69,6 +69,8 @@
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
+                <InfoBar x:Name="StatusBar" Grid.Row="1" VerticalAlignment="Top" Margin="16,0,16,0"
+                         Canvas.ZIndex="1" IsOpen="False" />
                 <Grid Padding="20,14,16,10" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -76,7 +78,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
                         <TextBlock x:Name="BufferTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <TextBlock x:Name="BufferTopic" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7"
+                        <TextBlock x:Name="BufferTopic" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7" MaxLines="2"
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <!-- comic or text, as in the other apps -->

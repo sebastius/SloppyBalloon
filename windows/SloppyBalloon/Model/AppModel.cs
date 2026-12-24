@@ -40,6 +40,10 @@ internal sealed class AppModel
     /// <summary>The core asks to show a buffer (a channel joined, a query opened).</summary>
     public event Action<ulong>? WantOpen;
 
+    /// <summary>Something to tell about an account (signing in failed, say): its name, the
+    /// text, and whether it is an error. An empty text: all is well again.</summary>
+    public event Action<string, string, bool>? Status;
+
     public static string DataDir
     {
         get
@@ -173,13 +177,58 @@ internal sealed class AppModel
                 if (auto) a.Connect();
                 break;
             case "matrix":
-                // not yet on Windows
+                var m = new MatrixAccount(session, MatrixConfigOf(cfg), new MatrixEvents(e => ui.TryEnqueue(() => OnMatrix(id, e))));
+                backends[id] = m;
+                Claim(m.Network(), id);
+                if (auto) m.Connect();
                 break;
             default:
                 var n = new IrcNetwork(session, IrcConfigOf(cfg));
                 backends[id] = n;
                 Claim(n.Id(), id);
                 if (auto) n.Connect();
+                break;
+        }
+    }
+
+    private MatrixConfig MatrixConfigOf(JsonObject cfg)
+    {
+        var id = S(cfg, "id");
+        // the passphrase of the account's store: made once, kept with the other secrets
+        var passphrase = S(cfg, "store_passphrase");
+        if (string.IsNullOrEmpty(passphrase))
+        {
+            passphrase = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            var p = passphrase;
+            EditConfig(id, c => c["store_passphrase"] = p);
+        }
+        var store = Path.Combine(DataDir, "matrix", id);
+        Directory.CreateDirectory(store);
+        return new MatrixConfig(S(cfg, "homeserver"), S(cfg, "name"), S(cfg, "user"), S(cfg, "password"),
+            S(cfg, "session"), store, passphrase, $"Sloppy Balloon ({Environment.MachineName})");
+    }
+
+    private string NameOf(string id) => Config(id) is { } c ? S(c, "name") : "";
+
+    private void OnMatrix(string id, MatrixEvent e)
+    {
+        switch (e)
+        {
+            case MatrixEvent.Session s:
+                // signed in: the session from now on, not the password
+                EditConfig(id, c => { c["session"] = s.SessionValue; c["password"] = ""; });
+                Status?.Invoke(NameOf(id), "", false);
+                break;
+            case MatrixEvent.OpenUrl o:
+                // signing in on the server's own page (OIDC): the browser comes back to the core
+                _ = Windows.System.Launcher.LaunchUriAsync(new Uri(o.Url));
+                Status?.Invoke(NameOf(id), T("Sign in in your browser"), false);
+                break;
+            case MatrixEvent.LoginFailed f:
+                Status?.Invoke(NameOf(id), T("Login failed: {e}").Replace("{e}", f.Message), true);
+                break;
+            case MatrixEvent.Failed f:
+                Status?.Invoke(NameOf(id), f.Message, true);
                 break;
         }
     }
@@ -221,6 +270,12 @@ internal sealed class AppModel
     {
         switch (e)
         {
+            case LoungeEvent.LoginFailed:
+                Status?.Invoke(NameOf(id), T("Login failed"), true);
+                break;
+            case LoungeEvent.Connected:
+                Status?.Invoke(NameOf(id), "", false);
+                break;
             case LoungeEvent.Token t:
                 // signed in: the token from now on, not the password
                 EditConfig(id, c => { c["token"] = t.TokenValue; c["password"] = ""; });
@@ -256,6 +311,7 @@ internal sealed class AppModel
         {
             case IrcNetwork n: n.SetActive(buffer); break;
             case LoungeAccount a: a.Open(buffer); break;
+            case MatrixAccount m: m.Seen(buffer); break;
         }
     }
 
@@ -267,6 +323,7 @@ internal sealed class AppModel
         {
             IrcNetwork n => n.Input(buffer, text),
             LoungeAccount a => a.Input(buffer, text),
+            MatrixAccount m => m.Input(buffer, text),
             _ => null,
         };
         switch (result)
@@ -283,13 +340,18 @@ internal sealed class AppModel
         {
             case IrcNetwork n: n.Close(buffer, null); break;
             case LoungeAccount a: a.Close(buffer); break;
+            case MatrixAccount: Input(buffer, "/part"); break;
         }
     }
 
     /// <summary>Older messages, when the user reads back to the top.</summary>
     public void More(ulong buffer)
     {
-        if (BackendOf(buffer) is LoungeAccount a) a.More(buffer);
+        switch (BackendOf(buffer))
+        {
+            case LoungeAccount a: a.More(buffer); break;
+            case MatrixAccount m: m.More(buffer); break;
+        }
     }
 
     // ------------------------------------------------------------ what the core tells
@@ -371,6 +433,11 @@ internal sealed class AppModel
     private sealed class Listener(Action<ModelEvent> on) : ModelListener
     {
         public void OnModel(ModelEvent e) => on(e);
+    }
+
+    private sealed class MatrixEvents(Action<MatrixEvent> on) : MatrixListener
+    {
+        public void OnEvent(MatrixEvent e) => on(e);
     }
 
     private sealed class LoungeEvents(Action<LoungeEvent> on) : LoungeListener

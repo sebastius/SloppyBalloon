@@ -8,12 +8,13 @@ namespace SloppyBalloon;
 /// <summary>A network to add: IRC directly, or an account on The Lounge.</summary>
 internal sealed class AddNetworkDialog : ContentDialog
 {
-    private readonly RadioButtons kind = new() { MaxColumns = 2 };
+    private readonly RadioButtons kind = new() { MaxColumns = 3 };
     private readonly StackPanel irc = new() { Spacing = 12 };
     private readonly StackPanel lounge = new() { Spacing = 12 };
-    private readonly TextBox name, host, port, nick, channels, url, user;
+    private readonly StackPanel matrix = new() { Spacing = 12 };
+    private readonly TextBox name, host, port, nick, channels, url, user, homeserver, mxUser;
     private readonly CheckBox tls;
-    private readonly PasswordBox password;
+    private readonly PasswordBox password, mxPassword;
 
     public JsonObject? Result { get; private set; }
 
@@ -26,6 +27,7 @@ internal sealed class AddNetworkDialog : ContentDialog
 
         kind.Items.Add("IRC");
         kind.Items.Add("The Lounge");
+        kind.Items.Add("Matrix");
         kind.SelectedIndex = 0;
         kind.SelectionChanged += (_, _) => Switch();
 
@@ -43,17 +45,28 @@ internal sealed class AddNetworkDialog : ContentDialog
         password = new PasswordBox { Header = m.T("Password") };
         lounge.Children.Add(password);
 
+        homeserver = Field(matrix, m.T("Server"), "matrix.org");
+        mxUser = Field(matrix, m.T("User name"), "@you:matrix.org");
+        mxPassword = new PasswordBox { Header = m.T("Password") };
+        matrix.Children.Add(mxPassword);
+        matrix.Children.Add(new TextBlock
+        {
+            Text = m.T("Leave the password empty to sign in in your browser, where the server asks for that."),
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.7,
+        });
+
         port.Text = "6697";
         var all = new StackPanel { Spacing = 16, MinWidth = 380 };
         all.Children.Add(kind);
         all.Children.Add(irc);
         all.Children.Add(lounge);
+        all.Children.Add(matrix);
         Content = new ScrollViewer { Content = all };
         Switch();
 
         PrimaryButtonClick += (_, e) =>
         {
-            Result = kind.SelectedIndex == 1 ? Lounge() : Irc();
+            Result = kind.SelectedIndex switch { 1 => Lounge(), 2 => Matrix(), _ => Irc() };
             if (Result == null) e.Cancel = true;
         };
     }
@@ -69,6 +82,7 @@ internal sealed class AddNetworkDialog : ContentDialog
     {
         irc.Visibility = kind.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
         lounge.Visibility = kind.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        matrix.Visibility = kind.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private JsonObject? Irc()
@@ -86,6 +100,19 @@ internal sealed class AddNetworkDialog : ContentDialog
             ["tls"] = tls.IsChecked == true,
             ["nick"] = nick.Text.Trim(),
             ["autojoin"] = chans,
+        };
+    }
+
+    private JsonObject? Matrix()
+    {
+        if (string.IsNullOrWhiteSpace(homeserver.Text)) return null;
+        return new JsonObject
+        {
+            ["type"] = "matrix",
+            ["name"] = homeserver.Text.Trim(),
+            ["homeserver"] = homeserver.Text.Trim(),
+            ["user"] = mxUser.Text.Trim(),
+            ["password"] = mxPassword.Password,
         };
     }
 
