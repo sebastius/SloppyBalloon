@@ -278,6 +278,10 @@ known vulnerabilities, licences that do not fit and crates from unknown places (
 `deny.toml`), and Dependabot keeps the GitHub Actions up to date. Every week the code that reads
 what servers and files send is fuzzed with millions of odd inputs (`core/fuzz`).
 
+## Privacy
+
+No account with us, no server of ours, no tracking: see [the privacy statement](privacy.md).
+
 ## Licence
 
 Sloppy Balloon is MIT licensed (see `LICENSE`). The Comic Chat art and behaviour come from
