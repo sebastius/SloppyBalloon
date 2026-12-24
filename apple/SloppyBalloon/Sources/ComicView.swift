@@ -6,6 +6,7 @@ import SwiftUI
 struct ComicView: View {
     @Environment(AppModel.self) private var model
     let comic: ComicBuf
+    @Binding var reporting: Line?
 
     /// Comic Chat: MINUNITPANELWIDTH, 2.3 inch
     static let minPanel: CGFloat = 170
@@ -27,7 +28,7 @@ struct ComicView: View {
                             spacing: Self.gap
                         ) {
                             ForEach(comic.panels, id: \.seq) { p in
-                                PanelView(panel: p, side: side).id(p.seq)
+                                PanelView(panel: p, side: side, buffer: comic.buffer, reporting: $reporting).id(p.seq)
                             }
                         }
                         .padding(Self.gap)
@@ -55,6 +56,8 @@ struct PanelView: View {
     @Environment(\.openURL) private var openURL
     let panel: Panel
     let side: CGFloat
+    let buffer: UInt64
+    @Binding var reporting: Line?
     @State private var image: CGImage?
     @State private var links: [LinkArea] = []
 
@@ -71,6 +74,14 @@ struct PanelView: View {
         .frame(width: side, height: side)
         .contentShape(Rectangle())
         .onTapGesture { at in tapped(at) }
+        .contextMenu {
+            // a long press: what can be done about who speaks in the panel
+            ForEach(said, id: \.id) { line in
+                Section(line.nick + ": " + strip(text: line.text)) {
+                    ModerationButtons(buffer: buffer, line: line, reporting: $reporting)
+                }
+            }
+        }
         .accessibilityElement()
         .accessibilityLabel(words)
         .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))") { await draw() }
@@ -108,6 +119,12 @@ struct PanelView: View {
         } else if let url = URL(string: l.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             openURL(url)
         }
+    }
+
+    /// The lines of others the panel's balloons say (a balloon knows its line by id).
+    private var said: [Line] {
+        let ids = Set(panel.balloons.compactMap { UInt64($0.msgid) })
+        return (model.lines[buffer] ?? []).filter { ids.contains($0.id) && !$0.own }
     }
 
     /// What VoiceOver reads: who says what.

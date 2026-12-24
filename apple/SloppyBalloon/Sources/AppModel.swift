@@ -81,6 +81,8 @@ final class AppModel {
     var whois: WhoisInfo?
     /// a message for the user (errors that are not about one network)
     var alert: String?
+    /// the people each Matrix account ignores (user ids), by settings id
+    var matrixIgnored: [String: [String]] = [:]
 
     @ObservationIgnored private var backends: [String: Backend] = [:]
     @ObservationIgnored private var comics: [UInt64: ComicBuf] = [:]
@@ -297,7 +299,7 @@ final class AppModel {
         return IrcConfig(
             conn: conn, name: opt("name"), autojoin: cfg["autojoin"] as? [String] ?? [],
             showMotd: bool("show_motd"), highlightWords: value("highlight_words") as? [String] ?? [],
-            version: "Sloppy Balloon")
+            version: "Sloppy Balloon", ignore: cfg["ignore"] as? [String] ?? [])
     }
 
     // ------------------------------------------------------------ what the core tells
@@ -392,7 +394,7 @@ final class AppModel {
         if list.count > Self.maxLines { list.removeFirst(list.count - Self.maxLines) }
         lines[buffer] = list
         comics[buffer]?.add(line, self)
-        if selected != buffer, !line.own, !line.history, isTalk(line) {
+        if selected != buffer, !line.own, !line.history, isTalk(line), !hides(line, buffer) {
             bufs[buffer]?.unread += 1
             if line.highlight { bufs[buffer]?.highlights += 1 }
         }
@@ -451,6 +453,11 @@ final class AppModel {
             if let got = cast.setLook(nick: nick, name: character) {
                 for c in comics.values { c.comic.relook(nick: nick, look: got) }
             }
+        case .ignored(let users):
+            if matrixIgnored[id] != users {
+                matrixIgnored[id] = users
+                ignoringChanged(configId: id)
+            }
         case .roomsFound(_, let rooms, let error):
             foundRooms = rooms
             roomsError = error
@@ -505,6 +512,11 @@ final class AppModel {
         case .clear(let buffer):
             lines[buffer] = []
             comics[buffer]?.clear()
+        case .ignore(let network, let masks):
+            if let id = nets[network]?.configId {
+                editConfig(id) { $0["ignore"] = masks }
+                ignoringChanged(configId: id)
+            }
         case .appear(_, let character):
             cast.setSelfLook(look: character)
             set("my_character", character)
@@ -545,6 +557,7 @@ final class AppModel {
 
     /// The words of a line in a buffer; nil: not shown.
     func words(_ line: Line, _ buffer: UInt64) -> String? {
+        if hides(line, buffer) { return nil }
         if [.join, .part, .quit, .nick].contains(line.kind), string("joins") == "hide" { return nil }
         if line.kind == .motd, !bool("show_motd") { return nil }
         return lineWords(line: line, bufferName: bufs[buffer]?.info.name ?? "", language: I18n.language)
@@ -553,6 +566,11 @@ final class AppModel {
     // ------------------------------------------------------------ the comic
 
     func comic(_ buffer: UInt64) -> ComicBuf? { comics[buffer] }
+
+    /// Who is ignored changed: the comics of that account again, without them.
+    func ignoringChanged(configId: String) {
+        for c in comics.values where nets[c.network]?.configId == configId { c.replay(self) }
+    }
 
     var comicRenderer: ComicRenderer {
         if let r = renderer { return r }

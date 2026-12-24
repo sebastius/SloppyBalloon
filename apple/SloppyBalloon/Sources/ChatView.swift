@@ -9,6 +9,7 @@ struct ChatView: View {
     @State private var replyTo: Line?
     @State private var editingLine: Line?
     @State private var showingMembers = false
+    @State private var reporting: Line?
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -25,9 +26,11 @@ struct ChatView: View {
                 Divider()
             }
             if showsComic, let comic = model.comic(buffer) {
-                ComicView(comic: comic)
+                ComicView(comic: comic, reporting: $reporting)
             } else {
-                LinesView(buffer: buffer, replyTo: $replyTo, editingLine: $editingLine, startEditing: startEditing)
+                LinesView(
+                    buffer: buffer, replyTo: $replyTo, editingLine: $editingLine, reporting: $reporting,
+                    startEditing: startEditing)
             }
             if let nicks = model.typing[buffer], !nicks.isEmpty {
                 Text(typingWords(nicks))
@@ -63,6 +66,9 @@ struct ChatView: View {
             }
         }
         .sheet(isPresented: $showingMembers) { MembersView(buffer: buffer) }
+        .sheet(item: Binding(get: { reporting.map(Reported.init) }, set: { reporting = $0?.line })) { r in
+            ReportSheet(buffer: buffer, line: r.line)
+        }
         .onChange(of: text) { old, new in
             if old.isEmpty != new.isEmpty, !new.hasPrefix("/") { model.typed(buffer, !new.isEmpty) }
         }
@@ -162,6 +168,7 @@ struct LinesView: View {
     let buffer: UInt64
     @Binding var replyTo: Line?
     @Binding var editingLine: Line?
+    @Binding var reporting: Line?
     let startEditing: (Line) -> Void
 
     var body: some View {
@@ -213,8 +220,10 @@ struct LinesView: View {
                     Button(e) { a.react(buffer: buffer, msgid: line.msgid, key: e) }
                 }
             }
-            if line.threadReplies > 0, let t = a.openThread(buffer: buffer, msgid: line.msgid) {
-                Button(tr("Open Thread"), systemImage: "bubble.left.and.bubble.right") { model.selected = t }
+            if line.threadReplies > 0 {
+                Button(tr("Open Thread"), systemImage: "bubble.left.and.bubble.right") {
+                    if let t = a.openThread(buffer: buffer, msgid: line.msgid) { model.selected = t }
+                }
             }
             if line.own {
                 Button(tr("Edit"), systemImage: "pencil") { startEditing(line) }
@@ -222,6 +231,10 @@ struct LinesView: View {
                     a.delete(buffer: buffer, msgid: line.msgid)
                 }
             }
+        }
+        if !line.own, model.isTalk(line), !line.nick.isEmpty {
+            Divider()
+            ModerationButtons(buffer: buffer, line: line, reporting: $reporting)
         }
     }
 }
@@ -279,10 +292,18 @@ struct LineRow: View {
 
     /// The words, with links that open on a tap.
     private var attributed: AttributedString {
-        var s = AttributedString(strip(text: words) + (line.edited ? " " + tr("(edited)") : ""))
-        if line.kind == .privmsg || line.kind == .notice, !line.nick.isEmpty,
-            let r = s.range(of: line.nick)
-        {
+        // who said it, before the words: <nick> talk, * nick acts, -nick- notice
+        var who = ""
+        if !line.nick.isEmpty {
+            switch line.kind {
+            case .privmsg: who = "<\(line.nick)> "
+            case .action: who = "* \(line.nick) "
+            case .notice: who = "-\(line.nick)- "
+            default: break
+            }
+        }
+        var s = AttributedString(who + strip(text: words) + (line.edited ? " " + tr("(edited)") : ""))
+        if !who.isEmpty, let r = s.range(of: who) {
             s[r].font = .body.weight(.semibold)
         }
         if let d = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
@@ -316,6 +337,19 @@ struct MembersView: View {
                 HStack {
                     Text(m.prefix).monospaced().foregroundStyle(.secondary).frame(width: 18)
                     Text(m.nick).foregroundStyle(m.away ? .secondary : .primary)
+                    if model.isIgnored(buffer, m.nick) {
+                        Spacer()
+                        Image(systemName: "speaker.slash").foregroundStyle(.secondary)
+                            .accessibilityLabel(tr("Ignored"))
+                    }
+                }
+                .contextMenu {
+                    if m.nick != model.myNick(model.bufs[buffer]?.info.network ?? 0) {
+                        let on = model.isIgnored(buffer, m.nick)
+                        Button(on ? tr("Stop ignoring") : tr("Ignore"), systemImage: on ? "speaker.wave.2" : "speaker.slash") {
+                            model.ignore(buffer, m.nick, !on)
+                        }
+                    }
                 }
             }
             .navigationTitle(trf("{n} people", ["n": "\(members.count)"]))

@@ -7,6 +7,8 @@
 #
 #   tools/build-apple.sh           optimised, as for a release (slow: link-time optimisation)
 #   tools/build-apple.sh --debug   quicker, for working on the app
+#   tools/build-apple.sh --sim     quicker still: debug, for the iPhone simulator only, without
+#                                  debug information (it takes gigabytes)
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -16,9 +18,14 @@ work=$root/apple/build
 
 profile=release
 cargo_flags=--release
-if [ "${1:-}" = "--debug" ]; then
+targets="aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin"
+if [ "${1:-}" = "--debug" ] || [ "${1:-}" = "--sim" ]; then
     profile=debug
     cargo_flags=
+fi
+if [ "${1:-}" = "--sim" ]; then
+    targets="aarch64-apple-ios-sim"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
 fi
 
 for tool in cargo rustup xcodebuild; do
@@ -28,7 +35,6 @@ for tool in cargo rustup xcodebuild; do
     fi
 done
 
-targets="aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin"
 rustup target add $targets
 
 # the oldest systems the app supports
@@ -47,7 +53,9 @@ echo "== Swift bindings"
 rm -rf "$work"
 mkdir -p "$work/headers" "$pkg/Sources/BalloonCore"
 # the bindings come from the metadata in the library itself
-if ! cargo run --quiet --bin uniffi-bindgen -- generate --library "$(lib aarch64-apple-darwin)" \
+meta=aarch64-apple-darwin
+case "$targets" in *darwin*) ;; *) meta=aarch64-apple-ios-sim ;; esac
+if ! cargo run --quiet --bin uniffi-bindgen -- generate --library "$(lib $meta)" \
         --language swift --out-dir "$work/swift"; then
     # older tools cannot read a static library: use a dynamic one for this
     cargo build --lib
@@ -60,10 +68,10 @@ cp "$work/swift/balloon_core.swift" "$pkg/Sources/BalloonCore/"
 
 echo "== XCFramework"
 rm -rf "$pkg/balloon_coreFFI.xcframework"
-xcodebuild -create-xcframework \
-    -library "$(lib aarch64-apple-ios)" -headers "$work/headers" \
-    -library "$(lib aarch64-apple-ios-sim)" -headers "$work/headers" \
-    -library "$(lib aarch64-apple-darwin)" -headers "$work/headers" \
-    -output "$pkg/balloon_coreFFI.xcframework"
+set --
+for target in $targets; do
+    set -- "$@" -library "$(lib "$target")" -headers "$work/headers"
+done
+xcodebuild -create-xcframework "$@" -output "$pkg/balloon_coreFFI.xcframework"
 
 echo "== done: $pkg"

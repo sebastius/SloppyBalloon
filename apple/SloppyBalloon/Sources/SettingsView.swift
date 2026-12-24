@@ -32,6 +32,18 @@ struct SettingsView: View {
                 Section(tr("Privacy")) {
                     toggle("send_typing", tr("Let others see when I am typing"))
                 }
+                let lists = model.nets.values.filter { model.canListIgnored($0.id) }.sorted { $0.id < $1.id }
+                if !lists.isEmpty {
+                    Section(tr("Ignored people")) {
+                        ForEach(lists) { n in
+                            NavigationLink {
+                                IgnoredList(network: n.id)
+                            } label: {
+                                LabeledContent(n.info.name, value: "\(model.ignoredList(n.id).count)")
+                            }
+                        }
+                    }
+                }
                 ForEach(model.matrixAccounts(), id: \.0) { id, name in
                     MatrixKeys(configId: id, name: name)
                 }

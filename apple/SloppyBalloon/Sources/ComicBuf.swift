@@ -107,6 +107,7 @@ final class ComicBuf {
 
     private func feed(_ line: Line, _ model: AppModel) {
         let when = line.time
+        if model.hides(line, buffer) { return }
         let text = model.words(line, buffer)
         switch line.kind {
         case .privmsg, .action:

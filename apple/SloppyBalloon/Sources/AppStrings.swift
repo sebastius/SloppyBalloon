@@ -36,6 +36,19 @@ enum AppStrings {
         "Find a Room…": "Kamer zoeken…",
         "Find a Room on {name}…": "Kamer zoeken op {name}…",
         "Homeserver": "Homeserver",
+        "Ignore {nick}": "{nick} negeren",
+        "Ignore {nick} too": "{nick} ook negeren",
+        "Ignore someone": "Iemand negeren",
+        "Ignored on {name}": "Genegeerd op {name}",
+        "IRC has no way to report a message. Ask the network's operators or the channel's operators for help; most networks have a help channel, such as #help.":
+            "IRC kent geen manier om een bericht te melden. Vraag de beheerders van het netwerk of van het kanaal om hulp; de meeste netwerken hebben een hulpkanaal, zoals #help.",
+        "nick or mask": "nick of masker",
+        "Stop Ignoring {nick}": "{nick} niet meer negeren",
+        "The message goes to the administrators of your Matrix server. They can act on it.":
+            "Het bericht gaat naar de beheerders van je Matrix-server. Zij kunnen er iets aan doen.",
+        "Why (optional)": "Waarom (niet verplicht)",
+        "You no longer see what they say, here or in the comic.":
+            "Je ziet niet meer wat diegene zegt, hier en in de strip.",
         "Host": "Server",
         "Its settings, passwords and keys on this device go away.":
             "De instellingen, wachtwoorden en sleutels ervan op dit apparaat verdwijnen.",
