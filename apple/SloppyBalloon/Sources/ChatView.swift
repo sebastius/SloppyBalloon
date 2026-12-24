@@ -10,6 +10,7 @@ struct ChatView: View {
     @State private var editingLine: Line?
     @State private var showingMembers = false
     @State private var reporting: Line?
+    @State private var picked: Picked?
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -41,7 +42,8 @@ struct ChatView: View {
                     .padding(.top, 4)
             }
             InputBar(
-                text: $text, replyTo: $replyTo, editingLine: $editingLine, typing: $typing,
+                text: $text, replyTo: $replyTo, editingLine: $editingLine, picked: $picked,
+                canAttach: buf?.info.kind != .server, typing: $typing,
                 placeholder: buf?.info.kind == .server ? tr("Type a command…") : trf("Message {name}", ["name": buf?.name ?? ""]),
                 send: send)
         }
@@ -66,9 +68,23 @@ struct ChatView: View {
             }
         }
         .sheet(isPresented: $showingMembers) { MembersView(buffer: buffer) }
+        .sheet(item: $picked) { f in
+            UploadOffer(buffer: buffer, file: f) { url in text = text.isEmpty ? url : text + " " + url }
+        }
         .sheet(item: Binding(get: { reporting.map(Reported.init) }, set: { reporting = $0?.line })) { r in
             ReportSheet(buffer: buffer, line: r.line)
         }
+        #if DEBUG
+            // for screenshots in the simulator: -offer 1 asks to send a picture
+            .onAppear {
+                if UserDefaults.standard.bool(forKey: "offer"),
+                    let url = Bundle.main.url(forResource: "art/backgrounds/clouds", withExtension: "png"),
+                    let data = try? Data(contentsOf: url)
+                {
+                    picked = Picked(name: "clouds.png", mime: "image/png", data: data)
+                }
+            }
+        #endif
         .onChange(of: text) { old, new in
             if old.isEmpty != new.isEmpty, !new.hasPrefix("/") { model.typed(buffer, !new.isEmpty) }
         }
@@ -120,6 +136,8 @@ struct InputBar: View {
     @Binding var text: String
     @Binding var replyTo: Line?
     @Binding var editingLine: Line?
+    @Binding var picked: Picked?
+    let canAttach: Bool
     var typing: FocusState<Bool>.Binding
     let placeholder: String
     let send: () -> Void
@@ -143,6 +161,9 @@ struct InputBar: View {
                 .padding(.horizontal)
             }
             HStack(alignment: .bottom) {
+                if canAttach {
+                    AttachButton(picked: $picked).padding(.bottom, 6)
+                }
                 TextField(placeholder, text: $text, axis: .vertical)
                     .lineLimit(1...5)
                     .textFieldStyle(.roundedBorder)

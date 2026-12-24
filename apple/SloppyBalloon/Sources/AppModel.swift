@@ -475,6 +475,8 @@ final class AppModel {
             if let got = cast.setLook(nick: nick, name: character) {
                 for c in comics.values { c.comic.relook(nick: nick, look: got) }
             }
+        case .fileSent(_, let name, let error) where !error.isEmpty:
+            alert = trf("Sending {name} failed: {e}", ["name": name, "e": error])
         case .ignored(let users):
             if matrixIgnored[id] != users {
                 matrixIgnored[id] = users

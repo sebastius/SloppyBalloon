@@ -33,6 +33,10 @@ extension AppModel {
     /// Ask once whether the app may notify (when there is something to notify about).
     func askToNotify() {
         guard bool("notifications") || bool("notify_queries") else { return }
+        #if DEBUG
+            // not over the screenshots made with launch options
+            if UserDefaults.standard.string(forKey: "show") != nil { return }
+        #endif
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
