@@ -290,6 +290,8 @@ struct FieldStyle: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, macOS 26, *) {
             content
+                // the glass is the field's frame (the Mac would draw one of its own too)
+                .textFieldStyle(.plain)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 20))

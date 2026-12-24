@@ -23,6 +23,16 @@ outlines, so it stays sharp at any size and on HiDPI screens.
 | ![Comic view](docs/screenshot-comic-light.png) | ![Text view](docs/screenshot-text-light.png) |
 | ![Comic view, dark](docs/screenshot-comic-dark.png) | ![Text view, dark](docs/screenshot-text-dark.png) |
 
+On the iPhone and the Mac (in `apple/`, on the same core):
+
+| iPhone: comic | iPhone: dark | iPhone: text | iPhone: channels |
+|---|---|---|---|
+| ![iPhone, comic view](docs/screenshot-iphone-comic.png) | ![iPhone, comic view, dark](docs/screenshot-iphone-comic-dark.png) | ![iPhone, text view](docs/screenshot-iphone-text.png) | ![iPhone, the channels over the comic](docs/screenshot-iphone-channels.png) |
+
+| Mac: comic | Mac: text |
+|---|---|
+| ![Mac, comic view](docs/screenshot-mac-comic.png) | ![Mac, text view](docs/screenshot-mac-text.png) |
+
 ## Features
 
 **IRC**
