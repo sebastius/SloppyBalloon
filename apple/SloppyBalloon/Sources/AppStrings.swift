@@ -9,6 +9,18 @@ enum AppStrings {
         "{device} wants to verify this device.": "{device} wil dit apparaat verifiëren.",
         "{nick} is typing…": "{nick} typt…",
         "{name}: more": "{name}: meer",
+        "Leave": "Verlaten",
+        "Ignored People…": "Genegeerde mensen…",
+        "Show the List": "Lijst tonen",
+        "Stop Ignoring Someone…": "Iemand niet meer negeren…",
+        "The Lounge keeps this list on its server, for all your devices. It shows the list in the network's window.": "The Lounge houdt deze lijst bij op zijn server, voor al je apparaten. Hij toont de lijst in het venster van het netwerk.",
+        "Text size": "Tekstgrootte",
+        "Monospace": "Vaste breedte",
+        "Serif": "Schreef",
+        "Rounded": "Afgerond",
+        "The quick brown fox jumps over the lazy dog": "Pa's wijze lynx bezag vroom het fikse aquaduct",
+        "Lettering size: {n}": "Lettergrootte in de strip: {n}",
+        "Topic of {channel}": "Onderwerp van {channel}",
         "A direct connection to an IRC server. On the iPhone it ends when the app goes to the background; use The Lounge to stay connected.":
             "Een rechtstreekse verbinding met een IRC-server. Op de iPhone verbreekt die zodra de app naar de achtergrond gaat; gebruik The Lounge om verbonden te blijven.",
         "A private, encrypted room. Invite people with /invite.":

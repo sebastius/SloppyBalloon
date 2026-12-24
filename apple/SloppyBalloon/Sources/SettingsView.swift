@@ -18,6 +18,17 @@ struct SettingsView: View {
                     toggle("nick_colors", tr("Coloured nicknames"))
                     toggle("mirc_colors", tr("mIRC colours"))
                 }
+                Section(tr("Text")) {
+                    picker("apple_text_font", tr("Font"), TextFont.kinds.map { ($0.0, tr($0.1)) })
+                    Picker(tr("Text size"), selection: Binding(get: { model.double("apple_text_size") }, set: { model.set("apple_text_size", $0) })) {
+                        ForEach(TextFont.sizes, id: \.self) { size in
+                            Text(size == 0 ? tr("System") : "\(Int(size)) pt").tag(size)
+                        }
+                    }
+                    LineRow(
+                        line: Line.sample, words: tr("The quick brown fox jumps over the lazy dog"),
+                        timestamps: false, formatting: false, nickColors: model.bool("nick_colors"), font: model.textFont)
+                }
                 Section(tr("Comic")) {
                     NavigationLink {
                         CharacterPicker()
@@ -28,6 +39,14 @@ struct SettingsView: View {
                         trf("Panels per row: {n}", ["n": "\(Int(model.double("comic_panels_per_row")))"]),
                         value: Binding(get: { model.double("comic_panels_per_row") }, set: { model.set("comic_panels_per_row", Int($0)) }),
                         in: 1...6)
+                    picker("comic_theme", tr("Paper"), ComicPaper.all.map { ($0.key, tr($0.name)) })
+                    picker("comic_dark", tr("Dark comic"), [("system", tr("Follow the system")), ("dark", tr("Always")), ("light", tr("Never"))])
+                    Stepper(
+                        trf("Lettering size: {n}", ["n": String(format: "%.1f", model.comicSize)]),
+                        value: Binding(get: { model.comicSize }, set: { model.set("comic_font_size", $0) }),
+                        in: 8...16, step: 0.5)
+                    picker("default_background", tr("Default background"),
+                           model.art.backgrounds().map { ($0, $0.capitalized) })
                     toggle("name_tags", tr("Name tags"))
                     toggle("extra_rules", tr("Extra mood rules"))
                 }
@@ -49,7 +68,7 @@ struct SettingsView: View {
                         model.previewsChanged()
                     }))
                 }
-                let lists = model.nets.values.filter { model.canListIgnored($0.id) }.sorted { $0.id < $1.id }
+                let lists = model.nets.values.filter { $0.info.server != 0 || model.canListIgnored($0.id) }.sorted { $0.id < $1.id }
                 if !lists.isEmpty {
                     Section(tr("Ignored people")) {
                         ForEach(lists) { n in

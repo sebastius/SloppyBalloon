@@ -87,13 +87,14 @@ extension AppModel {
     func comicPicture(_ buffer: UInt64, cols: Int = 2) -> UIImage? {
         guard let c = comic(buffer), !c.panels.isEmpty else { return nil }
         let side = 600, gap = 24
-        let r = renderer(for: background(buffer))
+        let dark = string("comic_dark") == "dark"
+        let r = renderer(for: background(buffer), dark: dark)
         let rows = (c.panels.count + cols - 1) / cols
         let size = CGSize(width: cols * side + (cols + 1) * gap, height: rows * side + (rows + 1) * gap)
         let f = UIGraphicsImageRendererFormat()
         f.scale = 1
         return UIGraphicsImageRenderer(size: size, format: f).image { ctx in
-            UIColor.white.setFill()
+            UIColor(comicPaper.page(dark: dark)).setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
             for (i, p) in c.panels.enumerated() {
                 let picture = p.kind == "image" ? previews[p.url]?.picture : nil
@@ -150,6 +151,11 @@ struct BufferMenu: View {
                 let muted = model.isMuted(buffer)
                 Button(muted ? tr("Unmute") : tr("Mute"), systemImage: muted ? "bell" : "bell.slash") {
                     model.setMuted(buffer, !muted)
+                }
+                Section {
+                    Button(kind == .channel ? tr("Leave") : tr("Close"), systemImage: "xmark", role: .destructive) {
+                        model.close(buffer)
+                    }
                 }
             }
         } label: {

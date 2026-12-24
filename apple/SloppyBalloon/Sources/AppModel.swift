@@ -61,6 +61,9 @@ final class AppModel {
     let cast: Cast
 
     var nets: [UInt64: Net] = [:]
+    /// counts the changes to the settings (the core's settings are not observed by SwiftUI)
+    var settingsChanged = 0
+    var showingSettings = false
     /// per account: what it is doing, or what went wrong (shown while it has no networks)
     var accountState: [String: (text: String, error: Bool)] = [:]
     var bufs: [UInt64: Buf] = [:]
@@ -136,7 +139,9 @@ final class AppModel {
     }
 
     func value(_ key: String) -> Any? {
-        try? JSONSerialization.jsonObject(with: Data(settings.get(key: key).utf8), options: .fragmentsAllowed)
+        // read here, so a view that shows a setting is drawn again when it changes
+        _ = settingsChanged
+        return try? JSONSerialization.jsonObject(with: Data(settings.get(key: key).utf8), options: .fragmentsAllowed)
     }
 
     func string(_ key: String) -> String { value(key) as? String ?? "" }
@@ -147,7 +152,10 @@ final class AppModel {
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed),
             let text = String(data: data, encoding: .utf8)
         else { return }
-        if (try? settings.set(key: key, value: text)) == true { save() }
+        if (try? settings.set(key: key, value: text)) == true {
+            settingsChanged += 1
+            save()
+        }
     }
 
     func save() {
@@ -662,17 +670,23 @@ final class AppModel {
 
     var comicRenderer: ComicRenderer { renderer(for: art.defaultBackground()) }
 
-    /// The renderer for a background, one each.
-    func renderer(for background: String) -> ComicRenderer {
-        if let r = renderers[background] { return r }
+    /// What a comic panel looks like, besides its background: a panel is drawn again when it
+    /// changes.
+    func comicStyle(dark: Bool) -> String {
+        "\(comicFont)|\(comicSize)|\(comicPaper.key)|\(dark)|\(bool("name_tags"))"
+    }
+
+    /// The renderer for a background and the comic's style, one each.
+    func renderer(for background: String, dark: Bool = false) -> ComicRenderer {
+        let key = "\(background)|\(comicStyle(dark: dark))"
+        if let r = renderers[key] { return r }
         let r = ComicRenderer(
-            art: art, font: comicFont, size: comicSize,
-            theme: ComicTheme(ink: [0, 0, 0], paper: [1, 1, 1], tag: [0.35, 0.35, 0.35], invert: false),
+            art: art, font: comicFont, size: comicSize, theme: comicPaper.theme(dark: dark),
             background: background, nameTags: bool("name_tags"),
             words: ComicWords(
                 starring: tr("Starring"), shares: tr("{nick} shares:"), loading: tr("Loading picture…"),
                 noPicture: tr("No picture")))
-        renderers[background] = r
+        renderers[key] = r
         return r
     }
 

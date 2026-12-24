@@ -5,6 +5,8 @@ import SwiftUI
 @main
 struct SloppyBalloonApp: App {
     @State private var model = AppModel()
+
+    init() { TextFont.register() }
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -22,14 +24,13 @@ struct SloppyBalloonApp: App {
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @State private var addingNetwork = false
-    @State private var showingSettings = false
     @State private var enteringKey: String?
     @State private var key = ""
 
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            BufferList(addingNetwork: $addingNetwork, showingSettings: $showingSettings)
+            BufferList(addingNetwork: $addingNetwork, showingSettings: $model.showingSettings)
         } detail: {
             if let b = model.selected, model.bufs[b] != nil {
                 ChatView(buffer: b).id(b)
@@ -46,7 +47,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $addingNetwork) { NetworkForm(configId: nil) }
-        .sheet(isPresented: $showingSettings) { SettingsView() }
+        .sheet(isPresented: $model.showingSettings) { SettingsView() }
         .sheet(item: $model.verification) { v in VerificationView(verification: v) }
         .sheet(item: Binding(get: { model.whois.map(WhoisItem.init) }, set: { model.whois = $0?.info })) { w in
             WhoisView(info: w.info)
@@ -94,7 +95,7 @@ struct ContentView: View {
                 // for screenshots in the simulator: -show settings | characters | none
                 switch UserDefaults.standard.string(forKey: "show") {
                 case "settings":
-                    showingSettings = true
+                    model.showingSettings = true
                     return
                 case "none": return
                 default: break

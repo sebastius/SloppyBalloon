@@ -5,11 +5,14 @@ import SwiftUI
 
 struct ComicView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     let comic: ComicBuf
     @Binding var reporting: Line?
 
     /// Comic Chat: MINUNITPANELWIDTH, 2.3 inch
     static let minPanel: CGFloat = 170
+    /// the smallest a panel gets when the user asks for more of them in a row
+    static let smallestPanel: CGFloat = 90
     static let gap: CGFloat = 8
 
     var body: some View {
@@ -34,24 +37,28 @@ struct ComicView: View {
                         .padding(Self.gap)
                     }
                     .defaultScrollAnchor(.bottom)
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of: comic.panels.last?.seq) { _, last in
                         if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
                     }
                 }
             }
         }
-        .background(Color(white: 0.92))
+        .background(model.comicPaper.page(dark: model.comicDark(scheme)))
     }
 
     private func columns(_ width: CGFloat) -> Int {
         let fit = max(1, Int((width - Self.gap) / (Self.minPanel + Self.gap)))
         let want = Int(model.double("comic_panels_per_row"))
-        return want > 0 ? min(fit, max(want, width > 600 ? want : 1)) : fit
+        guard want > 0 else { return fit }
+        // as many as asked, as long as a panel stays readable
+        return max(1, min(want, Int((width - Self.gap) / (Self.smallestPanel + Self.gap))))
     }
 }
 
 struct PanelView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var scale
     @Environment(\.openURL) private var openURL
     let panel: Panel
@@ -69,7 +76,7 @@ struct PanelView: View {
                     .resizable()
                     .interpolation(.high)
             } else {
-                Rectangle().fill(.white)
+                Rectangle().fill(model.comicPaper.paperColor(dark: dark))
             }
         }
         .frame(width: side, height: side)
@@ -85,12 +92,12 @@ struct PanelView: View {
         }
         .accessibilityElement()
         .accessibilityLabel(words)
-        .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))/\(pictureState)/\(restyled)") { await draw() }
+        .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))/\(pictureState)/\(restyled)/\(model.comicStyle(dark: dark))") { await draw() }
     }
 
     private func draw() async {
         let px = UInt32(max(1, side * scale))
-        let renderer = model.renderer(for: model.background(buffer))
+        let renderer = model.renderer(for: model.background(buffer), dark: dark)
         let p = panel
         let picture = panel.kind == "image" ? model.preview(panel.url)?.picture : nil
         let loading = panel.kind == "image" && model.previewPending(panel.url)
@@ -123,6 +130,8 @@ struct PanelView: View {
             openURL(url)
         }
     }
+
+    private var dark: Bool { model.comicDark(scheme) }
 
     /// An image panel draws again when its picture comes.
     private var pictureState: String {

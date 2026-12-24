@@ -78,7 +78,10 @@ struct AttachButton: View {
             Button(tr("Photo or Video…"), systemImage: "photo") { choosingPhoto = true }
             Button(tr("File…"), systemImage: "doc") { choosingFile = true }
         } label: {
-            Image(systemName: "paperclip").font(.title3)
+            Image(systemName: "paperclip")
+                .font(.title3)
+                .frame(width: 40, height: 40)
+                .modifier(Glass(shape: Circle()))
         }
         .accessibilityLabel(tr("Send a File"))
         .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .any(of: [.images, .videos]))

@@ -12,6 +12,7 @@ struct BufferList: View {
     @State private var findingRooms: String?
     @State private var showingMentions = false
     @State private var listingChannels: UInt64?
+    @State private var ignoring: UInt64?
 
     var body: some View {
         @Bindable var model = model
@@ -26,7 +27,12 @@ struct BufferList: View {
                                 .tag(buf.id)
                                 .contextMenu {
                                     if buf.info.kind != .server {
-                                        Button(tr("Close"), systemImage: "xmark", role: .destructive) { model.close(buf.id) }
+                                        Button(closeWords(buf), systemImage: "xmark", role: .destructive) { model.close(buf.id) }
+                                    }
+                                }
+                                .swipeActions {
+                                    if buf.info.kind != .server {
+                                        Button(closeWords(buf), systemImage: "xmark", role: .destructive) { model.close(buf.id) }
                                     }
                                 }
                         }
@@ -87,6 +93,12 @@ struct BufferList: View {
         .sheet(item: Binding(get: { listingChannels.map { Ident(id: "\($0)") } }, set: { listingChannels = $0.flatMap { UInt64($0.id) } })) { n in
             ChannelList(network: UInt64(n.id) ?? 0)
         }
+        .sheet(item: Binding(get: { ignoring.map { Ident(id: "\($0)") } }, set: { ignoring = $0.flatMap { UInt64($0.id) } })) { n in
+            NavigationStack {
+                IgnoredList(network: UInt64(n.id) ?? 0)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Done")) { ignoring = nil } } }
+            }
+        }
         .sheet(item: Binding(get: { editing.map(Ident.init) }, set: { editing = $0?.id })) { e in
             NetworkForm(configId: e.id)
         }
@@ -112,6 +124,11 @@ struct BufferList: View {
             let name = c["name"] as? String ?? ""
             return (id, name.isEmpty ? (c["url"] as? String ?? c["host"] as? String ?? id) : name)
         }
+    }
+
+    /// A channel is left, a conversation or room closed.
+    private func closeWords(_ buf: Buf) -> String {
+        buf.info.kind == .channel ? tr("Leave") : tr("Close")
     }
 
     private var sortedNets: [Net] {
@@ -165,6 +182,9 @@ struct BufferList: View {
         }
         if let network, model.canListChannels(network) {
             Button(tr("Channels…"), systemImage: "list.bullet") { listingChannels = network }
+        }
+        if let network {
+            Button(tr("Ignored People…"), systemImage: "speaker.slash") { ignoring = network }
         }
         Button(tr("Remove Network…"), systemImage: "trash", role: .destructive) { removing = configId }
     }

@@ -17,6 +17,10 @@ targets:
       - path: ../../data/art
         type: folder
         buildPhase: resources
+      - path: ../../data/fonts
+        type: folder
+        buildPhase: resources
+      - Assets.xcassets
     dependencies:
       - package: BalloonCore
     settings:
@@ -36,3 +40,4 @@ targets:
         # the core is built for Apple silicon only (tools/build-apple.sh)
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
         CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

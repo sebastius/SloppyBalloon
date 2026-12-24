@@ -15,7 +15,6 @@ struct ChatView: View {
     @State private var query = ""
     @State private var sharing: SharedPicture?
     @State private var editingTopic = false
-    @State private var newTopic = ""
     @State private var showingBans = false
     @FocusState private var typing: Bool
 
@@ -58,36 +57,54 @@ struct ChatView: View {
                 .padding(.vertical, 6)
                 Divider()
             }
-            if showsComic, !searching, let comic = model.comic(buffer) {
-                ComicView(comic: comic, reporting: $reporting)
-            } else {
-                LinesView(
-                    buffer: buffer, replyTo: $replyTo, editingLine: $editingLine, reporting: $reporting,
-                    query: searching ? query : "", startEditing: startEditing)
+            Group {
+                if showsComic, !searching, let comic = model.comic(buffer) {
+                    ComicView(comic: comic, reporting: $reporting)
+                } else {
+                    LinesView(
+                        buffer: buffer, replyTo: $replyTo, editingLine: $editingLine, reporting: $reporting,
+                        query: searching ? query : "", startEditing: startEditing)
+                }
             }
-            if let nicks = model.typing[buffer], !nicks.isEmpty {
-                Text(typingWords(nicks))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.top, 4)
+            // a tap in the conversation puts the keyboard away
+            .simultaneousGesture(TapGesture().onEnded { typing = false })
+            // the lines go on under the bar to type in, which floats over them
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    if let nicks = model.typing[buffer], !nicks.isEmpty {
+                        Text(typingWords(nicks))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3)
+                            .modifier(Glass(shape: Capsule()))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal)
+                            .padding(.top, 4)
+                    }
+                    InputBar(
+                        text: $text, replyTo: $replyTo, editingLine: $editingLine, picked: $picked,
+                        canAttach: buf?.info.kind != .server, typing: $typing,
+                        placeholder: buf?.info.kind == .server ? tr("Type a command…") : trf("Message {name}", ["name": buf?.name ?? ""]),
+                        send: send)
+                }
             }
-            InputBar(
-                text: $text, replyTo: $replyTo, editingLine: $editingLine, picked: $picked,
-                canAttach: buf?.info.kind != .server, typing: $typing,
-                placeholder: buf?.info.kind == .server ? tr("Type a command…") : trf("Message {name}", ["name": buf?.name ?? ""]),
-                send: send)
         }
         .navigationTitle(buf?.info.kind == .server ? (model.nets[buf?.info.network ?? 0]?.info.name ?? "") : (buf?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if buf?.info.kind != .server, model.comic(buffer) != nil {
                 ToolbarItem(placement: .topBarTrailing) {
+                    // the comic's balloon and the text's lines, as on Linux: the one you go to
                     Button {
-                        model.setShowsComic(buffer, !showsComic)
+                        withAnimation { model.setShowsComic(buffer, !showsComic) }
                     } label: {
-                        Image(systemName: showsComic ? "text.alignleft" : "rectangle.split.2x2")
+                        Image(showsComic ? "TextMode" : "ComicMode")
+                            .renderingMode(.template)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 20, height: 20)
+                            .contentTransition(.symbolEffect(.replace))
                     }
                     .accessibilityLabel(showsComic ? tr("Show as Text") : tr("Show as Comic"))
                 }
@@ -106,12 +123,11 @@ struct ChatView: View {
         }
         .sheet(item: $sharing) { s in ShareSheet(items: [s.image]) }
         .sheet(isPresented: $showingBans) { BansView(buffer: buffer) }
-        .alert(tr("Change topic…"), isPresented: $editingTopic) {
-            TextField(tr("Topic"), text: $newTopic)
-            Button(tr("Save")) { model.input(buffer, "/topic \(newTopic)") }
-            Button(tr("Cancel"), role: .cancel) {}
+        .sheet(isPresented: $editingTopic) {
+            TopicEditor(name: buf?.name ?? "", topic: strip(text: buf?.info.topic ?? "")) { t in
+                model.input(buffer, "/topic \(t)")
+            }
         }
-        .onChange(of: editingTopic) { _, on in if on { newTopic = strip(text: buf?.info.topic ?? "") } }
         .sheet(isPresented: $showingMembers) { MembersView(buffer: buffer) }
         .sheet(item: $picked) { f in
             UploadOffer(buffer: buffer, file: f) { url in text = text.isEmpty ? url : text + " " + url }
@@ -207,24 +223,115 @@ struct InputBar: View {
             }
             HStack(alignment: .bottom) {
                 if canAttach {
-                    AttachButton(picked: $picked).padding(.bottom, 6)
+                    AttachButton(picked: $picked)
                 }
                 TextField(placeholder, text: $text, axis: .vertical)
                     .lineLimit(1...5)
-                    .textFieldStyle(.roundedBorder)
+                    .modifier(FieldStyle())
                     .focused(typing)
                     .submitLabel(.send)
                     .onSubmit(send)
                     .autocorrectionDisabled(text.hasPrefix("/"))
                     .textInputAutocapitalization(text.hasPrefix("/") ? .never : .sentences)
-                Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                SendButton(action: send)
                     .disabled(text.isEmpty)
                     .accessibilityLabel(tr("Send"))
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
-        .background(.bar)
+        .modifier(BarBackground())
+    }
+}
+
+struct SendButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        if #available(iOS 26, *) {
+            Button(action: action) {
+                Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 26, height: 26)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+        } else {
+            Button(action: action) { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+        }
+    }
+}
+
+/// The line to type in: a capsule of glass (iOS 26), else a rounded field.
+struct FieldStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 20))
+        } else {
+            content.textFieldStyle(.roundedBorder)
+        }
+    }
+}
+
+/// Liquid Glass where the system has it (iOS 26), else the bar's material.
+struct Glass<S: Shape>: ViewModifier {
+    let shape: S
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(.bar, in: shape)
+        }
+    }
+}
+
+struct BarBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            // the controls float on glass over the conversation
+            content
+        } else {
+            content.background(.bar)
+        }
+    }
+}
+
+/// Change a channel's topic: room for a long one.
+struct TopicEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let name: String
+    @State var topic: String
+    let save: (String) -> Void
+    @FocusState private var focused: Bool
+
+    init(name: String, topic: String, save: @escaping (String) -> Void) {
+        self.name = name
+        _topic = State(initialValue: topic)
+        self.save = save
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField(tr("Topic"), text: $topic, axis: .vertical)
+                    .lineLimit(4...12)
+                    .focused($focused)
+            }
+            .navigationTitle(trf("Topic of {channel}", ["channel": name]))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("Save")) {
+                        save(topic.replacingOccurrences(of: "\n", with: " "))
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -258,7 +365,8 @@ struct LinesView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             LineRow(
                                 line: s.line, words: s.words, timestamps: model.bool("show_timestamps"),
-                                formatting: model.bool("mirc_colors"), nickColors: model.bool("nick_colors"))
+                                formatting: model.bool("mirc_colors"), nickColors: model.bool("nick_colors"),
+                                font: model.textFont)
                                 .contextMenu { menu(s.line) }
                             LinePreviews(buffer: buffer, line: s.line)
                         }
@@ -269,6 +377,7 @@ struct LinesView: View {
                 .padding(.vertical, 6)
             }
             .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: lines.last?.line.id) { _, last in
                 if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
             }
@@ -328,6 +437,7 @@ struct LineRow: View {
     /// IRC's colours, bold, italic... shown (else taken out)
     var formatting = true
     var nickColors = true
+    var font = Font.body
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -344,6 +454,7 @@ struct LineRow: View {
                         .foregroundStyle(.tertiary)
                 }
                 Text(attributed)
+                    .font(font)
                     .textSelection(.enabled)
                     .foregroundStyle(color)
             }
@@ -376,13 +487,13 @@ struct LineRow: View {
     }
 
     /// IRC's formatting codes as styles (the core reads them).
-    static func formatted(_ text: String) -> AttributedString {
+    static func formatted(_ text: String, font base: Font = .body) -> AttributedString {
         var out = AttributedString()
         for span in formatSpans(text: text) {
             var a = AttributedString(span.text)
             let st = span.style
-            var font = Font.body
-            if st.mono { font = .body.monospaced() }
+            var font = base
+            if st.mono { font = font.monospaced() }
             if st.bold { font = font.bold() }
             if st.italic { font = font.italic() }
             if st.bold || st.italic || st.mono { a.font = font }
@@ -409,11 +520,11 @@ struct LineRow: View {
             }
         }
         var s = AttributedString(who)
-        s.font = .body.weight(.semibold)
+        s.font = font.weight(.semibold)
         if nickColors, !line.own, let c = Color(hex: NickColors.color(line.nick, dark: scheme == .dark)) {
             s.foregroundColor = c
         }
-        s += formatting ? Self.formatted(words) : AttributedString(strip(text: words))
+        s += formatting ? Self.formatted(words, font: font) : AttributedString(strip(text: words))
         if line.edited { s += AttributedString(" " + tr("(edited)")) }
         if let d = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let plain = String(s.characters)

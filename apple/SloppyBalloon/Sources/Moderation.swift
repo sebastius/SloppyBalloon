@@ -82,14 +82,29 @@ struct ReportSheet: View {
 struct IgnoredList: View {
     @Environment(AppModel.self) private var model
     let network: UInt64
+    @Environment(\.dismiss) private var dismiss
     @State private var adding = false
+    @State private var freeing = false
     @State private var who = ""
 
     var body: some View {
         let list = model.ignoredList(network)
         let server = model.nets[network]?.info.server ?? 0
         List {
-            if list.isEmpty {
+            if isLounge {
+                // The Lounge keeps the list itself: it shows it in the network's window
+                Section {
+                    Button(tr("Show the List"), systemImage: "list.bullet") {
+                        model.input(server, "/ignorelist")
+                        model.selected = server
+                        model.showingSettings = false
+                        dismiss()
+                    }
+                    Button(tr("Stop Ignoring Someone…"), systemImage: "speaker.wave.2") { freeing = true }
+                } footer: {
+                    Text(tr("The Lounge keeps this list on its server, for all your devices. It shows the list in the network's window."))
+                }
+            } else if list.isEmpty {
                 Text(tr("Nobody is ignored")).foregroundStyle(.secondary)
             }
             ForEach(list, id: \.self) { w in
@@ -114,6 +129,21 @@ struct IgnoredList: View {
             }
             Button(tr("Cancel"), role: .cancel) { who = "" }
         }
+        .alert(tr("Stop Ignoring Someone…"), isPresented: $freeing) {
+            TextField(tr("nick or mask"), text: $who)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button(tr("Stop ignoring")) {
+                let w = who.trimmingCharacters(in: .whitespaces)
+                if !w.isEmpty { model.ignore(server, w, false) }
+                who = ""
+            }
+            Button(tr("Cancel"), role: .cancel) { who = "" }
+        }
+    }
+
+    private var isLounge: Bool {
+        if case .lounge = model.backend(ofNetwork: network)?.1 { return true }
+        return false
     }
 
     private var isMatrix: Bool {
