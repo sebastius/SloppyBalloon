@@ -70,7 +70,7 @@ struct ContentView: View {
                             if g.translation.width > 50 { withAnimation(.snappy) { showingList = true } }
                         })
                 }
-                .drawer($showingList, edge: .leading) {
+                .drawer($showingList, edge: .leading, width: 310) {
                     BufferList(addingNetwork: $addingNetwork, showingSettings: $model.showingSettings) {
                         withAnimation(.snappy) { showingList = false }
                     }
@@ -129,6 +129,8 @@ struct ContentView: View {
         }
         .onAppear {
             #if DEBUG
+                // -open a channel: the panel of channels closed
+                if UserDefaults.standard.string(forKey: "open") != nil { showingList = false }
                 // for screenshots in the simulator: -show settings | characters | none
                 switch UserDefaults.standard.string(forKey: "show") {
                 case "settings":

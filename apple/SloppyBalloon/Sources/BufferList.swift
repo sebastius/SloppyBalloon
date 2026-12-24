@@ -20,7 +20,7 @@ struct BufferList: View {
         if close != nil {
             VStack(spacing: 0) {
                 DrawerHeader(title: tr("Sloppy Balloon")) { actions }
-                list.scrollContentBackground(.hidden).listStyle(.sidebar)
+                list.scrollContentBackground(.hidden).listStyle(.plain).environment(\.defaultMinListRowHeight, 40)
             }
         } else {
             list
@@ -173,9 +173,11 @@ struct BufferList: View {
                 BufferRow(buf: buf, server: buf.info.kind == .server).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .listRowSeparator(.hidden)
             .listRowBackground(
-                model.selected == buf.id
-                    ? RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.22)) : nil)
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(model.selected == buf.id ? Color.accentColor.opacity(0.22) : .clear)
+                    .padding(.horizontal, 8))
         } else {
             BufferRow(buf: buf, server: buf.info.kind == .server).tag(buf.id)
         }

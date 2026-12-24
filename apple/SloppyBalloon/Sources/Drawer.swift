@@ -15,6 +15,8 @@ struct Drawer<D: View>: ViewModifier {
     let edge: HorizontalEdge
     let width: CGFloat
     let panel: () -> D
+    /// how far the panel is pulled out of sight now, while a finger moves it
+    @State private var pulled: CGFloat = 0
 
     private var sign: CGFloat { edge == .leading ? -1 : 1 }
     private var side: Alignment { edge == .leading ? .leading : .trailing }
@@ -35,10 +37,26 @@ struct Drawer<D: View>: ViewModifier {
                             .frame(maxHeight: .infinity)
                             .modifier(Glass(shape: RoundedRectangle(cornerRadius: 32, style: .continuous)))
                             .padding(8)
-                            .gesture(
-                                DragGesture(minimumDistance: 20).onEnded { g in
-                                    if g.translation.width * sign > 60 { close() }
-                                })
+                            .offset(x: pulled)
+                            // alongside the list's own scrolling: a sideways swipe moves the
+                            // panel with the finger, far enough and it goes
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 12)
+                                    .onChanged { g in
+                                        let dx = g.translation.width, dy = g.translation.height
+                                        guard abs(dx) > abs(dy) else { return }
+                                        // only out of sight, not further in
+                                        pulled = sign < 0 ? min(0, dx) : max(0, dx)
+                                    }
+                                    .onEnded { g in
+                                        let gone = g.translation.width * sign > w / 3
+                                            || g.predictedEndTranslation.width * sign > w / 2
+                                        if gone && abs(g.translation.width) > abs(g.translation.height) {
+                                            close()
+                                        } else {
+                                            withAnimation(.snappy) { pulled = 0 }
+                                        }
+                                    })
                             .transition(.move(edge: edge == .leading ? .leading : .trailing).combined(with: .opacity))
                     }
                 }
@@ -48,7 +66,10 @@ struct Drawer<D: View>: ViewModifier {
     }
 
     private func close() {
-        withAnimation(.snappy) { shown = false }
+        withAnimation(.snappy) {
+            shown = false
+            pulled = 0
+        }
     }
 }
 
