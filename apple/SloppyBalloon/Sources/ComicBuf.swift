@@ -46,6 +46,8 @@ final class ComicBuf {
     var panels: [Panel] = []
     /// goes up when the panels are to be drawn anew (another background)
     var restyled = 0
+    /// counts the times the strip was drawn anew from the lines (older ones came, say)
+    var replays = 0
     /// the panels on the screen now (their seq), and in how many columns: what "save as a
     /// picture" saves
     @ObservationIgnored var onScreen: Set<UInt64> = []
@@ -63,6 +65,7 @@ final class ComicBuf {
 
     /// The comic made again from the buffer's lines.
     func replay(_ model: AppModel) {
+        replays += 1
         comic.clear()
         _ = heard.take()
         panels = []

@@ -8,6 +8,10 @@ struct ComicView: View {
     @Environment(\.colorScheme) private var scheme
     let comic: ComicBuf
     @Binding var reporting: Line?
+    /// how many panels there were when older messages were asked for
+    @State private var loadingFrom: Int?
+    /// the newest panel is in sight (else the user is reading back)
+    @State private var atEnd = true
 
     /// Comic Chat: MINUNITPANELWIDTH, 2.3 inch
     static let minPanel: CGFloat = 170
@@ -27,24 +31,65 @@ struct ComicView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVGrid(
-                            columns: Array(repeating: GridItem(.fixed(side), spacing: Self.gap), count: cols),
-                            spacing: Self.gap
-                        ) {
-                            ForEach(comic.panels, id: \.seq) { p in
-                                PanelView(panel: p, side: side, buffer: comic.buffer, restyled: comic.restyled, reporting: $reporting)
-                                    .id(p.seq)
-                                    .modifier(OnScreen { on in
-                                        if on { comic.onScreen.insert(p.seq) } else { comic.onScreen.remove(p.seq) }
-                                    })
+                        LazyVStack(spacing: 0) {
+                            if model.hasHistory(comic.buffer) {
+                                // at the top: older messages (as on Linux)
+                                Color.clear.frame(height: 1)
+                                    .onAppear {
+                                        loadingFrom = comic.panels.count
+                                        model.more(comic.buffer)
+                                    }
+                                    .id(LinesView.top)
                             }
+                            LazyVGrid(
+                                columns: Array(repeating: GridItem(.fixed(side), spacing: Self.gap), count: cols),
+                                spacing: Self.gap
+                            ) {
+                                ForEach(comic.panels, id: \.seq) { p in
+                                    PanelView(panel: p, side: side, buffer: comic.buffer, restyled: comic.restyled, reporting: $reporting)
+                                        .id(p.seq)
+                                        .modifier(OnScreen { on in
+                                            if on { comic.onScreen.insert(p.seq) } else { comic.onScreen.remove(p.seq) }
+                                        })
+                                }
+                            }
+                            .padding(Self.gap)
+                            // whether the end is in sight: only then do new panels take the view along
+                            Color.clear.frame(height: 1)
+                                .onAppear { atEnd = true }
+                                .onDisappear { atEnd = false }
                         }
-                        .padding(Self.gap)
                     }
                     .defaultScrollAnchor(.bottom)
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: comic.panels.last?.seq) { _, last in
-                        if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
+                    #if DEBUG
+                        // -top: scrolled to the top, as by hand (to try loading older messages)
+                        .task {
+                            guard UserDefaults.standard.bool(forKey: "top") else { return }
+                            try? await Task.sleep(for: .seconds(3))
+                            proxy.scrollTo(LinesView.top, anchor: .top)
+                        }
+                    #endif
+                    .onChange(of: "\(comic.replays)/\(comic.panels.count)/\(comic.panels.last?.seq ?? 0)") { was, _ in
+                        let panels = comic.panels
+                        let anew = !was.hasPrefix("\(comic.replays)/")
+                        if anew, let n = loadingFrom {
+                            // the older panels came above (the strip is drawn anew): what was at
+                            // the top stays in sight
+                            loadingFrom = nil
+                            if panels.count > n {
+                                let top = panels[panels.count - n].seq
+                                // again once the new panels are measured (a lazy grid guesses)
+                                Task {
+                                    for wait in [0, 100, 250] {
+                                        try? await Task.sleep(for: .milliseconds(wait))
+                                        proxy.scrollTo(top, anchor: .top)
+                                    }
+                                }
+                            }
+                        } else if let last = panels.last, atEnd {
+                            withAnimation { proxy.scrollTo(last.seq, anchor: .bottom) }
+                        }
                     }
                 }
             }
