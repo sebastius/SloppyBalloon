@@ -213,6 +213,11 @@ The art in `data/art` was made with `tools/vectorize_art.py` from the PNG files 
 cyd-comicchat (which come from Microsoft's original `.avb`/`.bgb` files); it needs `potrace`
 and Pillow.
 
+## Security
+
+Found a security problem? Please report it privately, not in an issue: see
+[SECURITY.md](SECURITY.md).
+
 ## Licence
 
 Sloppy Balloon is MIT licensed (see `LICENSE`). The Comic Chat art and behaviour come from
