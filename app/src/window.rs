@@ -969,7 +969,7 @@ impl Window {
             let s = step.clone();
             self.search.connect_next_match(move |_| s(false));
             let s = step.clone();
-            self.search_up_down(move |older| s(older));
+            self.search_up_down(s);
             let me = Rc::downgrade(self);
             self.search_bar
                 .connect_search_mode_enabled_notify(move |b| {
