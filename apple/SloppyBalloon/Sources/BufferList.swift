@@ -32,11 +32,33 @@ struct BufferList: View {
                         }
                     } header: {
                         if i == 0 {
-                            NetHeader(net: net).contextMenu { netMenu(net) }
+                            HStack {
+                                NetHeader(net: net)
+                                Spacer()
+                                Menu { netMenu(net.configId, net.id) } label: { Image(systemName: "ellipsis.circle") }
+                                    .accessibilityLabel(trf("{name}: more", ["name": net.info.name]))
+                            }
+                            .contextMenu { netMenu(net.configId, net.id) }
                         } else {
                             Text(groupName(group.0)).font(.footnote).padding(.leading, 12)
                         }
                     }
+                }
+            }
+            // accounts without networks (not logged in yet, or refused): to change or remove them
+            ForEach(lonelyAccounts, id: \.id) { a in
+                Section {
+                    if let st = model.accountState[a.id], !st.text.isEmpty {
+                        Text(st.text).font(.callout).foregroundStyle(st.error ? .red : .secondary)
+                    }
+                } header: {
+                    HStack {
+                        Text(a.name)
+                        Spacer()
+                        Menu { netMenu(a.id, nil) } label: { Image(systemName: "ellipsis.circle") }
+                            .accessibilityLabel(trf("{name}: more", ["name": a.name]))
+                    }
+                    .contextMenu { netMenu(a.id, nil) }
                 }
             }
         }
@@ -80,6 +102,15 @@ struct BufferList: View {
             }
         } message: {
             Text(tr("Its settings, passwords and keys on this device go away."))
+        }
+    }
+
+    private var lonelyAccounts: [(id: String, name: String)] {
+        let used = Set(model.nets.values.map(\.configId))
+        return model.configs.compactMap { c in
+            guard let id = c["id"] as? String, !used.contains(id) else { return nil }
+            let name = c["name"] as? String ?? ""
+            return (id, name.isEmpty ? (c["url"] as? String ?? c["host"] as? String ?? id) : name)
         }
     }
 
@@ -127,15 +158,15 @@ struct BufferList: View {
     }
 
     @ViewBuilder
-    private func netMenu(_ net: Net) -> some View {
-        Button(tr("Edit Network…"), systemImage: "pencil") { editing = net.configId }
-        if model.matrix(net.configId) != nil {
-            Button(tr("Find a Room…"), systemImage: "magnifyingglass") { findingRooms = net.configId }
+    private func netMenu(_ configId: String, _ network: UInt64?) -> some View {
+        Button(tr("Edit Network…"), systemImage: "pencil") { editing = configId }
+        if model.matrix(configId) != nil {
+            Button(tr("Find a Room…"), systemImage: "magnifyingglass") { findingRooms = configId }
         }
-        if model.canListChannels(net.id) {
-            Button(tr("Channels…"), systemImage: "list.bullet") { listingChannels = net.id }
+        if let network, model.canListChannels(network) {
+            Button(tr("Channels…"), systemImage: "list.bullet") { listingChannels = network }
         }
-        Button(tr("Remove Network…"), systemImage: "trash", role: .destructive) { removing = net.configId }
+        Button(tr("Remove Network…"), systemImage: "trash", role: .destructive) { removing = configId }
     }
 }
 

@@ -8,6 +8,7 @@ enum AppStrings {
         "{a} and {b} are typing…": "{a} en {b} typen…",
         "{device} wants to verify this device.": "{device} wil dit apparaat verifiëren.",
         "{nick} is typing…": "{nick} typt…",
+        "{name}: more": "{name}: meer",
         "A direct connection to an IRC server. On the iPhone it ends when the app goes to the background; use The Lounge to stay connected.":
             "Een rechtstreekse verbinding met een IRC-server. Op de iPhone verbreekt die zodra de app naar de achtergrond gaat; gebruik The Lounge om verbonden te blijven.",
         "A private, encrypted room. Invite people with /invite.":

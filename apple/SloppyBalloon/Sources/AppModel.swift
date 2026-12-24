@@ -61,6 +61,8 @@ final class AppModel {
     let cast: Cast
 
     var nets: [UInt64: Net] = [:]
+    /// per account: what it is doing, or what went wrong (shown while it has no networks)
+    var accountState: [String: (text: String, error: Bool)] = [:]
     var bufs: [UInt64: Buf] = [:]
     var lines: [UInt64: [Line]] = [:]
     var typing: [UInt64: [String]] = [:]
@@ -192,6 +194,7 @@ final class AppModel {
 
     func removeNetwork(_ id: String) {
         stopBackend(id)
+        accountState[id] = nil
         set("networks", configs.filter { $0["id"] as? String != id })
         keychain.clearAll(network: id)
         try? FileManager.default.removeItem(at: Self.matrixStore(id))
@@ -547,6 +550,7 @@ final class AppModel {
     }
 
     private func accountStatus(_ id: String, _ text: String, _ error: Bool) {
+        accountState[id] = (text, error)
         for (k, n) in nets where n.configId == id {
             nets[k]?.status = text
             nets[k]?.error = error
