@@ -31,6 +31,13 @@ struct SettingsView: View {
                     toggle("name_tags", tr("Name tags"))
                     toggle("extra_rules", tr("Extra mood rules"))
                 }
+                Section {
+                    toggle("notifications", tr("Notify when someone mentions you"))
+                    toggle("notify_queries", tr("Notify on private messages"))
+                    HighlightWords()
+                } header: {
+                    Text(tr("Notifications"))
+                }
                 Section(tr("Privacy")) {
                     toggle("send_typing", tr("Let others see when I am typing"))
                 }
@@ -288,5 +295,23 @@ struct FindRoom: View {
                 Text(tr("A private, encrypted room. Invite people with /invite."))
             }
         }
+    }
+}
+
+/// Words that count as mentioning you, besides your nick.
+struct HighlightWords: View {
+    @Environment(AppModel.self) private var model
+    @State private var text = ""
+
+    var body: some View {
+        TextField(tr("Extra highlight words (comma separated)"), text: $text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .onAppear { text = (model.value("highlight_words") as? [String] ?? []).joined(separator: ", ") }
+            .onSubmit {
+                let words = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                model.set("highlight_words", words)
+                model.highlightWordsChanged()
+            }
     }
 }

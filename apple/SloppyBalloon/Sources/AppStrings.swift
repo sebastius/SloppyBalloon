@@ -36,6 +36,7 @@ enum AppStrings {
         "Find a Room…": "Kamer zoeken…",
         "Find a Room on {name}…": "Kamer zoeken op {name}…",
         "Homeserver": "Homeserver",
+        "Nobody mentioned you yet": "Nog niemand heeft je genoemd",
         "Ignore {nick}": "{nick} negeren",
         "Ignore {nick} too": "{nick} ook negeren",
         "Ignore someone": "Iemand negeren",

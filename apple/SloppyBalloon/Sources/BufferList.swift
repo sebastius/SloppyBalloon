@@ -10,6 +10,7 @@ struct BufferList: View {
     @State private var editing: String?
     @State private var removing: String?
     @State private var findingRooms: String?
+    @State private var showingMentions = false
 
     var body: some View {
         @Bindable var model = model
@@ -39,6 +40,12 @@ struct BufferList: View {
         }
         .navigationTitle(tr("Sloppy Balloon"))
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { showingMentions = true } label: {
+                    Image(systemName: model.mentionsUnseen > 0 ? "bell.badge" : "bell")
+                }
+                .accessibilityLabel(tr("Mentions"))
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button(tr("Add Network…"), systemImage: "plus") { addingNetwork = true }
@@ -52,6 +59,7 @@ struct BufferList: View {
                 }
             }
         }
+        .sheet(isPresented: $showingMentions) { MentionsView() }
         .sheet(item: Binding(get: { editing.map(Ident.init) }, set: { editing = $0?.id })) { e in
             NetworkForm(configId: e.id)
         }

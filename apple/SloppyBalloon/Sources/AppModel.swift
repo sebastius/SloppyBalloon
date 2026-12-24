@@ -5,6 +5,7 @@ import BalloonCore
 import Foundation
 import Observation
 import SwiftUI
+import UserNotifications
 
 enum Backend {
     case irc(IrcNetwork)
@@ -83,6 +84,10 @@ final class AppModel {
     var alert: String?
     /// the people each Matrix account ignores (user ids), by settings id
     var matrixIgnored: [String: [String]] = [:]
+    var mentions: [Mention] = []
+    var mentionsUnseen = 0
+    var showingMentions = false
+    @ObservationIgnored let notifier = Notifier()
 
     @ObservationIgnored private var backends: [String: Backend] = [:]
     @ObservationIgnored private var comics: [UInt64: ComicBuf] = [:]
@@ -102,6 +107,8 @@ final class AppModel {
         let me = Self.string(settings, "my_character")
         cast = Cast(names: names, selfLook: names.contains(me) ? me : nil)
         session = Session(listener: ToMain { [weak self] e in self?.onModel(e) })
+        notifier.model = self
+        UNUserNotificationCenter.current().delegate = notifier
     }
 
     // ------------------------------------------------------------ settings
@@ -149,6 +156,7 @@ final class AppModel {
         guard !started else { return }
         started = true
         for cfg in configs { startBackend(cfg) }
+        if !configs.isEmpty { askToNotify() }
     }
 
     func addNetwork(_ cfg: [String: Any]) {
@@ -157,6 +165,7 @@ final class AppModel {
         cfg["id"] = id
         set("networks", configs + [cfg])
         if let saved = config(id) { startBackend(saved) }
+        askToNotify()
     }
 
     /// The network changed in the settings: its backend anew.
@@ -171,6 +180,13 @@ final class AppModel {
         set("networks", configs.filter { $0["id"] as? String != id })
         keychain.clearAll(network: id)
         try? FileManager.default.removeItem(at: Self.matrixStore(id))
+    }
+
+    /// Settings the IRC networks use (motd, highlight words): to each of them again.
+    func restartIrcConfigs() {
+        for (id, b) in backends {
+            if case .irc(let n) = b, let cfg = config(id) { n.setConfig(config: ircConfig(cfg)) }
+        }
     }
 
     func backend(ofNetwork network: UInt64) -> (String, Backend)? {
@@ -399,6 +415,7 @@ final class AppModel {
         if list.count > Self.maxLines { list.removeFirst(list.count - Self.maxLines) }
         lines[buffer] = list
         comics[buffer]?.add(line, self)
+        heard(buffer, line)
         if selected != buffer, !line.own, !line.history, isTalk(line), !hides(line, buffer) {
             bufs[buffer]?.unread += 1
             if line.highlight { bufs[buffer]?.highlights += 1 }
@@ -489,6 +506,7 @@ final class AppModel {
     // ------------------------------------------------------------ what the user does
 
     private func opened(_ buffer: UInt64) {
+        clearNotifications(buffer)
         bufs[buffer]?.unread = 0
         bufs[buffer]?.highlights = 0
         if let id = nets[bufs[buffer]?.info.network ?? 0]?.configId {
