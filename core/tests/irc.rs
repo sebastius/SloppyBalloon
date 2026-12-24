@@ -411,6 +411,17 @@ fn typed_commands() {
         "bot1",
         |e| matches!(e, ModelEvent::LineAdded { line, .. } if line.nick == "bot1"),
     );
+    // the channel list: collected, most people first, not shown as lines
+    net.request_channels();
+    assert_eq!(p.until("LIST"), "LIST");
+    p.send(":srv 321 me Channel :Users Name");
+    p.send(":srv 322 me #small 2 :a \x02small\x02 one");
+    p.send(":srv 322 me #big 40 :the big one");
+    p.send(":srv 323 me :End of /LIST");
+    ev.wait("channels", |e| {
+        matches!(e, ModelEvent::Channels { channels, .. }
+            if channels.len() == 2 && channels[0].name == "#big" && channels[1].topic == "a small one")
+    });
     typed("/frobnicate x y");
     assert_eq!(p.line(), "frobnicate x y");
 

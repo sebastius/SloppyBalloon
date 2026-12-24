@@ -1060,6 +1060,10 @@ impl Window {
                     }
                     return;
                 }
+                if a.is_irc(n) {
+                    crate::channels::dialog(a, n);
+                    return;
+                }
                 let a2 = Rc::downgrade(a);
                 dialogs::ask(
                     &w.win,

@@ -954,6 +954,9 @@ impl App {
                 }
             }
             ModelEvent::Whois { network, info } => self.on_whois(network, info),
+            ModelEvent::Channels { network, channels } => {
+                crate::channels::came(network, channels);
+            }
             ModelEvent::Bans { buffer, bans } => {
                 self.bans.borrow_mut().insert(buffer, bans);
                 if let Some(win) = win {

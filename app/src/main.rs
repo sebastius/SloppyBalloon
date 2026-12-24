@@ -4,6 +4,7 @@
 #![allow(clippy::type_complexity)]
 
 mod app;
+mod channels;
 mod comic;
 mod dialogs;
 mod i18n;

@@ -1463,3 +1463,21 @@ msgstr "Je server stuurt niets meer van deze persoon, op al je apparaten: geen b
 
 msgid "What they say, their notices and their invitations do not come in, and what they said before is hidden. A mask like nick!user@host may have * and ?."
 msgstr "Wat ze zeggen, hun notices en hun uitnodigingen komen niet binnen, en wat ze eerder zeiden wordt verborgen. Een masker zoals nick!user@host mag * en ? bevatten."
+
+msgid "Search, or type a channel on {net}"
+msgstr "Zoek, of typ een kanaal op {net}"
+
+msgid "Getting the channel list…"
+msgstr "De kanalenlijst ophalen…"
+
+msgid "No channels found"
+msgstr "Geen kanalen gevonden"
+
+msgid "Press Enter to join the channel you typed"
+msgstr "Druk op Enter om naar het getypte kanaal te gaan"
+
+msgid "People in the channel"
+msgstr "Mensen in het kanaal"
+
+msgid "{n} more: search to find them"
+msgstr "Nog {n}: zoek om ze te vinden"

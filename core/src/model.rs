@@ -217,6 +217,14 @@ pub struct Ban {
     pub time: Option<i64>,
 }
 
+/// A channel in a network's channel list (LIST).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChannelInfo {
+    pub name: String,
+    pub users: u32,
+    pub topic: String,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum NetStatus {
     Disconnected,
@@ -364,6 +372,11 @@ pub enum ModelEvent {
     Bans {
         buffer: u64,
         bans: Vec<Ban>,
+    },
+    /// The network's channels, as request_channels asked (most people first).
+    Channels {
+        network: u64,
+        channels: Vec<ChannelInfo>,
     },
     /// The server welcomed us: the app may send its own commands now ("perform").
     Welcome {
