@@ -1,14 +1,118 @@
+using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
-using uniffi.balloon_core;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using SloppyBalloon.Model;
+using Windows.System;
 
 namespace SloppyBalloon;
 
 public sealed partial class MainWindow : Window
 {
+    private readonly AppModel model;
+    private ulong? shown;
+
     public MainWindow()
     {
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
-        CoreText.Text = $"Core {BalloonCoreMethods.CoreVersion()}";
+        SetTitleBar(TitleBar);
+        // a good size, in the middle of the screen's work area (not under the taskbar)
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id,
+            Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
+        var (w, h) = (Math.Min(1100, area.Width - 40), Math.Min(760, area.Height - 40));
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(
+            area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h));
+
+        model = new AppModel(DispatcherQueue);
+        AddText.Text = model.T("Add a Network");
+        BufferTitle.Text = model.T("No channel");
+        BufferList.ItemsSource = model.Buffers;
+        model.BufferChanged += b => { if (b == shown) Show(b); };
+        model.WantOpen += b =>
+        {
+            if (model.Buffers.FirstOrDefault(x => x.Id == b) is { } item) BufferList.SelectedItem = item;
+        };
+        // the first buffer that comes, until the user picks one
+        model.Buffers.CollectionChanged += (_, _) =>
+        {
+            if (BufferList.SelectedItem == null && model.Buffers.FirstOrDefault(x => !x.IsServer) is { } first)
+                BufferList.SelectedItem = first;
+        };
+        model.Start();
+        // no networks yet: ask for one, once the window is there (a dialog needs it)
+        if (model.Configs.Count == 0 && Content is FrameworkElement root)
+            root.Loaded += (_, _) => OnAddNetwork(this, new RoutedEventArgs());
+    }
+
+    private void OnBufferSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (BufferList.SelectedItem is BufferItem b) Show(b.Id);
+    }
+
+    private void Show(ulong buffer)
+    {
+        shown = buffer;
+        var item = model.Buffers.FirstOrDefault(x => x.Id == buffer);
+        BufferTitle.Text = item?.Name ?? "";
+        BufferTopic.Text = item?.Topic ?? "";
+        BufferTopic.Visibility = string.IsNullOrEmpty(item?.Topic) ? Visibility.Collapsed : Visibility.Visible;
+        var lines = model.Lines(buffer);
+        LineList.ItemsSource = lines;
+        if (lines.Count > 0) LineList.ScrollIntoView(lines[^1]);
+        InputBox.IsEnabled = SendButton.IsEnabled = true;
+        InputBox.PlaceholderText = item == null ? "" : model.T("Message") + " " + item.Name;
+        model.Opened(buffer);
+        InputBox.Focus(FocusState.Programmatic);
+#if DEBUG
+        // --say TEXT: said in the first channel shown, once it is joined (to try sending)
+        var args = Environment.GetCommandLineArgs();
+        var i = Array.IndexOf(args, "--say");
+        if (i > 0 && i + 1 < args.Length && item is { IsServer: false } && !said)
+        {
+            said = true;
+            var text = args[i + 1];
+            var timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromSeconds(3);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) => model.Input(buffer, text);
+            timer.Start();
+        }
+#endif
+    }
+
+#if DEBUG
+    private bool said;
+#endif
+
+    private void OnInputKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            OnSend(sender, new RoutedEventArgs());
+        }
+    }
+
+    private void OnSend(object sender, RoutedEventArgs e)
+    {
+        if (shown is not { } b || string.IsNullOrWhiteSpace(InputBox.Text)) return;
+        model.Input(b, InputBox.Text);
+        InputBox.Text = "";
+    }
+
+    private async void OnAddNetwork(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var d = new AddNetworkDialog(model) { XamlRoot = Content.XamlRoot };
+            if (await d.ShowAsync() == ContentDialogResult.Primary && d.Result is JsonObject cfg)
+                model.AddNetwork(cfg);
+        }
+        catch (Exception x)
+        {
+            // an async void that throws takes the app down: kept in the log instead
+            App.Log(x);
+        }
     }
 }

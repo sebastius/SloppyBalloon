@@ -2,12 +2,120 @@
     x:Class="SloppyBalloon.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:m="using:SloppyBalloon.Model"
     Title="Sloppy Balloon">
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>
-    <StackPanel Padding="32" Spacing="12" VerticalAlignment="Center" HorizontalAlignment="Center">
-        <TextBlock Text="Sloppy Balloon" Style="{StaticResource TitleLargeTextBlockStyle}" />
-        <TextBlock x:Name="CoreText" Style="{StaticResource BodyTextBlockStyle}" />
-    </StackPanel>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- the title bar, the app's own -->
+        <Grid x:Name="TitleBar" Padding="16,0,140,0">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE8BD;" FontSize="14" />
+                <TextBlock Text="Sloppy Balloon" Style="{StaticResource CaptionTextBlockStyle}" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- the channels -->
+            <Grid Padding="8,0,8,8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <ListView x:Name="BufferList" SelectionMode="Single" SelectionChanged="OnBufferSelected">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="m:BufferItem">
+                            <Grid Margin="{x:Bind Indent}" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Opacity="0.7" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind Name, Mode=OneWay}" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                                <InfoBadge Grid.Column="2" Value="{x:Bind Unread, Mode=OneWay}"
+                                           Visibility="{x:Bind HasBadge, Mode=OneWay}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <Button x:Name="AddButton" Grid.Row="1" HorizontalAlignment="Stretch" Click="OnAddNetwork" Margin="0,8,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE710;" FontSize="14" />
+                        <TextBlock x:Name="AddText" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- the conversation -->
+            <Grid Grid.Column="1" Background="{ThemeResource LayerFillColorDefaultBrush}"
+                  BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0"
+                  CornerRadius="8,0,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel Padding="20,14,20,10" Spacing="2">
+                    <TextBlock x:Name="BufferTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock x:Name="BufferTopic" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <ListView x:Name="LineList" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"
+                          IsItemClickEnabled="False">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="Padding" Value="12,2,12,2" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" />
+                        </ItemsPanelTemplate>
+                    </ListView.ItemsPanel>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="m:LineItem">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="44" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind Time}" Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}"
+                                           VerticalAlignment="Top" Margin="0,2,0,0" />
+                                <TextBlock Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                           Opacity="{x:Bind Opacity}">
+                                    <Run Text="{x:Bind Nick}" FontWeight="SemiBold" Foreground="{x:Bind NickBrush}" /><Run Text="{x:Bind Gap}" /><Run Text="{x:Bind Words}" />
+                                </TextBlock>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <Grid Grid.Row="2" Padding="16,8,16,16" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="InputBox" KeyDown="OnInputKey" IsEnabled="False" />
+                    <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="OnSend"
+                            x:Name="SendButton" IsEnabled="False">
+                        <FontIcon Glyph="&#xE724;" FontSize="14" />
+                    </Button>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Grid>
 </Window>
