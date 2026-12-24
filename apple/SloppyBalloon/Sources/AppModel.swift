@@ -377,6 +377,13 @@ final class AppModel {
         if nets[info.network]?.configId.isEmpty == true, let id = configOf(info.network) {
             nets[info.network]?.configId = id
         }
+        #if DEBUG
+            // for screenshots in the simulator: -open "#channel" [-view text]
+            if selected == nil, info.name == UserDefaults.standard.string(forKey: "open") {
+                if let v = UserDefaults.standard.string(forKey: "view") { comicView[info.id] = v != "text" }
+                selected = info.id
+            }
+        #endif
     }
 
     private func lineAdded(_ buffer: UInt64, _ line: Line) {
