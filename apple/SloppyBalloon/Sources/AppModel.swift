@@ -345,6 +345,7 @@ final class AppModel {
             dropBuffer(buffer)
         case .bufferChanged(let info):
             bufs[info.id]?.info = info
+            openAsked(info)
         case .lineAdded(let buffer, let line):
             lineAdded(buffer, line)
         case .lineChanged(let buffer, let line):
@@ -408,6 +409,11 @@ final class AppModel {
         if nets[info.network]?.configId.isEmpty == true, let id = configOf(info.network) {
             nets[info.network]?.configId = id
         }
+        openAsked(info)
+    }
+
+    /// For screenshots in the simulator: -open "#channel" [-view text] opens it when it comes.
+    private func openAsked(_ info: BufferInfo) {
         #if DEBUG
             // for screenshots in the simulator: -open "#channel" [-view text]
             // -open "network/#channel" when more networks have it
@@ -415,7 +421,7 @@ final class AppModel {
             let (net, name) = want.contains("/")
                 ? (String(want.prefix { $0 != "/" }), String(want.drop { $0 != "/" }.dropFirst()))
                 : ("", want)
-            if selected == nil, info.name == name, net.isEmpty || nets[info.network]?.info.name == net {
+            if selected == nil, info.name == name || info.title == name, net.isEmpty || nets[info.network]?.info.name == net {
                 if let v = UserDefaults.standard.string(forKey: "view") { comicView[info.id] = v != "text" }
                 selected = info.id
             }
