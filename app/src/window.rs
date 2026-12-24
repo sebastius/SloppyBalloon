@@ -2487,7 +2487,7 @@ impl Window {
         if let Some((text, comic)) = page {
             text.reload_in_place();
             if let Some(c) = comic {
-                c.restyle();
+                c.restyle_in_place();
             }
         }
     }
@@ -3184,6 +3184,27 @@ pub fn test_hook(app: &Rc<App>) {
             && let Some(crate::app::Backend::Matrix(a)) = app.backends.borrow().get(&id)
         {
             a.create_room(name, "Made by a test".into(), false, true);
+        }
+        // SLOPPY_BALLOON_SCROLL=top: the user scrolls to the top, a few times
+        if let (Some(b), Ok(_)) = (found, std::env::var("SLOPPY_BALLOON_SCROLL")) {
+            let ww = Rc::downgrade(&w);
+            let n = Cell::new(0);
+            glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+                let Some(w) = ww.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if let Some(p) = w.pages.borrow().get(&b) {
+                    let adj = p.text.widget.vadjustment();
+                    adj.set_value(1.0);
+                    adj.set_value(0.0);
+                }
+                n.set(n.get() + 1);
+                if n.get() < 4 {
+                    glib::ControlFlow::Continue
+                } else {
+                    glib::ControlFlow::Break
+                }
+            });
         }
         // SLOPPY_BALLOON_INVITE=accept|decline: the invitation shown (Matrix)
         if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_INVITE")) {

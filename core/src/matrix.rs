@@ -205,6 +205,9 @@ struct State {
     invites: HashMap<OwnedRoomId, u64>,
     /// invitations accepted here: their room is shown once joined
     accepting: HashSet<OwnedRoomId>,
+    /// Buffers asking for older messages now, and those whose start is shown.
+    paginating: HashSet<u64>,
+    at_start: HashSet<u64>,
     /// verifications going on, by flow id
     requests: HashMap<String, VerificationRequest>,
     sas: HashMap<String, SasVerification>,
@@ -483,12 +486,25 @@ impl MatrixAccount {
         });
     }
 
-    /// Older messages in buffer, before what is there.
+    /// Older messages in buffer, before what is there: one request at a time, and none once
+    /// the room's start is reached.
     pub fn more(&self, buffer: u64) {
+        {
+            let mut st = lock(&self.inner.state);
+            if st.at_start.contains(&buffer) || !st.paginating.insert(buffer) {
+                return;
+            }
+        }
         let inner = self.inner.clone();
         runtime().spawn(async move {
-            if let Some(tl) = inner.timeline(buffer) {
-                let _ = tl.paginate_backwards(50).await;
+            let start = match inner.timeline(buffer) {
+                Some(tl) => tl.paginate_backwards(50).await.unwrap_or(false),
+                None => false,
+            };
+            let mut st = lock(&inner.state);
+            st.paginating.remove(&buffer);
+            if start {
+                st.at_start.insert(buffer);
             }
         });
     }

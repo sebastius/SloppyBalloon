@@ -230,6 +230,13 @@ impl TextPage {
             } else if value >= upper - a.page_size() - 24.0 && !me.pending.get() {
                 me.stick.set(true);
             }
+            // at the top: older messages, where there are (Matrix)
+            if value < 40.0
+                && upper > a.page_size()
+                && let Some(app) = me.app.upgrade()
+            {
+                app.more(me.buffer);
+            }
         });
         let me = Rc::downgrade(self);
         adj.connect_changed(move |_| {

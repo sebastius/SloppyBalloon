@@ -2306,6 +2306,12 @@ impl App {
         }
     }
 
+    /// Older messages in buffer, where the protocol has them (Matrix); asked when the user
+    /// scrolls to the top, so the core asks the server at most once at a time.
+    pub fn more(&self, buffer: u64) {
+        self.matrix_of(buffer, |a| a.more(buffer));
+    }
+
     /// The file of a Matrix message (preview: a small picture of it); a Media event.
     pub fn fetch_media(&self, buffer: u64, msgid: &str, preview: bool) {
         let got = self.matrix_of(buffer, |a| a.fetch_media(buffer, msgid.into(), preview));

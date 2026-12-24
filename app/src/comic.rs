@@ -223,6 +223,13 @@ impl ComicView {
             if let Some(me) = me.upgrade() {
                 me.stick.set(a.value() >= a.upper() - a.page_size() - 24.0);
                 me.area.queue_draw();
+                // at the top: older messages, where there are (Matrix)
+                if a.value() < 40.0
+                    && a.upper() > a.page_size()
+                    && let Some(app) = me.app.upgrade()
+                {
+                    app.more(me.buffer);
+                }
             }
         });
     }
@@ -237,6 +244,16 @@ impl ComicView {
                     .map(|c| c.panels.clone())
             })
             .unwrap_or_default()
+    }
+
+    /// Panels came in before others (older messages): drawn again, the same panels kept in
+    /// view.
+    pub fn restyle_in_place(&self) {
+        let from_end = self.adj.upper() - self.adj.value();
+        self.restyle();
+        if !self.stick.get() {
+            self.adj.set_value((self.adj.upper() - from_end).max(0.0));
+        }
     }
 
     /// Settings changed: everything drawn again.
