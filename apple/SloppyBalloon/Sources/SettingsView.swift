@@ -200,6 +200,7 @@ struct SettingsView: View {
             LabeledContent(tr("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
             LabeledContent(tr("Core"), value: coreVersion())
             Link(tr("Website"), destination: URL(string: "https://sebastius.github.io/SloppyBalloon/")!)
+            NavigationLink(tr("Licences")) { LicencesView() }
             Text(tr("The characters come from Microsoft Comic Chat, released by Microsoft under the MIT licence. Sloppy Balloon is not made by Microsoft."))
                 .font(.footnote).foregroundStyle(.secondary)
         }

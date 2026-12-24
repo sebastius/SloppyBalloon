@@ -32,6 +32,11 @@ under Signing & Capabilities, and run. `tools/build-apple.sh` without an option 
 optimised core, as for a release; `--debug` builds a quicker one, with debug information.
 Run it again after the core changes.
 
+Settings → About → Licences shows `LICENSE`, `THIRD_PARTY_NOTICES.md` and
+`data/licences/dependencies.txt`, the licences of the core's libraries. When the core's
+dependencies change, make that file again with `tools/licences.sh` (it needs
+[cargo-about](https://github.com/EmbarkStudios/cargo-about)).
+
 `apple/BalloonCore` is the core as a Swift package (`import BalloonCore`), with its tests:
 
 ```sh
