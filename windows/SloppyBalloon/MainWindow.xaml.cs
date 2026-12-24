@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
+using System.Runtime.InteropServices.WindowsRuntime;
 using SloppyBalloon.Model;
 using Windows.System;
 
@@ -27,6 +29,8 @@ public sealed partial class MainWindow : Window
         model = new AppModel(DispatcherQueue);
         AddText.Text = model.T("Add a Network");
         BufferTitle.Text = model.T("No channel");
+        ComicText.Text = model.T("Comic");
+        ShowView();
         BufferList.ItemsSource = model.Buffers;
         model.BufferChanged += b => { if (b == shown) Show(b); };
         model.WantOpen += b =>
@@ -60,6 +64,12 @@ public sealed partial class MainWindow : Window
         var lines = model.Lines(buffer);
         LineList.ItemsSource = lines;
         if (lines.Count > 0) LineList.ScrollIntoView(lines[^1]);
+        if (shownComic != null) shownComic.Panels.CollectionChanged -= OnPanelsChanged;
+        var comic = model.Comic(buffer);
+        shownComic = comic;
+        comic.Panels.CollectionChanged += OnPanelsChanged;
+        ComicGrid.ItemsSource = comic.Panels;
+        if (comic.Panels.Count > 0) ComicGrid.ScrollIntoView(comic.Panels[^1]);
         InputBox.IsEnabled = SendButton.IsEnabled = true;
         InputBox.PlaceholderText = item == null ? "" : model.T("Message") + " " + item.Name;
         model.Opened(buffer);
@@ -84,6 +94,88 @@ public sealed partial class MainWindow : Window
 #if DEBUG
     private bool said;
 #endif
+
+    // ------------------------------------------------------------ the comic
+
+    /// <summary>The side of a panel, as wide as the view allows in whole columns.</summary>
+    private double side = 320;
+
+    private ComicBuf? shownComic;
+
+    /// <summary>A new panel: in sight if the user was at the end (not reading back).</summary>
+    private void OnPanelsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action != System.Collections.Specialized.NotifyCollectionChangedAction.Add || shownComic == null) return;
+        var sv = FindScroller(ComicGrid);
+        if (sv == null || sv.VerticalOffset >= sv.ScrollableHeight - side)
+            ComicGrid.ScrollIntoView(shownComic.Panels[^1]);
+    }
+
+    private static ScrollViewer? FindScroller(DependencyObject d)
+    {
+        if (d is ScrollViewer s) return s;
+        for (int i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(d); i++)
+            if (FindScroller(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(d, i)) is { } f) return f;
+        return null;
+    }
+
+    private void OnViewToggled(object sender, RoutedEventArgs e) => ShowView();
+
+    private void ShowView()
+    {
+        var comic = ComicToggle.IsChecked == true;
+        ComicGrid.Visibility = comic ? Visibility.Visible : Visibility.Collapsed;
+        LineList.Visibility = comic ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnComicResized(object sender, SizeChangedEventArgs e)
+    {
+        const double gap = 8, padding = 32, wanted = 340;
+        var width = e.NewSize.Width - padding - 20; // the scroll bar
+        var cols = Math.Max(1, (int)(width / wanted));
+        var s = Math.Floor(width / cols - gap);
+        if (Math.Abs(s - side) < 1) return;
+        side = s;
+        if (ComicGrid.ItemsPanelRoot is ItemsWrapGrid g)
+        {
+            g.ItemWidth = side + gap;
+            g.ItemHeight = side + gap;
+        }
+        // drawn again at the new size
+        if (ComicGrid.ItemsSource is System.Collections.IList items && items.Count > 0)
+        {
+            var last = items[items.Count - 1];
+            ComicGrid.ItemsSource = null;
+            ComicGrid.ItemsSource = items;
+            ComicGrid.ScrollIntoView(last);
+        }
+    }
+
+    /// <summary>A panel came into view: drawn by the core, off the UI thread.</summary>
+    private async void OnPanelShown(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue || args.Item is not PanelItem p || args.ItemContainer.ContentTemplateRoot is not Image img)
+            return;
+        img.Width = img.Height = side;
+        img.Source = null;
+        var px = (uint)Math.Round(side * (Content.XamlRoot?.RasterizationScale ?? 1));
+        var dark = ((FrameworkElement)Content).ActualTheme == ElementTheme.Dark;
+        try
+        {
+            var renderer = model.Renderer(dark);
+            var d = await Task.Run(() => renderer.Panel(p.Panel, px, px, null, false));
+            // still the same panel in that place (containers are reused while scrolling)
+            if (d == null || args.ItemContainer.Content != p) return;
+            var bmp = new WriteableBitmap((int)d.Width, (int)d.Height);
+            using (var stream = bmp.PixelBuffer.AsStream()) stream.Write(d.Bgra, 0, d.Bgra.Length);
+            bmp.Invalidate();
+            img.Source = bmp;
+        }
+        catch (Exception x)
+        {
+            App.Log(x);
+        }
+    }
 
     private void OnInputKey(object sender, KeyRoutedEventArgs e)
     {

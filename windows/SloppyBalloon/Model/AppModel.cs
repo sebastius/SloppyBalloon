@@ -21,6 +21,12 @@ internal sealed class AppModel
     private readonly Dictionary<string, object> backends = new();
     private readonly Dictionary<ulong, string> configOfNetwork = new();
     private readonly Dictionary<ulong, ObservableCollection<LineItem>> lines = new();
+    private readonly Dictionary<ulong, ComicBuf> comics = new();
+    private readonly Dictionary<string, ComicRenderer> renderers = new();
+
+    /// <summary>The characters, and who looks like whom.</summary>
+    internal ArtLibrary Art { get; }
+    internal Cast Cast { get; }
 
     /// <summary>The channel list: each network's server window first, then its buffers.</summary>
     public ObservableCollection<BufferItem> Buffers { get; } = new();
@@ -51,6 +57,54 @@ internal sealed class AppModel
         var lang = Get("language")?.GetValue<string>() ?? "";
         Language = string.IsNullOrEmpty(lang) || lang == "auto" ? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName : lang;
         session = new Session(new Listener(e => ui.TryEnqueue(() => OnModel(e))));
+        // the art next to the app (copied there when it is built)
+        Art = new ArtLibrary(Path.Combine(AppContext.BaseDirectory, "art"));
+        var names = Art.Names();
+        var me = Get("my_character")?.GetValue<string>() ?? "";
+        Cast = new Cast(names, names.Contains(me) ? me : null);
+    }
+
+    // ------------------------------------------------------------ the comic
+
+    public string ComicFont => Get("comic_font")?.GetValue<string>() is { Length: > 0 } f ? f : "Comic Relief";
+
+    public double ComicSize => Get("comic_font_size")?.GetValue<double>() is > 0 and var s ? s : 11;
+
+    internal string MyNick(ulong network) => session.Networks().FirstOrDefault(n => n.Id == network)?.Nick ?? "";
+
+    internal Member[] Members(ulong buffer) => session.Members(buffer);
+
+    internal ISupport? Isupport(ulong network) => session.Isupport(network);
+
+    internal string BufferName(ulong buffer) => Buffers.FirstOrDefault(b => b.Id == buffer)?.info.Name ?? "";
+
+    /// <summary>The comic of a buffer, made from its lines the first time.</summary>
+    internal ComicBuf Comic(ulong buffer)
+    {
+        if (!comics.TryGetValue(buffer, out var c))
+        {
+            var network = Buffers.FirstOrDefault(b => b.Id == buffer)?.Network ?? 0;
+            c = new ComicBuf(this, session, buffer, network);
+            c.Replay(session.Lines(buffer, MaxLines));
+            comics[buffer] = c;
+        }
+        return c;
+    }
+
+    /// <summary>The renderer for the default background, made once.</summary>
+    internal ComicRenderer Renderer(bool dark)
+    {
+        var key = $"{ComicFont}|{ComicSize}|{dark}";
+        if (renderers.TryGetValue(key, out var r)) return r;
+        // the classic paper of the other apps (app/src/theme.rs)
+        var theme = dark
+            ? new ComicTheme(new[] { 0.87, 0.87, 0.85 }, new[] { 0.13, 0.13, 0.14 }, new[] { 0.62, 0.62, 0.62 }, true)
+            : new ComicTheme(new[] { 0.0, 0.0, 0.0 }, new[] { 1.0, 1.0, 1.0 }, new[] { 0.35, 0.35, 0.35 }, false);
+        r = new ComicRenderer(Art, ComicFont, ComicSize, theme, Art.DefaultBackground(),
+            Get("name_tags")?.GetValue<bool>() ?? true,
+            new ComicWords(T("Starring"), T("{nick} shares:"), T("Loading picture…"), T("No picture")));
+        renderers[key] = r;
+        return r;
     }
 
     /// <summary>A text of the app, in its language.</summary>
@@ -250,6 +304,7 @@ internal sealed class AppModel
             case ModelEvent.BufferRemoved r:
                 if (Buffers.FirstOrDefault(x => x.Id == r.Buffer) is { } gone) Buffers.Remove(gone);
                 lines.Remove(r.Buffer);
+                comics.Remove(r.Buffer);
                 break;
             case ModelEvent.BufferChanged c:
                 Buffers.FirstOrDefault(x => x.Id == c.Buffer.Id)?.Update(c.Buffer);
@@ -267,6 +322,7 @@ internal sealed class AppModel
                     if (Item(l.Line, name) is { } item) list.Add(item);
                     while (list.Count > MaxLines) list.RemoveAt(0);
                 }
+                if (comics.TryGetValue(l.Buffer, out var cb)) cb.Add(l.Line);
                 break;
             case ModelEvent.LineChanged l:
                 if (lines.TryGetValue(l.Buffer, out var ll))
@@ -278,12 +334,20 @@ internal sealed class AppModel
                 break;
             case ModelEvent.Cleared c:
                 lines.Remove(c.Buffer);
+                if (comics.TryGetValue(c.Buffer, out var cc)) cc.Clear();
                 BufferChanged?.Invoke(c.Buffer);
                 break;
             case ModelEvent.Rewritten r:
                 // older lines came in between: the buffer anew
                 lines.Remove(r.Buffer);
+                if (comics.TryGetValue(r.Buffer, out var rc)) rc.Replay(session.Lines(r.Buffer, MaxLines));
                 BufferChanged?.Invoke(r.Buffer);
+                break;
+            case ModelEvent.MembersReset m:
+                if (comics.TryGetValue(m.Buffer, out var mc)) mc.TitleIfNew();
+                break;
+            case ModelEvent.NetworkChanged n:
+                Cast.AddSelfNick(n.Network.Nick);
                 break;
             case ModelEvent.WantOpen w:
                 WantOpen?.Invoke(w.Buffer);

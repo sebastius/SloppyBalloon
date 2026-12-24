@@ -69,11 +69,25 @@
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <StackPanel Padding="20,14,20,10" Spacing="2">
-                    <TextBlock x:Name="BufferTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <TextBlock x:Name="BufferTopic" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7"
-                               TextTrimming="CharacterEllipsis" />
-                </StackPanel>
+                <Grid Padding="20,14,16,10" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2">
+                        <TextBlock x:Name="BufferTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="BufferTopic" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.7"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <!-- comic or text, as in the other apps -->
+                    <ToggleButton x:Name="ComicToggle" Grid.Column="1" VerticalAlignment="Center" IsChecked="True"
+                                  Click="OnViewToggled">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE8B9;" FontSize="14" />
+                            <TextBlock x:Name="ComicText" />
+                        </StackPanel>
+                    </ToggleButton>
+                </Grid>
                 <ListView x:Name="LineList" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"
                           IsItemClickEnabled="False">
                     <ListView.ItemContainerStyle>
@@ -104,6 +118,26 @@
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+                <GridView x:Name="ComicGrid" Grid.Row="1" SelectionMode="None" Padding="16,0,16,8"
+                          Background="{ThemeResource LayerFillColorAltBrush}"
+                          ContainerContentChanging="OnPanelShown" SizeChanged="OnComicResized">
+                    <GridView.ItemContainerStyle>
+                        <Style TargetType="GridViewItem">
+                            <Setter Property="Margin" Value="4" />
+                            <Setter Property="Padding" Value="0" />
+                        </Style>
+                    </GridView.ItemContainerStyle>
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
+                    <GridView.ItemTemplate>
+                        <DataTemplate x:DataType="m:PanelItem">
+                            <Image Stretch="Uniform" />
+                        </DataTemplate>
+                    </GridView.ItemTemplate>
+                </GridView>
                 <Grid Grid.Row="2" Padding="16,8,16,16" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
