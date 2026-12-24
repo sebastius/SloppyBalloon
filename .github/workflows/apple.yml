@@ -9,7 +9,15 @@ on:
     paths: ["core/**", "apple/**", "data/**", "tools/build-apple.sh", ".github/workflows/apple.yml"]
   pull_request:
     paths: ["core/**", "apple/**", "tools/build-apple.sh"]
+  # every night as well, when GitHub has Macs to spare (in the day it often has none)
+  schedule:
+    - cron: "23 2 * * *"
   workflow_dispatch:
+
+# a newer push makes an older run of the same branch pointless
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   core:
