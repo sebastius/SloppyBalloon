@@ -1,6 +1,7 @@
 # The core for the Apple apps: built for the iPhone, its simulator and the Mac
 # (tools/build-apple.sh), its Swift bindings tested on the Mac, and the Swift package
-# built for the iPhone and the simulator.
+# built for the iPhone and the simulator; then the apps themselves, for the iPhone
+# simulator and the Mac, unsigned.
 name: Apple
 
 on:
@@ -8,7 +9,7 @@ on:
     branches: [main]
     paths: ["core/**", "apple/**", "data/**", "tools/build-apple.sh", ".github/workflows/apple.yml"]
   pull_request:
-    paths: ["core/**", "apple/**", "tools/build-apple.sh"]
+    paths: ["core/**", "apple/**", "data/**", "tools/build-apple.sh", ".github/workflows/apple.yml"]
   # every night as well, when GitHub has Macs to spare (in the day it often has none)
   schedule:
     - cron: "23 2 * * *"
@@ -33,3 +34,20 @@ jobs:
         run: |
           xcodebuild -scheme BalloonCore -destination 'generic/platform=iOS' build -quiet
           xcodebuild -scheme BalloonCore -destination 'generic/platform=iOS Simulator' build -quiet
+      - name: The Xcode project of the apps
+        working-directory: apple/SloppyBalloon
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen
+      # unsigned: no team, certificates or secrets here
+      - name: The iPhone app builds (for the simulator)
+        working-directory: apple/SloppyBalloon
+        run: |
+          xcodebuild -project SloppyBalloon.xcodeproj -scheme SloppyBalloon \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build -quiet
+      - name: The Mac app builds
+        working-directory: apple/SloppyBalloon
+        run: |
+          xcodebuild -project SloppyBalloon.xcodeproj -scheme SloppyBalloonMac \
+            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build -quiet
