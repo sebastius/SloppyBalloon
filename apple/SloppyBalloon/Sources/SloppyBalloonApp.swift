@@ -20,8 +20,9 @@ struct SloppyBalloonApp: App {
         }
         #if os(macOS)
             .defaultSize(width: 1100, height: 720)
-            .commands { MacCommands(model: model) }
         #endif
+        // the menu bar of the Mac and of the iPad (and its shortcuts with a keyboard)
+        .commands { MacCommands(model: model) }
         #if os(macOS)
             // the Mac's own settings window (⌘,)
             Settings {
@@ -33,8 +34,7 @@ struct SloppyBalloonApp: App {
     }
 }
 
-#if os(macOS)
-    /// The Mac's menu bar: a network, the channels, the view.
+/// The menu bar of the Mac and the iPad: a network, the channels, the view.
     struct MacCommands: Commands {
         let model: AppModel
 
@@ -61,12 +61,20 @@ struct SloppyBalloonApp: App {
                 Button(tr("Mentions")) { model.mentionsWanted = true }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
             }
+            #if os(iOS)
+                // the Mac has its settings window for this
+                CommandGroup(replacing: .appSettings) {
+                    Button(tr("Settings…")) { model.showingSettings = true }
+                        .keyboardShortcut(",", modifiers: .command)
+                }
+            #endif
         }
     }
-#endif
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    /// this window, and the buffer it shows
+    @State private var pane = Pane(model: nil)
     #if os(iOS)
         @Environment(\.horizontalSizeClass) private var width
     #endif
@@ -87,7 +95,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let b = model.selected, model.bufs[b] != nil {
+        if let b = pane.selected, model.bufs[b] != nil {
             ChatView(buffer: b).id(b)
         } else {
             ContentUnavailableView {
@@ -106,6 +114,22 @@ struct ContentView: View {
 
     var body: some View {
         dialogs(sheets(layout))
+            .environment(pane)
+            .onAppear(perform: join)
+            .onDisappear {
+                model.panes.removeAll { $0 === pane }
+                if model.pane === pane { model.pane = model.panes.last }
+            }
+    }
+
+    /// The window comes: it takes what was opened before there was one, and is used last now.
+    private func join() {
+        pane.model = model
+        if let first = model.pane, !model.panes.contains(where: { $0 === first }), first !== pane {
+            pane.selected = first.selected
+        }
+        model.panes.append(pane)
+        model.pane = pane
     }
 
     /// The channels and the conversation, as the screen has room for.
@@ -144,6 +168,11 @@ struct ContentView: View {
                     detail
                 }
             }
+        }
+        // to another screen (the iPhone Duo's other one, an iPad window made narrow): on a narrow
+        // one the conversation that was open stays in sight, the channels in their panel
+        .onChange(of: compact) { _, now in
+            if now { showingList = pane.selected == nil }
         }
         .preferredColorScheme(model.string("color_scheme") == "dark" ? .dark : model.string("color_scheme") == "light" ? .light : nil)
     }

@@ -73,10 +73,26 @@ final class AppModel {
     var lines: [UInt64: [Line]] = [:]
     var typing: [UInt64: [String]] = [:]
     var members: [UInt64: [Member]] = [:]
-    /// the buffer shown
+    /// the windows (an iPad or a Mac can have several, the iPhone Duo one on each screen), each
+    /// with the buffer it shows; and the one the user used last
+    @ObservationIgnored var panes: [Pane] = []
+    var pane: Pane?
+
+    /// The buffer shown in the window used last: what the app opens by itself (a /query, a
+    /// notification, a shortcut) goes there.
     var selected: UInt64? {
-        didSet { if let b = selected { opened(b) } }
+        get { pane?.selected }
+        set {
+            if pane == nil { pane = Pane(model: self) }
+            pane?.selected = newValue
+        }
     }
+
+    /// Whether some window shows buffer.
+    func isShown(_ buffer: UInt64) -> Bool { panes.contains { $0.selected == buffer } || pane?.selected == buffer }
+
+    /// A window opened buffer: what was unread there is read now.
+    func shown(_ buffer: UInt64) { opened(buffer) }
     /// per buffer: comic (true) or text
     var comicView: [UInt64: Bool] = [:]
     var security: [String: Security] = [:]
@@ -301,7 +317,8 @@ final class AppModel {
         members.removeValue(forKey: buffer)
         typing.removeValue(forKey: buffer)
         comics.removeValue(forKey: buffer)
-        if selected == buffer { selected = nil }
+        for p in panes where p.selected == buffer { p.selected = nil }
+        if pane?.selected == buffer { pane?.selected = nil }
     }
 
     /// The app came back to the front: iOS has closed its connections meanwhile.
@@ -478,7 +495,7 @@ final class AppModel {
         lines[buffer] = list
         comics[buffer]?.add(line, self)
         heard(buffer, line)
-        if selected != buffer, !line.own, !line.history, isTalk(line), !hides(line, buffer) {
+        if !isShown(buffer), !line.own, !line.history, isTalk(line), !hides(line, buffer) {
             bufs[buffer]?.unread += 1
             if line.highlight { bufs[buffer]?.highlights += 1 }
         }
@@ -786,4 +803,17 @@ final class MatrixToMain: MatrixListener, @unchecked Sendable {
     let f: @MainActor (MatrixEvent) -> Void
     init(_ f: @escaping @MainActor (MatrixEvent) -> Void) { self.f = f }
     func onEvent(event: MatrixEvent) { DispatchQueue.main.async { self.f(event) } }
+}
+
+/// A window: the buffer it shows. Picking one in a window makes it the window used last.
+@MainActor @Observable final class Pane {
+    @ObservationIgnored weak var model: AppModel?
+    var selected: UInt64? {
+        didSet {
+            model?.pane = self
+            if let b = selected { model?.shown(b) }
+        }
+    }
+
+    init(model: AppModel?) { self.model = model }
 }

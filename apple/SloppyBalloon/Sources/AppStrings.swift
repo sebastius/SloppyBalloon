@@ -9,6 +9,7 @@ enum AppStrings {
         "{device} wants to verify this device.": "{device} wil dit apparaat verifiëren.",
         "{nick} is typing…": "{nick} typt…",
         "{name}: more": "{name}: meer",
+        "Settings…": "Instellingen…",
         "Accounts": "Accounts",
         "To show a preview, Sloppy Balloon fetches the link. That tells the site that you saw it, so previews are off unless you turn them on.": "Voor een voorbeeld haalt Sloppy Balloon de link op. Daardoor weet die site dat je hem zag; daarom staan voorbeelden uit tot je ze aanzet.",
         "Show Password": "Wachtwoord tonen",

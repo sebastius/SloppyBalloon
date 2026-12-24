@@ -5,6 +5,7 @@ import SwiftUI
 
 struct BufferList: View {
     @Environment(AppModel.self) private var model
+    @Environment(Pane.self) private var pane
     @Binding var addingNetwork: Bool
     @Binding var showingSettings: Bool
     @State private var editing: String?
@@ -61,8 +62,8 @@ struct BufferList: View {
     }
 
     private var selection: Binding<UInt64?> {
-        @Bindable var model = model
-        return close == nil ? $model.selected : .constant(nil)
+        @Bindable var pane = pane
+        return close == nil ? $pane.selected : .constant(nil)
     }
 
     @ViewBuilder
@@ -171,7 +172,7 @@ struct BufferList: View {
     private func row(_ buf: Buf) -> some View {
         if let close {
             Button {
-                model.selected = buf.id
+                pane.selected = buf.id
                 close()
             } label: {
                 BufferRow(buf: buf, server: buf.info.kind == .server).contentShape(Rectangle())
@@ -180,7 +181,7 @@ struct BufferList: View {
             .listRowSeparator(.hidden)
             .listRowBackground(
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(model.selected == buf.id ? Color.accentColor.opacity(0.22) : .clear)
+                    .fill(pane.selected == buf.id ? Color.accentColor.opacity(0.22) : .clear)
                     .padding(.horizontal, 8))
         } else {
             BufferRow(buf: buf, server: buf.info.kind == .server).tag(buf.id)

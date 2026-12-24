@@ -63,6 +63,7 @@ struct ComicView: View {
 
 struct PanelView: View {
     @Environment(AppModel.self) private var model
+    @Environment(Pane.self) private var pane
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var scale
     @Environment(\.openURL) private var openURL
@@ -140,10 +141,10 @@ struct PanelView: View {
         else { return }
         if l.url.hasPrefix(ComicBuf.threadLink) {
             let msgid = String(l.url.dropFirst(ComicBuf.threadLink.count))
-            if case .matrix(let a) = model.backend(ofBuffer: model.selected ?? 0)?.1,
-                let b = model.selected, let t = a.openThread(buffer: b, msgid: msgid)
+            if case .matrix(let a) = model.backend(ofBuffer: buffer)?.1,
+                let t = a.openThread(buffer: buffer, msgid: msgid)
             {
-                model.selected = t
+                pane.selected = t
             }
         } else if let url = URL(string: l.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             openURL(url)

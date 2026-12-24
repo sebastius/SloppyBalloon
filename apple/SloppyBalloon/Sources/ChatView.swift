@@ -369,6 +369,7 @@ struct TopicEditor: View {
 /// The lines as text, newest at the bottom.
 struct LinesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(Pane.self) private var pane
     let buffer: UInt64
     @Binding var replyTo: Line?
     @Binding var editingLine: Line?
@@ -528,7 +529,7 @@ struct LinesView: View {
             }
             if line.threadReplies > 0 {
                 Button(tr("Open Thread"), systemImage: "bubble.left.and.bubble.right") {
-                    if let t = a.openThread(buffer: buffer, msgid: line.msgid) { model.selected = t }
+                    if let t = a.openThread(buffer: buffer, msgid: line.msgid) { pane.selected = t }
                 }
             }
             if line.own {
