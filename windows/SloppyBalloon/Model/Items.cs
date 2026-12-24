@@ -110,14 +110,16 @@ public sealed class BufferItem : Observable
 /// </summary>
 public sealed class LineItem
 {
-    internal LineItem(Line line, string words)
+    internal LineItem(ulong buffer, Line line, string words)
     {
+        Buffer = buffer;
         Lines = new List<Line> { line };
         this.words = new List<string> { words };
     }
 
-    private LineItem(List<Line> lines, List<string> words, bool open)
+    private LineItem(ulong buffer, List<Line> lines, List<string> words, bool open)
     {
+        Buffer = buffer;
         Lines = lines;
         this.words = words;
         Open = open;
@@ -136,9 +138,30 @@ public sealed class LineItem
     internal static bool Folds(Line l) => l.Kind is LineKind.Join or LineKind.Part or LineKind.Quit or LineKind.Nick && !l.Own;
 
     internal LineItem With(Line line, string w) =>
-        new(Lines.Append(line).ToList(), words.Append(w).ToList(), Open);
+        new(Buffer, Lines.Append(line).ToList(), words.Append(w).ToList(), Open);
 
-    internal LineItem Toggled() => new(Lines, words, !Open);
+    internal LineItem Toggled() => new(Buffer, Lines, words, !Open);
+
+    internal LineItem Copy() => new(Buffer, Lines, words, Open);
+
+    /// <summary>The pictures and pages the row shows under its words.</summary>
+    internal List<string> Previews(bool images, bool links)
+    {
+        var l = Line;
+        if (IsFold || l.Deleted) return new();
+        if (AppModel.ShowsMedia(l)) return new() { AppModel.MediaUrl(Buffer, l.Msgid) };
+        if (l.Kind is not (LineKind.Privmsg or LineKind.Action or LineKind.Notice)) return new();
+        var imgs = images ? AppModel.ImageLinks(l.Text) : new();
+        var pages = links ? AppModel.Links(l.Text).Where(u => !imgs.Contains(u)).Take(1).ToList() : new();
+        return imgs.Concat(pages).ToList();
+    }
+
+    internal bool Shows(string url) =>
+        url.StartsWith(AppModel.MediaPrefix) ? AppModel.ShowsMedia(Line) && url == AppModel.MediaUrl(Buffer, Line.Msgid)
+            : Line.Text.Contains(url);
+
+    /// <summary>The buffer the row is in (for a Matrix picture's address).</summary>
+    internal ulong Buffer { get; }
 
     internal LineItem Replaced(Line line, string w)
     {
@@ -148,7 +171,7 @@ public sealed class LineItem
         var ws = words.ToList();
         l[i] = line;
         ws[i] = w;
-        return new LineItem(l, ws, Open);
+        return new LineItem(Buffer, l, ws, Open);
     }
 
     /// <summary>The words of the row: IRC's formatting codes still in them (for the spans).</summary>

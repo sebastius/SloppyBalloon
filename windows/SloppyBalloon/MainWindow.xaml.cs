@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
         InputBox.TextChanged += OnInputChanged;
         InputBox.PreviewKeyDown += OnInputPreviewKey;
         ToolTipService.SetToolTip(MembersToggle, model.T("Members"));
+        ToolTipService.SetToolTip(AttachButton, model.T("Send a File…"));
         model.SignInFailed += (id, text) =>
         {
             StatusBar.Title = model.Configs.FirstOrDefault(c => c["id"]?.ToString() == id)?["name"]?.ToString() ?? "";
@@ -158,6 +159,7 @@ public sealed partial class MainWindow : Window
         ComicGrid.ItemsSource = comic.Panels;
         ComicToEnd();
         InputBox.IsEnabled = SendButton.IsEnabled = true;
+        AttachButton.IsEnabled = item is { IsServer: false };
         InputBox.PlaceholderText = item == null ? "" : model.T("Message") + " " + item.Name;
         model.Opened(buffer);
         Notifier.Clear(buffer);
@@ -263,7 +265,7 @@ public sealed partial class MainWindow : Window
     /// <summary>The grid's cells as big as a panel (the grid may be made anew after a resize).</summary>
     private void SizeCells()
     {
-        if (ComicGrid.ItemsPanelRoot is ItemsWrapGrid g && Math.Abs(g.ItemWidth - (side + 8)) > 0.5)
+        if (ComicGrid.ItemsPanelRoot is ItemsWrapGrid g && (double.IsNaN(g.ItemWidth) || Math.Abs(g.ItemWidth - (side + 8)) > 0.5))
         {
             g.ItemWidth = side + 8;
             g.ItemHeight = side + 8;
@@ -282,18 +284,48 @@ public sealed partial class MainWindow : Window
         try
         {
             var renderer = model.Renderer(dark, shown is { } b ? model.Background(b) : model.Art.DefaultBackground());
-            var d = await Task.Run(() => renderer.Panel(p.Panel, px, px, null, false));
+            // a picture's panel: the picture once it came (asked for here, the first time)
+            uniffi.balloon_core.Picture? picture = null;
+            var loading = false;
+            if (p.Panel.Kind == "image")
+            {
+                picture = model.Preview(p.Panel.Url)?.Picture;
+                loading = model.PreviewPending(p.Panel.Url);
+            }
+            var d = await Task.Run(() => renderer.Panel(p.Panel, px, px, picture, loading));
             // still the same panel in that place (containers are reused while scrolling)
             if (d == null || args.ItemContainer.Content != p) return;
             var bmp = new WriteableBitmap((int)d.Width, (int)d.Height);
             using (var stream = bmp.PixelBuffer.AsStream()) stream.Write(d.Bgra, 0, d.Bgra.Length);
             bmp.Invalidate();
             img.Source = bmp;
+            img.Tag = (p.Panel, d.Links);
+            img.Tapped -= OnPanelTapped;
+            img.Tapped += OnPanelTapped;
         }
         catch (Exception x)
         {
             App.Log(x);
         }
+    }
+
+    /// <summary>A panel clicked: a link in it opened, or its picture.</summary>
+    private void OnPanelTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is not Image { Tag: (uniffi.balloon_core.Panel panel, uniffi.balloon_core.LinkArea[] links) } img) return;
+        var at = e.GetPosition(img);
+        // the core's links are in panel units: 252 to a side
+        var (x, y) = (at.X * 252 / img.ActualWidth, at.Y * 252 / img.ActualHeight);
+        var hit = links.FirstOrDefault(l => x >= l.X - 2 && x <= l.X + l.W + 2 && y >= l.Y - 2 && y <= l.Y + l.H + 2);
+        var url = hit?.Url ?? (panel.Kind == "image" ? panel.Url : null);
+        if (url != null) OpenUrl(url);
+    }
+
+    private void OpenUrl(string url)
+    {
+        if (url.StartsWith(AppModel.MediaPrefix)) model.OpenMedia(url);
+        else if (Uri.TryCreate(url.StartsWith("www.") ? "https://" + url : url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")
+            _ = Launcher.LaunchUriAsync(u);
     }
 
     private void OnInputKey(object sender, KeyRoutedEventArgs e)
@@ -377,7 +409,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "comic_font_size" or "comic_theme" or "comic_dark" or "name_tags" or "default_background"
                 or "backgrounds" or "extra_rules" or "my_character" or "joins" or "mirc_colors" or "nick_colors"
-                or "show_timestamps" or "show_motd":
+                or "show_timestamps" or "show_motd" or "image_previews" or "link_previews":
                 if (shown is { } b) Show(b);
                 break;
         }
@@ -613,11 +645,51 @@ public sealed partial class MainWindow : Window
                 Words(p.Inlines, row.Words);
             }
             text.Blocks.Add(p);
+            foreach (var url in row.Previews(model.Bool("image_previews"), model.Bool("link_previews")))
+                if (PreviewBlock(url) is { } block) text.Blocks.Add(block);
         }
         catch (Exception x)
         {
             App.Log(x);
         }
+    }
+
+    /// <summary>A picture or a page's card under a row (null: none, or not yet: asked for).</summary>
+    private Paragraph? PreviewBlock(string url)
+    {
+        var media = url.StartsWith(AppModel.MediaPrefix);
+        var link = !media && !AppModel.ImageLinks(url).Contains(url);
+        if (model.Preview(url, link) is not { } p) return null;
+        var box = new StackPanel { Spacing = 4, Margin = new Thickness(0, 4, 0, 4), MaxWidth = 360 };
+        if (p.Encoded is { } bytes)
+        {
+            var img = new Image { MaxWidth = 360, MaxHeight = 280, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
+            _ = SetImage(img, bytes);
+            box.Children.Add(img);
+        }
+        if (!p.ImageOnly)
+        {
+            if (p.Site.Length > 0) box.Children.Add(new TextBlock { Text = p.Site, Opacity = 0.6, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
+            if (p.Title.Length > 0) box.Children.Add(new TextBlock { Text = p.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            if (p.Description.Length > 0) box.Children.Add(new TextBlock { Text = p.Description, TextWrapping = TextWrapping.Wrap, MaxLines = 3, Opacity = 0.8 });
+        }
+        if (box.Children.Count == 0) return null;
+        var card = new Border
+        {
+            Child = box, Padding = new Thickness(p.ImageOnly ? 0 : 10), CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(p.ImageOnly ? 0 : 1),
+            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = p.ImageOnly ? null : (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+        };
+        card.Tapped += (_, _) => OpenUrl(url);
+        var para = new Paragraph();
+        para.Inlines.Add(new InlineUIContainer { Child = card });
+        return para;
+    }
+
+    private static async Task SetImage(Image img, byte[] bytes)
+    {
+        if (await AppModel.Image(bytes, 720) is { } bmp) img.Source = bmp;
     }
 
     /// <summary>A run of joins and parts: its summary, or (opened) each of them.</summary>
@@ -877,5 +949,135 @@ public sealed partial class MainWindow : Window
         if (typingSince == default || shown is not { } b) return;
         typingSince = default;
         model.SetTyping(b, false);
+    }
+
+    // ------------------------------------------------------------ files
+
+    private async void OnAttach(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            picker.FileTypeFilter.Add("*");
+            if (await picker.PickSingleFileAsync() is { } file) await Offer(file);
+        }
+        catch (Exception x)
+        {
+            App.Log(x);
+        }
+    }
+
+    /// <summary>A picture pasted (a file copied, or an image): offered to send; text pastes as text.</summary>
+    private async void OnPaste(object sender, TextControlPasteEventArgs e)
+    {
+        try
+        {
+            var data = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+            if (data.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                e.Handled = true;
+                foreach (var it in await data.GetStorageItemsAsync())
+                    if (it is Windows.Storage.StorageFile f) { await Offer(f); break; }
+            }
+            else if (data.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap)
+                     && !data.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
+            {
+                e.Handled = true;
+                var r = await data.GetBitmapAsync();
+                using var stream = await r.OpenReadAsync();
+                var png = await ToPng(stream);
+                await Offer(new Picked($"picture-{DateTime.Now:yyyyMMdd-HHmmss}.png", "image/png", png));
+            }
+        }
+        catch (Exception x)
+        {
+            App.Log(x);
+        }
+    }
+
+    private static async Task<byte[]> ToPng(Windows.Storage.Streams.IRandomAccessStream stream)
+    {
+        var dec = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+        var bmp = await dec.GetSoftwareBitmapAsync();
+        using var outStream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        var enc = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, outStream);
+        enc.SetSoftwareBitmap(bmp);
+        await enc.FlushAsync();
+        var bytes = new byte[outStream.Size];
+        outStream.Seek(0);
+        await outStream.ReadAsync(bytes.AsBuffer(), (uint)bytes.Length, Windows.Storage.Streams.InputStreamOptions.None);
+        return bytes;
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (shown is { } b && model.Buffers.FirstOrDefault(x => x.Id == b) is { IsServer: false }
+            && e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = model.T("Send");
+        }
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        try
+        {
+            if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)) return;
+            foreach (var it in await e.DataView.GetStorageItemsAsync())
+                if (it is Windows.Storage.StorageFile f) { await Offer(f); break; }
+        }
+        catch (Exception x)
+        {
+            App.Log(x);
+        }
+    }
+
+    private async Task Offer(Windows.Storage.StorageFile file)
+    {
+        var buf = await Windows.Storage.FileIO.ReadBufferAsync(file);
+        var bytes = new byte[buf.Length];
+        using (var r = Windows.Storage.Streams.DataReader.FromBuffer(buf)) r.ReadBytes(bytes);
+        var mime = string.IsNullOrEmpty(file.ContentType) ? AppModel.MimeOf(file.Name) : file.ContentType;
+        await Offer(new Picked(file.Name, mime, bytes));
+    }
+
+    /// <summary>A file to send: where it goes said first, and a photo's location taken out if
+    /// the user wants (on by default).</summary>
+    private async Task Offer(Picked file)
+    {
+        if (shown is not { } buffer) return;
+        var dest = model.UploadDestination(buffer);
+        var box = new StackPanel { Spacing = 12, MaxWidth = 420 };
+        if (file.Mime.StartsWith("image/") && await AppModel.Image(file.Data, 640) is { } img)
+            box.Children.Add(new Image { Source = img, MaxHeight = 220, Stretch = Stretch.Uniform });
+        var size = file.Data.Length < 1024 * 1024 ? $"{file.Data.Length / 1024.0:0} kB" : $"{file.Data.Length / 1048576.0:0.0} MB";
+        var words = dest.Room && dest.Encrypted
+            ? model.T("{size}. It is sent to the room through your Matrix server, encrypted: only the people in the room can open it.")
+            : dest.Room
+                ? model.T("{size}. It is sent to the room through your Matrix server. The room is not encrypted: the server and the people in the room can open it.")
+                : model.T("{size}. It is uploaded to {dest}; anyone with the link can open it. The link is put in your message line, so you can add text before you send it.");
+        box.Children.Add(new TextBlock { Text = words.Replace("{size}", size).Replace("{dest}", dest.Words), TextWrapping = TextWrapping.Wrap });
+        var hasLocation = uniffi.balloon_core.BalloonCoreMethods.HasLocation(file.Data);
+        var strip = new CheckBox { Content = model.T("Remove the location where the photo was taken"), IsChecked = true };
+        if (hasLocation) box.Children.Add(strip);
+        var d = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot, Title = model.T("Send {name}?").Replace("{name}", file.Name), Content = box,
+            PrimaryButtonText = model.T(dest.Room ? "Send" : "Upload"), CloseButtonText = model.T("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+        if (hasLocation && strip.IsChecked == true)
+            file = file with { Data = uniffi.balloon_core.BalloonCoreMethods.WithoutLocation(file.Data) };
+        model.Send(file, buffer, url =>
+        {
+            // the link into the line the user types, to send with words of their own
+            if (shown != buffer) return;
+            var t = InputBox.Text.TrimEnd();
+            SetInput(t.Length == 0 ? url : t + " " + url);
+            InputBox.Focus(FocusState.Programmatic);
+        });
     }
 }

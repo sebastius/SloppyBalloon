@@ -11,7 +11,7 @@ namespace SloppyBalloon.Model;
 /// The app's state on the core: the settings, the networks (IRC directly, The Lounge), and
 /// what the core tells, put on the UI thread as collections the views show.
 /// </summary>
-internal sealed class AppModel
+internal sealed partial class AppModel
 {
     public const uint MaxLines = 5000;
 
@@ -43,8 +43,6 @@ internal sealed class AppModel
     /// <summary>A Matrix account must sign in again (its id, what went wrong).</summary>
     public event Action<string, string>? SignInFailed;
 
-    /// <summary>A Matrix picture fetched (for the comic and the text).</summary>
-    public event Action<MatrixEvent.Media>? MediaCame;
 
     /// <summary>A network's status changed (connected, reconnecting...).</summary>
     public event Action<ulong>? NetworkStatus;
@@ -209,6 +207,9 @@ internal sealed class AppModel
                 lines.Clear();
                 comics.Clear();
                 break;
+            case "image_previews" or "link_previews":
+                PreviewsChanged();
+                break;
             case "show_motd" or "highlight_words":
                 foreach (var (id, b) in backends)
                     if (b is IrcNetwork n && Config(id) is { } c) n.SetConfig(IrcConfigOf(c));
@@ -284,13 +285,20 @@ internal sealed class AppModel
     private static bool B(JsonObject c, string key, bool dflt) =>
         c[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : dflt;
 
+    /// <summary>The networks are read, changed and written by one at a time (a renewed
+    /// Matrix session is kept from the core's thread).</summary>
+    private readonly object editing = new();
+
     private void EditConfig(string id, Action<JsonObject> change)
     {
-        var all = Configs;
-        var c = all.FirstOrDefault(x => S(x, "id") == id);
-        if (c == null) return;
-        change(c);
-        Put("networks", new JsonArray(all.Select(x => (JsonNode)x.DeepClone()).ToArray()));
+        lock (editing)
+        {
+            var all = Configs;
+            var c = all.FirstOrDefault(x => S(x, "id") == id);
+            if (c == null) return;
+            change(c);
+            Put("networks", new JsonArray(all.Select(x => (JsonNode)x.DeepClone()).ToArray()));
+        }
     }
 
     // ------------------------------------------------------------ networks
@@ -439,7 +447,14 @@ internal sealed class AppModel
                 if (auto) a.Connect();
                 break;
             case "matrix":
-                var m = new MatrixAccount(session, MatrixConfigOf(cfg), new MatrixEvents(e => ui.TryEnqueue(() => OnMatrix(id, e))));
+                var m = new MatrixAccount(session, MatrixConfigOf(cfg), new MatrixEvents(e =>
+                {
+                    // a renewed session is kept at once, on the core's thread: its old token is
+                    // used up, and if the app ended before keeping the new one the server would
+                    // see the old one used again and end the session
+                    if (e is MatrixEvent.Session s) KeepSession(id, s.SessionValue);
+                    ui.TryEnqueue(() => OnMatrix(id, e));
+                }));
                 backends[id] = m;
                 Claim(m.Network(), id);
                 if (auto) m.Connect();
@@ -532,15 +547,20 @@ internal sealed class AppModel
         System.Text.RegularExpressions.Regex.IsMatch(text,
             "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".") + "$");
 
+    /// <summary>Signed in, or the tokens renewed: the session from now on, not the password.</summary>
+    private void KeepSession(string id, string session)
+    {
+        EditConfig(id, c => { c["session"] = session; c["password"] = ""; });
+    }
+
     private string NameOf(string id) => Config(id) is { } c ? S(c, "name") : "";
 
     private void OnMatrix(string id, MatrixEvent e)
     {
         switch (e)
         {
-            case MatrixEvent.Session s:
-                // signed in: the session from now on, not the password
-                EditConfig(id, c => { c["session"] = s.SessionValue; c["password"] = ""; });
+            case MatrixEvent.Session:
+                // (kept already, see StartBackend)
                 Status?.Invoke(NameOf(id), "", false);
                 break;
             case MatrixEvent.OpenUrl o:
@@ -579,7 +599,8 @@ internal sealed class AppModel
                 Status?.Invoke(NameOf(id), T("Sending {name} failed: {e}").Replace("{name}", fs.Name).Replace("{e}", fs.Error), true);
                 break;
             case MatrixEvent.Media md:
-                MediaCame?.Invoke(md);
+                GotMedia(md);
+                OpenFetched(md);
                 break;
         }
     }
@@ -643,19 +664,28 @@ internal sealed class AppModel
             l = new ObservableCollection<LineItem>();
             var name = Buffers.FirstOrDefault(b => b.Id == buffer)?.info.Name ?? "";
             var compact = Str("joins") == "compact";
-            foreach (var line in session.Lines(buffer, MaxLines)) Append(l, line, name, compact);
+            foreach (var line in session.Lines(buffer, MaxLines)) Append(l, line, name, compact, buffer);
             lines[buffer] = l;
         }
         return l;
     }
 
     /// <summary>A line at the end of a buffer's rows: into the run before it if both fold.</summary>
-    private void Append(ObservableCollection<LineItem> list, Line line, string bufferName, bool compact)
+    private void Append(ObservableCollection<LineItem> list, Line line, string bufferName, bool compact, ulong buffer)
     {
-        if (Item(line, bufferName) is not { } item) return;
+        if (Item(line, bufferName, buffer) is not { } item) return;
         if (compact && LineItem.Folds(line) && list.Count > 0 && LineItem.Folds(list[^1].Line))
             list[^1] = list[^1].With(line, item.AllWords.First());
         else list.Add(item);
+    }
+
+    /// <summary>The rows and panels that show url, drawn again (its preview came).</summary>
+    public void Redraw(string url)
+    {
+        foreach (var (b, list) in lines)
+            for (int i = 0; i < list.Count; i++)
+                if (list[i].Shows(url)) list[i] = list[i].Copy();
+        foreach (var c in comics.Values) c.Redraw(url);
     }
 
     /// <summary>A fold opened or closed.</summary>
@@ -664,12 +694,12 @@ internal sealed class AppModel
         if (lines.TryGetValue(buffer, out var list) && list.IndexOf(row) is >= 0 and var i) list[i] = row.Toggled();
     }
 
-    private LineItem? Item(Line line, string bufferName)
+    private LineItem? Item(Line line, string bufferName, ulong buffer = 0)
     {
         if (line.Kind is LineKind.Join or LineKind.Part or LineKind.Quit or LineKind.Nick && Str("joins") == "hide") return null;
         if (line.Kind == LineKind.Motd && !Bool("show_motd")) return null;
         var w = BalloonCoreMethods.LineWords(line, bufferName, Language);
-        return w == null ? null : new LineItem(line, w);
+        return w == null ? null : new LineItem(buffer, line, w);
     }
 
     /// <summary>The buffer the window shows (its new lines are read already).</summary>
@@ -759,7 +789,7 @@ internal sealed class AppModel
                 if (lines.TryGetValue(l.Buffer, out var list) && (list.Count == 0 || l.Line.Id > list[^1].Id))
                 {
                     var name = Buffers.FirstOrDefault(b => b.Id == l.Buffer)?.info.Name ?? "";
-                    Append(list, l.Line, name, Str("joins") == "compact");
+                    Append(list, l.Line, name, Str("joins") == "compact", l.Buffer);
                     while (list.Count > MaxLines) list.RemoveAt(0);
                 }
                 if (comics.TryGetValue(l.Buffer, out var cb)) cb.Add(l.Line);
@@ -775,7 +805,7 @@ internal sealed class AppModel
                 {
                     var i = ll.ToList().FindLastIndex(x => x.Lines.Any(y => y.Id == l.Line.Id));
                     var name = Buffers.FirstOrDefault(b => b.Id == l.Buffer)?.info.Name ?? "";
-                    if (i >= 0 && Item(l.Line, name) is { } item)
+                    if (i >= 0 && Item(l.Line, name, l.Buffer) is { } item)
                         ll[i] = ll[i].IsFold ? ll[i].Replaced(l.Line, item.AllWords.First()) : item;
                 }
                 break;

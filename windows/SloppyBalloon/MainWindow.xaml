@@ -76,7 +76,8 @@
             </Grid>
 
             <!-- the conversation -->
-            <Grid Grid.Column="1" Background="{ThemeResource LayerFillColorDefaultBrush}"
+            <Grid Grid.Column="1" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop"
+                  Background="{ThemeResource LayerFillColorDefaultBrush}"
                   BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0"
                   CornerRadius="8,0,0,0">
                 <Grid.RowDefinitions>
@@ -198,11 +199,15 @@
                            Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Top" />
                 <Grid Grid.Row="2" Padding="16,16,16,16" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="InputBox" KeyDown="OnInputKey" IsEnabled="False" />
-                    <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="OnSend"
+                    <Button x:Name="AttachButton" Click="OnAttach" IsEnabled="False">
+                        <FontIcon Glyph="&#xE723;" FontSize="14" />
+                    </Button>
+                    <TextBox x:Name="InputBox" Grid.Column="1" KeyDown="OnInputKey" IsEnabled="False" Paste="OnPaste" />
+                    <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" Click="OnSend"
                             x:Name="SendButton" IsEnabled="False">
                         <FontIcon Glyph="&#xE724;" FontSize="14" />
                     </Button>

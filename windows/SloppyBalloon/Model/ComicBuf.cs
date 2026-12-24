@@ -44,6 +44,13 @@ internal sealed partial class ComicBuf
 
     public void Relook(string nick, string look) => comic.Relook(nick, look);
 
+    /// <summary>The panels of a picture, drawn again (it came).</summary>
+    public void Redraw(string url)
+    {
+        for (int i = 0; i < Panels.Count; i++)
+            if (Panels[i].Panel.Url == url) Panels[i] = new PanelItem(Panels[i].Panel);
+    }
+
     public void Clear()
     {
         comic.Clear();
@@ -99,9 +106,18 @@ internal sealed partial class ComicBuf
                     }
                     return;
                 }
+                // a Matrix picture: a panel of its own
+                if (AppModel.ShowsMedia(line) && !line.Deleted)
+                {
+                    comic.Image(line.Nick, AppModel.MediaUrl(Buffer, line.Msgid), when);
+                    return;
+                }
                 var said = line.Deleted ? "xxxxxxxxxxxx" : line.Code == "undecryptable" ? text ?? "" : line.Text;
                 comic.SayLine(line.Nick, said, line.Kind == LineKind.Action, when, line.Highlight,
                     line.Id.ToString(), "", "");
+                // linked pictures, when the user wants them
+                if (model.Bool("image_previews") && !line.Deleted)
+                    foreach (var url in AppModel.ImageLinks(line.Text)) comic.Image(line.Nick, url, when);
                 break;
             case LineKind.Notice when !string.IsNullOrEmpty(line.Nick):
                 comic.Say(line.Nick, line.Text.StartsWith('(') ? line.Text : $"({line.Text})", false, when, false);
