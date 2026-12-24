@@ -61,6 +61,21 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.7.0" date="2026-12-24">
+      <description>
+        <p>Ignoring, reporting, and pictures in Matrix.</p>
+        <ul>
+          <li>Ignore people on IRC and Matrix from the menu of a person or message, or with /ignore; what they said before is hidden too, and Ignored people… lists them</li>
+          <li>Report a Matrix message to the administrators of your server</li>
+          <li>Files and pictures you send in a Matrix room go through your own server, encrypted when the room is</li>
+          <li>Pictures others send in Matrix show under the message and in the comic; open or save any file</li>
+          <li>Older Matrix messages load when you scroll to the top</li>
+          <li>Join a channel… on IRC shows the network's channel list to search</li>
+          <li>Ctrl+F searches the window shown</li>
+          <li>Save the comic as a picture</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6.0" date="2026-12-21">
       <description>
         <p>More Matrix.</p>
