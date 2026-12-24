@@ -179,6 +179,38 @@ fn an_account_in_the_model() {
     assert_eq!(lines[0].time, 1797674400.0);
     assert_eq!(session.isupport(net).unwrap().prefix_chars(), "@+");
 
+    // older messages: asked for before the oldest shown, put in their place by time; fewer
+    // than 100 is the start, after which nothing more is asked
+    acc.more(t.id);
+    assert_eq!(
+        p.until("more"),
+        json!({"target": 2, "lastId": 10, "condensed": false})
+    );
+    let older = |id: i64, text: &str| {
+        let mut m = msg(id, "message", "dave", text);
+        m["time"] = json!("2026-12-19T09:00:00.000Z");
+        m
+    };
+    p.event(
+        "more",
+        json!({"chan": 2, "messages": [older(8, "older"), older(9, "less old")], "totalMessages": 5}),
+    );
+    ev.wait("Rewritten", |e| matches!(e, ModelEvent::Rewritten { .. }));
+    let texts: Vec<String> = session
+        .lines(t.id, 10)
+        .iter()
+        .map(|l| l.text.clone())
+        .collect();
+    assert_eq!(&texts[..3], ["older", "less old", "old"]);
+    acc.more(t.id);
+    acc.open(t.id);
+    assert_eq!(
+        p.recv(),
+        ("open".into(), json!(2)),
+        "nothing asked at the start"
+    );
+    assert_eq!(p.recv().0, "names");
+
     // live events change members; an old id again is dropped
     p.event(
         "msg",
@@ -195,7 +227,7 @@ fn an_account_in_the_model() {
     let kinds: Vec<(LineKind, Vec<String>)> = session
         .lines(t.id, 10)
         .into_iter()
-        .skip(3)
+        .skip(5) // the two older lines, and the three of the history
         .map(|l| (l.kind, l.args))
         .collect();
     assert_eq!(

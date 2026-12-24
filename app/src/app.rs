@@ -2329,10 +2329,17 @@ impl App {
         }
     }
 
-    /// Older messages in buffer, where the protocol has them (Matrix); asked when the user
-    /// scrolls to the top, so the core asks the server at most once at a time.
+    /// Older messages in buffer, where the protocol has them (Matrix, The Lounge); asked when
+    /// the user scrolls to the top, so the core asks the server at most once at a time.
     pub fn more(&self, buffer: u64) {
-        self.matrix_of(buffer, |a| a.more(buffer));
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        self.backend_of(network, |b| match b {
+            Backend::Matrix(a) => a.more(buffer),
+            Backend::Lounge(a) => a.more(buffer),
+            Backend::Irc(_) => {}
+        });
     }
 
     /// The file of a Matrix message (preview: a small picture of it); a Media event.

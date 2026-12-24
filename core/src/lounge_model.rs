@@ -36,6 +36,11 @@ struct State {
     last: HashMap<u64, i64>,
     /// live messages that came while a buffer's history loads
     pending: HashMap<u64, Vec<Value>>,
+    /// the oldest message id shown per buffer: older messages are asked for before it
+    oldest: HashMap<u64, i64>,
+    /// buffers asking for older messages now, and those whose start is shown
+    paginating: HashSet<u64>,
+    at_start: HashSet<u64>,
     /// WHOIS asked for, by lower-case nick: (quietly, when)
     whois: HashMap<String, (bool, Instant)>,
     /// queries The Lounge opened only to show a WHOIS in: closed again
@@ -327,6 +332,36 @@ impl LoungeAccount {
         }
     }
 
+    /// Older messages in buffer, before what is there (as far as The Lounge keeps them): one
+    /// request at a time, and none once the start is reached.
+    pub fn more(&self, buffer: u64) {
+        let inner = &self.inner;
+        let id = {
+            let mut st = inner.state();
+            let Some(id) = st.ids.get(&buffer).copied() else {
+                return;
+            };
+            if inner.conn().is_none_or(|c| !c.is_logged_in()) {
+                return;
+            }
+            // the first history is still coming: that is the start
+            if st.pending.contains_key(&buffer) || st.at_start.contains(&buffer) {
+                return;
+            }
+            let Some(&oldest) = st.oldest.get(&buffer) else {
+                return;
+            };
+            if !st.paginating.insert(buffer) {
+                return;
+            }
+            (id, oldest)
+        };
+        inner.emit(
+            "more",
+            json!({"target": id.0, "lastId": id.1, "condensed": false}),
+        );
+    }
+
     /// The user looks at buffer: The Lounge marks it read (and we refresh a channel's members).
     pub fn open(&self, buffer: u64) {
         let inner = &self.inner;
@@ -499,6 +534,28 @@ impl Inner {
                 let Some(b) = self.buf(&d["chan"]) else {
                     return true;
                 };
+                let messages = d["messages"].as_array().cloned().unwrap_or_default();
+                // older messages, asked for with more(): put in their place
+                if self.state().paginating.remove(&b) {
+                    if messages.is_empty() {
+                        self.state().at_start.insert(b);
+                        return true;
+                    }
+                    // The Lounge sends up to 100 at a time, as its web page asks: fewer is the
+                    // start of what it keeps
+                    if messages.len() < 100 {
+                        self.state().at_start.insert(b);
+                    }
+                    // only what is older than what was shown before (they come oldest first)
+                    let before = self.state().oldest.get(&b).copied().unwrap_or(i64::MAX);
+                    self.session.edit(|e| {
+                        for m in &messages {
+                            self.show_older(e, b, m, before);
+                        }
+                        e.emit(ModelEvent::Rewritten { buffer: b });
+                    });
+                    return true;
+                }
                 let pending = self.state().pending.remove(&b).unwrap_or_default();
                 self.session.edit(|e| {
                     e.emit(ModelEvent::HistoryBegin { buffer: b });
@@ -843,10 +900,6 @@ impl Inner {
 
     /// One of The Lounge's messages, into buffer b.
     fn show(&self, e: &mut Edit, b: u64, m: &Value, history: bool) {
-        let net = match e.st.bufs.get(&b) {
-            Some(x) => x.net,
-            None => return,
-        };
         if let Some(mid) = int(m, "id").filter(|i| *i >= 0) {
             let mut st = self.state();
             let last = st.last.entry(b).or_insert(-1);
@@ -854,11 +907,38 @@ impl Inner {
                 return;
             }
             *last = mid;
+            let oldest = st.oldest.entry(b).or_insert(mid);
+            *oldest = (*oldest).min(mid);
             drop(st);
             if let Some(c) = self.conn() {
                 c.set_last_message(mid);
             }
         }
+        if let Some(line) = self.line(e, b, m, history) {
+            e.add_line(b, line);
+        }
+    }
+
+    /// A message older than those shown (from more(), older than before): put in its place
+    /// by time.
+    fn show_older(&self, e: &mut Edit, b: u64, m: &Value, before: i64) {
+        if let Some(mid) = int(m, "id").filter(|i| *i >= 0) {
+            if mid >= before {
+                return;
+            }
+            let mut st = self.state();
+            let oldest = st.oldest.entry(b).or_insert(mid);
+            *oldest = (*oldest).min(mid);
+        }
+        if let Some(line) = self.line(e, b, m, true) {
+            e.insert_line(b, line);
+        }
+    }
+
+    /// The line for one of The Lounge's messages (None: not shown), and what it changes
+    /// besides (members, nick changes) when it is new rather than history.
+    fn line(&self, e: &mut Edit, b: u64, m: &Value, history: bool) -> Option<Line> {
+        let net = e.st.bufs.get(&b)?.net;
         let typ = s(m, "type");
         let text = s(m, "text");
         let from = s(&m["from"], "nick");
@@ -934,7 +1014,7 @@ impl Inner {
             }
             "topic" => {
                 if text.is_empty() {
-                    return;
+                    return None;
                 }
                 let mut l = ev(LineKind::Topic, vec![text]);
                 l.code = if from.is_empty() { "is" } else { "set" }.into();
@@ -965,7 +1045,7 @@ impl Inner {
                 Line::new(LineKind::Error, "", &t).at(time)
             }
             "ctcp_request" | "chghost" | "login" | "logout" | "topic_set_by" | "raw" | "away"
-            | "back" => return,
+            | "back" => return None,
             "whois" => {
                 let w = &m["whois"];
                 let nick = s(w, "nick");
@@ -990,7 +1070,7 @@ impl Inner {
                 } else if asked
                     .is_some_and(|(quiet, t)| quiet && t.elapsed() < Duration::from_secs(15))
                 {
-                    return;
+                    return None;
                 } else {
                     e.emit(ModelEvent::Whois {
                         network: net,
@@ -1001,7 +1081,7 @@ impl Inner {
                         && self.state().whois_windows.remove(&id)
                     {
                         self.emit("input", json!({"target": id, "text": "/close"}));
-                        return;
+                        return None;
                     }
                 }
                 let text = w
@@ -1029,12 +1109,12 @@ impl Inner {
                 l.nick = from.clone();
                 l
             }
-            _ if text.is_empty() => return,
+            _ if text.is_empty() => return None,
             _ => Line::new(LineKind::Info, &from, &text).at(time),
         };
         line.highlight = hl;
         line.history = history;
-        e.add_line(b, line);
+        Some(line)
     }
 }
 

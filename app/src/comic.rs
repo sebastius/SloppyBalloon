@@ -223,7 +223,7 @@ impl ComicView {
             if let Some(me) = me.upgrade() {
                 me.stick.set(a.value() >= a.upper() - a.page_size() - 24.0);
                 me.area.queue_draw();
-                // at the top: older messages, where there are (Matrix)
+                // at the top: older messages, where there are (Matrix, The Lounge)
                 if a.value() < 40.0
                     && a.upper() > a.page_size()
                     && let Some(app) = me.app.upgrade()
