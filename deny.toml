@@ -1,0 +1,49 @@
+# cargo deny: the crates of the core (core/) and the Linux app (app/), checked in CI with
+#   cargo deny --manifest-path core/Cargo.toml check --config deny.toml
+# and the same for app/Cargo.toml.
+
+[graph]
+all-features = false
+
+[advisories]
+# unmaintained crates count anywhere in the tree, not only the ones we name ourselves
+unmaintained = "all"
+# Known vulnerabilities always fail. These crates are no longer maintained, but come in
+# through crates we use and do no harm in how we use them:
+ignore = [
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml: only at build time, through uniffi's bindings generator" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono: through oauth2 in the Matrix SDK, for its token times" },
+]
+
+[licenses]
+# Everything must be usable in an MIT-licensed app that is distributed as a binary.
+# MPL-2.0 (uniffi, the Matrix SDK's helpers) keeps its copyleft to its own files, which
+# stay available as they are on crates.io.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# two versions of one crate happen in big dependency trees: worth seeing, not failing
+multiple-versions = "warn"
+wildcards = "deny"
+# the app names the core by its path
+allow-wildcard-paths = true
+
+[sources]
+# crates only from crates.io, never from an unknown registry or a git repository
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

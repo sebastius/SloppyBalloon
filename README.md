@@ -263,8 +263,9 @@ Found a security problem? Please report it privately through the repository's Se
 not in an issue: see [SECURITY.md](SECURITY.md).
 
 Passwords, tokens and Matrix keys are kept in the system's keyring, never in files or logs. Every
-change to the crates, and a weekly run, checks them with `cargo audit` for known
-vulnerabilities, and Dependabot keeps the GitHub Actions up to date.
+change to the crates, and a weekly run, checks them with `cargo audit` and `cargo deny` for
+known vulnerabilities, licences that do not fit and crates from unknown places (see
+`deny.toml`), and Dependabot keeps the GitHub Actions up to date.
 
 ## Licence
 
