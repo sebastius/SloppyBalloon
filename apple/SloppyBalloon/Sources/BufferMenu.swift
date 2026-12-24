@@ -170,6 +170,7 @@ struct BufferMenu: View {
         } label: {
             Image(systemName: "ellipsis")
         }
+        .plainMenu()
         .accessibilityLabel(tr("More"))
     }
 

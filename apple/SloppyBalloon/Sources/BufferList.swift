@@ -23,7 +23,9 @@ struct BufferList: View {
                 list.scrollContentBackground(.hidden).listStyle(.plain).environment(\.defaultMinListRowHeight, 40)
             }
         } else {
+            // the system's sidebar: on the iPad and the Mac it floats on glass
             list
+                .listStyle(.sidebar)
                 .navigationTitle(tr("Sloppy Balloon"))
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { mentionsButton }
@@ -56,6 +58,7 @@ struct BufferList: View {
         } label: {
             Image(systemName: "ellipsis.circle")
         }
+        .plainMenu()
     }
 
     private var selection: Binding<UInt64?> {
@@ -89,6 +92,7 @@ struct BufferList: View {
                                 NetHeader(net: net)
                                 Spacer()
                                 Menu { netMenu(net.configId, net.id) } label: { Image(systemName: "ellipsis.circle") }
+                            .plainMenu()
                                     .accessibilityLabel(trf("{name}: more", ["name": net.info.name]))
                             }
                             .contextMenu { netMenu(net.configId, net.id) }
@@ -113,6 +117,7 @@ struct BufferList: View {
                         Text(a.name)
                         Spacer()
                         Menu { netMenu(a.id, nil) } label: { Image(systemName: "ellipsis.circle") }
+                            .plainMenu()
                             .accessibilityLabel(trf("{name}: more", ["name": a.name]))
                     }
                     .contextMenu { netMenu(a.id, nil) }

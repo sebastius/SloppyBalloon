@@ -83,6 +83,8 @@ struct AttachButton: View {
                 .frame(width: 40, height: 40)
                 .modifier(Glass(shape: Circle()))
         }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
         .accessibilityLabel(tr("Send a File"))
         .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in

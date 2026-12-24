@@ -89,3 +89,11 @@ struct DrawerHeader<Actions: View>: View {
         .padding(.bottom, 6)
     }
 }
+
+extension View {
+    /// A menu shown as its icon only: on the Mac (Catalyst) a menu is otherwise a button with
+    /// a frame and an arrow.
+    func plainMenu() -> some View {
+        menuIndicator(.hidden).buttonStyle(.borderless)
+    }
+}
