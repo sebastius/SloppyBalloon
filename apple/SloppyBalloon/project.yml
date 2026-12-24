@@ -21,6 +21,14 @@ targets:
       - path: ../../data/fonts
         type: folder
         buildPhase: resources
+      # the licences, for Settings > About > Licences
+      - path: ../../data/licences
+        type: folder
+        buildPhase: resources
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: ../../THIRD_PARTY_NOTICES.md
+        buildPhase: resources
       - Assets.xcassets
     dependencies:
       - package: BalloonCore
@@ -55,6 +63,14 @@ targets:
         buildPhase: resources
       - path: ../../data/fonts
         type: folder
+        buildPhase: resources
+      # the licences, for Settings > About > Licences
+      - path: ../../data/licences
+        type: folder
+        buildPhase: resources
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: ../../THIRD_PARTY_NOTICES.md
         buildPhase: resources
       - Assets.xcassets
     dependencies:

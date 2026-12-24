@@ -1,0 +1,14 @@
+Licences of the libraries in Sloppy Balloon's core
+==================================================
+
+Made by tools/licences.sh from the core's dependencies. Each licence is followed by the
+libraries it covers; the text is the licence as each library ships it.
+{{#each licenses}}
+
+------------------------------------------------------------------------------
+{{{name}}}
+
+Used by: {{#each used_by}}{{crate.name}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}}
+
+{{{text}}}
+{{/each}}
