@@ -187,6 +187,8 @@ pub struct App {
     pub previews: Rc<Previews>,
     pub mentions: RefCell<Vec<Mention>>,
     pub mentions_unseen: Cell<u32>,
+    /// Per Matrix account (its config id): the user ids it ignores.
+    matrix_ignored: RefCell<HashMap<String, Vec<String>>>,
     /// a mention's line id -> its panel
     pub mention_panels: RefCell<HashMap<u64, u64>>,
     whois_pending: RefCell<HashMap<(u64, String), Instant>>,
@@ -245,6 +247,7 @@ impl App {
             previews: Previews::new(),
             mentions: RefCell::new(Vec::new()),
             mentions_unseen: Cell::new(0),
+            matrix_ignored: RefCell::default(),
             mention_panels: RefCell::new(HashMap::new()),
             whois_pending: RefCell::new(HashMap::new()),
             bans: RefCell::new(HashMap::new()),
@@ -502,6 +505,7 @@ impl App {
             show_motd: self.settings.bool("show_motd"),
             highlight_words: list(&self.settings.get("highlight_words")),
             version: VERSION.into(),
+            ignore: list(cfg.get("ignore").unwrap_or(&Value::Null)),
         }
     }
 
@@ -741,7 +745,79 @@ impl App {
             let skip = l.len().saturating_sub(count as usize);
             return l.into_iter().skip(skip).collect();
         }
-        self.session.lines(buffer, count)
+        let lines = self.session.lines(buffer, count);
+        match self.ignore_filter(buffer) {
+            Some(hide) => lines.into_iter().filter(|l| !hide(l)).collect(),
+            None => lines,
+        }
+    }
+
+    /// What hides, in buffer, what people the user ignores said (none: nobody is ignored).
+    fn ignore_filter(&self, buffer: u64) -> Option<Box<dyn Fn(&Line) -> bool>> {
+        let network = self.network_of(buffer)?;
+        let id = self.config_id_of(network)?;
+        let said = |l: &Line| {
+            !l.own
+                && matches!(
+                    l.kind,
+                    LineKind::Privmsg | LineKind::Action | LineKind::Notice
+                )
+        };
+        if self.is_matrix(network) {
+            let users = self
+                .matrix_ignored
+                .borrow()
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            if users.is_empty() {
+                return None;
+            }
+            return Some(Box::new(move |l| {
+                said(l) && l.tags.get("account").is_some_and(|a| users.contains(a))
+            }));
+        }
+        if !self.is_irc(network) {
+            return None;
+        }
+        let masks = list(
+            self.settings
+                .network(&id)?
+                .get("ignore")
+                .unwrap_or(&Value::Null),
+        );
+        if masks.is_empty() {
+            return None;
+        }
+        let isup = self.isupport(network);
+        let lower = move |t: &str| match &isup {
+            Some(i) => i.lower(t.to_string()),
+            None => t.to_lowercase(),
+        };
+        let hosts: HashMap<String, String> = self
+            .session
+            .members(buffer)
+            .into_iter()
+            .filter_map(|m| Some((lower(&m.nick), m.host?)))
+            .collect();
+        Some(Box::new(move |l| {
+            if !said(l) {
+                return false;
+            }
+            let host = hosts.get(&lower(&l.nick)).map_or("*@*", |h| h.as_str());
+            balloon_core::ignore::ignored(&masks, &format!("{}!{host}", l.nick), &lower)
+        }))
+    }
+
+    /// Who is ignored on network changed: its windows and comics again, without them.
+    fn ignoring_changed(&self, network: u64) {
+        let win = self.window();
+        for b in self.session.buffers(network) {
+            self.replay(b.id);
+            if let Some(w) = &win {
+                w.buffer_rewritten(b.id);
+            }
+        }
     }
 
     // ------------------------------------------------------------ what the core tells
@@ -935,6 +1011,9 @@ impl App {
     }
 
     fn on_line(self: &Rc<Self>, buffer: u64, line: Line) {
+        if self.ignore_filter(buffer).is_some_and(|hide| hide(&line)) {
+            return;
+        }
         let win = self.window();
         if let Some(w) = &win {
             w.line_added(buffer, &line);
@@ -1164,7 +1243,7 @@ impl App {
             self.title_panel(buffer);
         }
         let name = self.title_of(buffer);
-        for line in self.session.lines(buffer, 3000) {
+        for line in self.lines(buffer, 3000) {
             if let Some(text) = line_words(line.clone(), name.clone(), language()) {
                 self.comic_line(buffer, &line, &text);
             }
@@ -1308,6 +1387,21 @@ impl App {
                 }
                 if let Some(w) = self.window() {
                     crate::dialogs::file_sent(&w, buffer, &name, &error);
+                }
+            }
+            MatrixEvent::Ignored { users } => {
+                let changed = self.matrix_ignored.borrow().get(id) != Some(&users);
+                self.matrix_ignored
+                    .borrow_mut()
+                    .insert(id.to_string(), users);
+                let net = self
+                    .nets
+                    .borrow()
+                    .iter()
+                    .find(|(_, n)| n.config_id == id)
+                    .map(|(k, _)| *k);
+                if changed && let Some(net) = net {
+                    self.ignoring_changed(net);
                 }
             }
             MatrixEvent::RoomsFound {
@@ -1914,6 +2008,17 @@ impl App {
                 let key = (network, self.lower(network, &nick));
                 self.whois_pending.borrow_mut().insert(key, Instant::now());
             }
+            Input::Ignore { network, masks } => {
+                if let Some(id) = self.config_id_of(network) {
+                    self.settings.edit_network(&id, move |n| {
+                        n.insert(
+                            "ignore".into(),
+                            Value::Array(masks.into_iter().map(Value::String).collect()),
+                        );
+                    });
+                    self.ignoring_changed(network);
+                }
+            }
             Input::Nick { nick } => {
                 if let Some(id) = self
                     .nets
@@ -2111,6 +2216,67 @@ impl App {
     }
 
     /// React with key (an emoji), or take that reaction back.
+    /// Whether nick in buffer is ignored: on IRC by a mask of the network, on Matrix by the
+    /// account's list (the member's user id).
+    pub fn is_ignored(&self, buffer: u64, nick: &str) -> bool {
+        let Some(network) = self.network_of(buffer) else {
+            return false;
+        };
+        let Some(id) = self.config_id_of(network) else {
+            return false;
+        };
+        let member = self
+            .session
+            .members(buffer)
+            .into_iter()
+            .find(|m| self.lower(network, &m.nick) == self.lower(network, nick));
+        if self.is_irc(network) {
+            let masks = self
+                .settings
+                .network(&id)
+                .map(|n| list(n.get("ignore").unwrap_or(&Value::Null)))
+                .unwrap_or_default();
+            let host = member.and_then(|m| m.host).unwrap_or_else(|| "*@*".into());
+            let who = format!("{nick}!{host}");
+            return balloon_core::ignore::ignored(&masks, &who, |t| self.lower(network, t));
+        }
+        let user = member
+            .and_then(|m| m.account)
+            .unwrap_or_else(|| nick.to_string());
+        self.matrix_ignored
+            .borrow()
+            .get(&id)
+            .is_some_and(|l| l.contains(&user))
+    }
+
+    /// Ignore nick in buffer (on), or stop. IRC and The Lounge: their /ignore; Matrix: the
+    /// account's ignore list, so the server sends nothing more of theirs.
+    pub fn ignore(self: &Rc<Self>, buffer: u64, nick: &str, on: bool) {
+        let Some(network) = self.network_of(buffer) else {
+            return;
+        };
+        if self.is_matrix(network) {
+            let user = self
+                .session
+                .members(buffer)
+                .into_iter()
+                .find(|m| m.nick == nick)
+                .and_then(|m| m.account)
+                .unwrap_or_else(|| nick.to_string());
+            self.matrix_of(buffer, |a| a.ignore_user(buffer, user, on));
+        } else {
+            self.send_input(
+                buffer,
+                &format!("/{}ignore {nick}", if on { "" } else { "un" }),
+            );
+        }
+    }
+
+    /// Report the message msgid (Matrix) to the administrators of the user's server.
+    pub fn report(&self, buffer: u64, msgid: &str, reason: &str) {
+        self.matrix_of(buffer, |a| a.report(buffer, msgid.into(), reason.into()));
+    }
+
     pub fn react(&self, buffer: u64, msgid: &str, key: &str) {
         self.matrix_of(buffer, |a| a.react(buffer, msgid.into(), key.into()));
     }

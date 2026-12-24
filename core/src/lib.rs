@@ -10,6 +10,7 @@ pub mod exif;
 pub mod format;
 pub mod http;
 pub mod i18n;
+pub mod ignore;
 pub mod irc;
 pub mod lounge;
 pub mod lounge_model;

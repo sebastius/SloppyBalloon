@@ -150,11 +150,11 @@ msgstr "Niet verbonden"
 msgid ""
 "Commands: /join /part /msg /query /me /nick /topic /whois /mode /op /voice "
 "/kick /ban /invite /away /back /notice /ctcp /ping /names /list /quote "
-"/close /clear /appear <character> /connect /quit"
+"/close /clear /ignore /unignore /appear <character> /connect /quit"
 msgstr ""
 "Commando's: /join /part /msg /query /me /nick /topic /whois /mode /op "
 "/voice /kick /ban /invite /away /back /notice /ctcp /ping /names /list "
-"/quote /close /clear /appear <personage> /connect /quit"
+"/quote /close /clear /ignore /unignore /appear <personage> /connect /quit"
 
 #. lounge
 msgid "Not logged in to The Lounge"
@@ -1385,3 +1385,45 @@ msgstr "{name} versturen…"
 
 msgid "Sending {name} failed: {e}"
 msgstr "{name} versturen is mislukt: {e}"
+
+msgid "Ignoring {m}"
+msgstr "{m} wordt genegeerd"
+
+msgid "No longer ignoring {m}"
+msgstr "{m} wordt niet meer genegeerd"
+
+msgid "{m} was not ignored"
+msgstr "{m} werd niet genegeerd"
+
+msgid "Ignored: {m}"
+msgstr "Genegeerd: {m}"
+
+msgid "Nobody is ignored"
+msgstr "Er wordt niemand genegeerd"
+
+msgid "Reported to the administrators of your server"
+msgstr "Gemeld bij de beheerders van je server"
+
+msgid "Ignore"
+msgstr "Negeren"
+
+msgid "Stop ignoring"
+msgstr "Niet meer negeren"
+
+msgid "Report…"
+msgstr "Melden…"
+
+msgid "Report"
+msgstr "Melden"
+
+msgid "Report this message?"
+msgstr "Dit bericht melden?"
+
+msgid "The administrators of your server get the message and your reason. The writer is not told who reported it."
+msgstr "De beheerders van je server krijgen het bericht en je reden. De schrijver hoort niet wie het meldde."
+
+msgid "Reason (for example: spam, abuse)"
+msgstr "Reden (bijvoorbeeld: spam, misbruik)"
+
+msgid "Also ignore this person"
+msgstr "Deze persoon ook negeren"

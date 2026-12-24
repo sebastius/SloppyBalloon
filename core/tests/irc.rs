@@ -87,6 +87,7 @@ fn setup() -> (Arc<Session>, Arc<Events>, Arc<IrcNetwork>, Peer) {
         show_motd: true,
         highlight_words: vec!["balloon".into()],
         version: "Test".into(),
+        ignore: vec![],
     };
     let net = IrcNetwork::new(session.clone(), cfg);
     net.connect();
@@ -377,6 +378,39 @@ fn typed_commands() {
     assert_eq!(p.line(), "MODE me +x");
     typed("/away lunch");
     assert_eq!(p.line(), "AWAY lunch");
+    // ignoring: the list goes to the app; what they say does not come in
+    assert_eq!(
+        typed("/ignore Bot1"),
+        Input::Ignore {
+            network: id,
+            masks: vec!["Bot1!*@*".into()]
+        }
+    );
+    p.send(":bot1!b@h PRIVMSG #test :spam");
+    p.send(":bot1!b@h INVITE me #elsewhere");
+    p.send(":bot2!b@h PRIVMSG #test :hi");
+    ev.wait(
+        "bot2",
+        |e| matches!(e, ModelEvent::LineAdded { line, .. } if line.nick == "bot2"),
+    );
+    let said: Vec<String> = session
+        .lines(t, 100)
+        .iter()
+        .map(|l| l.nick.clone())
+        .collect();
+    assert!(!said.contains(&"bot1".to_string()));
+    assert!(
+        session
+            .lines(server, 100)
+            .iter()
+            .all(|l| l.kind != LineKind::Invite)
+    );
+    assert!(matches!(typed("/unignore bot1"), Input::Ignore { masks, .. } if masks.is_empty()));
+    p.send(":bot1!b@h PRIVMSG #test :back");
+    ev.wait(
+        "bot1",
+        |e| matches!(e, ModelEvent::LineAdded { line, .. } if line.nick == "bot1"),
+    );
     typed("/frobnicate x y");
     assert_eq!(p.line(), "frobnicate x y");
 

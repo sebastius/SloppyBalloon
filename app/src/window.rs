@@ -2206,6 +2206,9 @@ impl Window {
         };
         let n = nick.clone();
         act("query", Box::new(move |_, a| a.open_query(network, &n)));
+        let ignored = app.is_ignored(b, &nick);
+        let n = nick.clone();
+        act("ignore", Box::new(move |_, a| a.ignore(b, &n, !ignored)));
         for cmd in ["whois", "op", "deop", "voice", "devoice"] {
             let n = nick.clone();
             act(
@@ -2234,6 +2237,14 @@ impl Window {
         }
         talk.append(Some(&tr("Who is this? (whois)")), Some("member.whois"));
         m.append_section(Some(&nick), &talk);
+        if !app.is_self(network, &nick) {
+            let block = gio::Menu::new();
+            block.append(
+                Some(&tr(if ignored { "Stop ignoring" } else { "Ignore" })),
+                Some("member.ignore"),
+            );
+            m.append_section(None, &block);
+        }
         let isup = app.isupport(network);
         let chars = isup.as_ref().map_or("@+".to_string(), |i| i.prefix_chars());
         let op_rank = chars.find('%').or_else(|| chars.find('@')).unwrap_or(0) as u32;
@@ -3164,7 +3175,8 @@ pub fn test_hook(app: &Rc<App>) {
         if let Ok(f) = std::env::var("SLOPPY_BALLOON_UPLOAD") {
             dialogs::test_upload(&w, &f);
         }
-        // SLOPPY_BALLOON_MESSAGE=menu|reply:text|edit:text|react:key|delete: act on the last
+        // SLOPPY_BALLOON_MESSAGE=menu|reply:text|edit:text|react:key|delete|menu-theirs|
+        // report:why|ask-report|ignore[:off]: act on the last
         // message in the buffer shown (edit, delete: the last one of ours)
         // SLOPPY_BALLOON_CREATE=name: make a private, encrypted room (Matrix)
         if let (Some(b), Ok(name)) = (found, std::env::var("SLOPPY_BALLOON_CREATE"))
@@ -3184,14 +3196,12 @@ pub fn test_hook(app: &Rc<App>) {
         if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_MESSAGE")) {
             let (what, arg) = m.split_once(':').unwrap_or((&m, ""));
             let mine = matches!(what, "edit" | "delete");
-            if let Some(l) = app
-                .lines(b, 1000)
-                .into_iter()
-                .rev()
-                .find(|l| !l.msgid.is_empty() && !l.deleted && (l.own || !mine))
-            {
+            let theirs = matches!(what, "menu-theirs" | "report" | "ask-report" | "ignore");
+            if let Some(l) = app.lines(b, 1000).into_iter().rev().find(|l| {
+                !l.msgid.is_empty() && !l.deleted && (l.own || !mine) && !(theirs && l.own)
+            }) {
                 match what {
-                    "menu" => {
+                    "menu" | "menu-theirs" => {
                         let page = w.stack.visible_child().unwrap_or(w.stack.clone().upcast());
                         let (x, y) = (page.width() as f64 / 2.0, page.height() as f64 - 40.0);
                         crate::message::menu(&w, &page, x, y, b, l);
@@ -3208,6 +3218,9 @@ pub fn test_hook(app: &Rc<App>) {
                     }
                     "react" => app.react(b, &l.msgid, arg),
                     "delete" => app.delete(b, &l.msgid),
+                    "report" => app.report(b, &l.msgid, arg),
+                    "ask-report" => crate::message::ask_report(&w, b, &l),
+                    "ignore" => app.ignore(b, &l.nick, arg != "off"),
                     _ => {}
                 }
             }

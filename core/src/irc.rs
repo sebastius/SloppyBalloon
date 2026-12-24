@@ -30,6 +30,10 @@ pub struct IrcConfig {
     /// Our answer to CTCP VERSION.
     #[uniffi(default = "Sloppy Balloon")]
     pub version: String,
+    /// People to ignore (nick!user@host masks): their messages, notices, CTCP and
+    /// invitations do not show.
+    #[uniffi(default = [])]
+    pub ignore: Vec<String>,
 }
 
 #[derive(Default)]
@@ -605,6 +609,40 @@ impl IrcNetwork {
                 };
             }
             "help" => line(buffer, Line::coded(LineKind::Info, "help", vec![])),
+            "ignore" | "unignore" => {
+                let on = cmd == "ignore";
+                let mut cfg = inner.cfg.lock().unwrap_or_else(|e| e.into_inner());
+                if first.is_empty() {
+                    let l = if cfg.ignore.is_empty() {
+                        Line::coded(LineKind::Info, "ignore-none", vec![])
+                    } else {
+                        Line::coded(LineKind::Info, "ignore-list", vec![cfg.ignore.join(", ")])
+                    };
+                    drop(cfg);
+                    line(buffer, l);
+                    return Input::Done;
+                }
+                let mask = crate::ignore::mask_for(first);
+                let low = |m: &str| isup.lower(m.to_string());
+                let had = cfg.ignore.iter().any(|m| low(m) == low(&mask));
+                if on && !had {
+                    cfg.ignore.push(mask.clone());
+                } else if !on {
+                    cfg.ignore.retain(|m| low(m) != low(&mask));
+                }
+                let masks = cfg.ignore.clone();
+                drop(cfg);
+                let code = match (on, had) {
+                    (true, _) => "ignoring",
+                    (false, true) => "not-ignoring",
+                    (false, false) => "was-not-ignored",
+                };
+                line(buffer, Line::coded(LineKind::Info, code, vec![mask]));
+                return Input::Ignore {
+                    network: server,
+                    masks,
+                };
+            }
             // unknown (or without what it needs): as a raw command, as most clients do
             _ => inner.send(text[1..].to_string()),
         }
@@ -753,6 +791,15 @@ impl Inner {
         let ss = &self.session;
         let line =
             |kind: LineKind, nick: &str, args: Vec<String>| Line::event(kind, nick, args).at(time);
+        // someone ignored: what they say or ask does not come in
+        if matches!(
+            m.command.as_str(),
+            "PRIVMSG" | "NOTICE" | "INVITE" | "TAGMSG"
+        ) && crate::ignore::ignored(&cfg.ignore, m.prefix.as_deref().unwrap_or(""), |t| {
+            isup.lower(t.to_string())
+        }) {
+            return;
+        }
         match m.command.as_str() {
             "PRIVMSG" | "NOTICE" => self.on_privmsg(&m, &isup, &cfg),
             "JOIN" => {

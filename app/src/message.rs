@@ -56,6 +56,15 @@ pub fn menu(w: &Rc<Window>, widget: &gtk::Widget, x: f64, y: f64, buffer: u64, l
         let del = gio::Menu::new();
         del.append(Some(&tr("Delete…")), Some("msg.delete"));
         model.append_section(None, &del);
+    } else if said && !line.nick.is_empty() {
+        let block = gio::Menu::new();
+        let ignored = app.is_ignored(buffer, &line.nick);
+        block.append(
+            Some(&tr(if ignored { "Stop ignoring" } else { "Ignore" })),
+            Some("msg.ignore"),
+        );
+        block.append(Some(&tr("Report…")), Some("msg.report"));
+        model.append_section(None, &block);
     }
 
     let pop = gtk::PopoverMenu::from_model(Some(&model));
@@ -138,9 +147,73 @@ pub fn menu(w: &Rc<Window>, widget: &gtk::Widget, x: f64, y: f64, buffer: u64, l
     add("copy", Box::new(move |w| w.win.clipboard().set_text(&text)));
     let l = line.clone();
     add("delete", Box::new(move |w| ask_delete(w, buffer, &l)));
+    let l = line.clone();
+    add(
+        "ignore",
+        Box::new(move |w| {
+            if let Some(app) = w.app() {
+                let on = !app.is_ignored(buffer, &l.nick);
+                app.ignore(buffer, &l.nick, on);
+            }
+        }),
+    );
+    let l = line.clone();
+    add("report", Box::new(move |w| ask_report(w, buffer, &l)));
     pop.insert_action_group("msg", Some(&group));
     OPEN.with(|o| *o.borrow_mut() = Some(pop.downgrade()));
     pop.popup();
+}
+
+/// Report a message to the administrators of the user's server: why (they read it), and
+/// whether to ignore its writer too.
+pub fn ask_report(w: &Rc<Window>, buffer: u64, line: &Line) {
+    let d = adw::AlertDialog::new(
+        Some(&tr("Report this message?")),
+        Some(&tr(
+            "The administrators of your server get the message and your reason. \
+             The writer is not told who reported it.",
+        )),
+    );
+    let quote = gtk::Label::builder()
+        .label(format!(
+            "{}: {}",
+            line.nick,
+            strip(line.text.clone())
+                .chars()
+                .take(200)
+                .collect::<String>()
+        ))
+        .wrap(true)
+        .xalign(0.0)
+        .css_classes(["dim-label"])
+        .build();
+    let reason = gtk::Entry::builder()
+        .placeholder_text(tr("Reason (for example: spam, abuse)"))
+        .activates_default(true)
+        .build();
+    let also = gtk::CheckButton::with_label(&tr("Also ignore this person"));
+    also.set_active(true);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    body.append(&quote);
+    body.append(&reason);
+    body.append(&also);
+    d.set_extra_child(Some(&body));
+    d.add_responses(&[("cancel", &tr("Cancel")), ("report", &tr("Report"))]);
+    d.set_response_appearance("report", adw::ResponseAppearance::Destructive);
+    d.set_default_response(Some("report"));
+    d.set_close_response("cancel");
+    let (ww, msgid, nick) = (Rc::downgrade(w), line.msgid.clone(), line.nick.clone());
+    d.connect_response(None, move |_, r| {
+        if r == "report"
+            && let Some(app) = ww.upgrade().and_then(|w| w.app())
+        {
+            app.report(buffer, &msgid, &reason.text());
+            if also.is_active() && !app.is_ignored(buffer, &nick) {
+                app.ignore(buffer, &nick, true);
+            }
+        }
+    });
+    d.present(Some(&w.win));
 }
 
 /// Deleting is for everyone, so first a question.

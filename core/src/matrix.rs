@@ -113,6 +113,8 @@ pub enum MatrixEvent {
         name: String,
         error: String,
     },
+    /// The people we ignore (user ids), at login and whenever that changes.
+    Ignored { users: Vec<String> },
     /// What find_rooms found for search (error: why it found nothing).
     RoomsFound {
         search: String,
@@ -322,6 +324,27 @@ impl MatrixAccount {
                     };
                 }
                 "notice" => self.inner.send(buffer, MessageType::notice_plain(rest)),
+                "ignore" | "unignore" if !rest.trim().is_empty() => {
+                    self.ignore_user(buffer, rest.trim().to_string(), cmd == "ignore");
+                }
+                "ignore" => {
+                    let inner = self.inner.clone();
+                    runtime().spawn(async move {
+                        let Some(client) = inner.client() else { return };
+                        let users: Vec<String> = client
+                            .subscribe_to_ignore_user_list_changes()
+                            .get()
+                            .iter()
+                            .map(|u| u.to_string())
+                            .collect();
+                        let l = if users.is_empty() {
+                            Line::coded(LineKind::Info, "ignore-none", vec![])
+                        } else {
+                            Line::coded(LineKind::Info, "ignore-list", vec![users.join(", ")])
+                        };
+                        inner.session.edit(|e| e.add_line(buffer, l));
+                    });
+                }
                 "join" | "j" if !rest.trim().is_empty() => {
                     let inner = self.inner.clone();
                     let what = rest.trim().to_string();
@@ -630,6 +653,69 @@ impl MatrixAccount {
         }
         inner.start_thread(room, buf, root);
         Some(buf)
+    }
+
+    /// Ignore someone (on: or stop): a user id, or the name of someone in buffer's room. The
+    /// server then sends nothing more of theirs, invitations included.
+    pub fn ignore_user(&self, buffer: u64, who: String, on: bool) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let Some(client) = inner.client() else { return };
+            let user = match UserId::parse(who.as_str()) {
+                Ok(u) => Some(u),
+                Err(_) => match inner.room(buffer) {
+                    Some(room) => room
+                        .members(RoomMemberships::ACTIVE)
+                        .await
+                        .ok()
+                        .and_then(|ms| {
+                            ms.into_iter()
+                                .find(|m| {
+                                    m.name() == who
+                                        || m.user_id().localpart().eq_ignore_ascii_case(&who)
+                                })
+                                .map(|m| m.user_id().to_owned())
+                        }),
+                    None => None,
+                },
+            };
+            let Some(user) = user else {
+                inner.failed(buffer, &format!("no one called {who}"));
+                return;
+            };
+            let r = if on {
+                client.account().ignore_user(&user).await
+            } else {
+                client.account().unignore_user(&user).await
+            };
+            let code = if on { "ignoring" } else { "not-ignoring" };
+            match r {
+                Ok(()) => inner.session.edit(|e| {
+                    e.add_line(
+                        buffer,
+                        Line::coded(LineKind::Info, code, vec![user.to_string()]),
+                    )
+                }),
+                Err(e) => inner.failed(buffer, &e.to_string()),
+            }
+        });
+    }
+
+    /// Report the message msgid in buffer to the homeserver's administrators.
+    pub fn report(&self, buffer: u64, msgid: String, reason: String) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let (Some(room), Ok(id)) = (inner.room(buffer), EventId::parse(&msgid)) else {
+                return;
+            };
+            let reason = Some(reason).filter(|r| !r.trim().is_empty());
+            match room.report_content(id, reason).await {
+                Ok(_) => inner
+                    .session
+                    .edit(|e| e.add_line(buffer, Line::coded(LineKind::Info, "reported", vec![]))),
+                Err(e) => inner.failed(buffer, &e.to_string()),
+            }
+        });
     }
 
     /// Send a file to the room of buffer, through our own homeserver: encrypted when the
@@ -1179,6 +1265,27 @@ impl Inner {
             })
         };
         lock(&self.state).tasks.push(watch);
+
+        // the people we ignore (on all our devices): the app hides what they said
+        let ignoring = {
+            let inner = Arc::downgrade(&self);
+            let mut list = client.subscribe_to_ignore_user_list_changes();
+            runtime().spawn(async move {
+                let mut users = list.get();
+                loop {
+                    let Some(i) = inner.upgrade() else { return };
+                    i.app.on_event(MatrixEvent::Ignored {
+                        users: users.iter().map(|u| u.to_string()).collect(),
+                    });
+                    drop(i);
+                    match list.next().await {
+                        Some(u) => users = u,
+                        None => return,
+                    }
+                }
+            })
+        };
+        lock(&self.state).tasks.push(ignoring);
 
         // the keys: tell the app how they are, and when that changes
         let recovery = {

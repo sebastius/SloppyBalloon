@@ -152,6 +152,8 @@ pub struct TextPage {
     hl_marks: RefCell<HashMap<u64, gtk::TextMark>>,
     /// a line that can change (it has a message id) -> where it starts and ends
     line_marks: RefCell<HashMap<u64, (gtk::TextMark, gtk::TextMark)>>,
+    /// The newest line shown (its id): a line the view got already from a reload is not added again.
+    newest: Cell<u64>,
 }
 
 impl TextPage {
@@ -194,6 +196,7 @@ impl TextPage {
             ins: RefCell::new(None),
             hl_marks: RefCell::new(HashMap::new()),
             line_marks: RefCell::new(HashMap::new()),
+            newest: Cell::new(0),
         });
         page.wire();
         page.reload();
@@ -609,6 +612,7 @@ impl TextPage {
         *self.fold.borrow_mut() = None;
         self.hl_marks.borrow_mut().clear();
         self.line_marks.borrow_mut().clear();
+        self.newest.set(0);
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -664,10 +668,14 @@ impl TextPage {
     }
 
     pub fn add_line(&self, line: &Line) {
+        if line.id != 0 && line.id <= self.newest.get() {
+            return;
+        }
         self.add(line, true);
     }
 
     fn add(&self, line: &Line, preview: bool) {
+        self.newest.set(self.newest.get().max(line.id));
         let Some(app) = self.app.upgrade() else {
             return;
         };
