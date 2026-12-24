@@ -297,6 +297,7 @@ dependencies = [
  "futures-util",
  "matrix-sdk",
  "matrix-sdk-ui",
+ "mime",
  "regex",
  "reqwest",
  "resvg",

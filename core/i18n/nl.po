@@ -1373,3 +1373,15 @@ msgstr "Alleen de mensen in de kamer kunnen meelezen. Dit kan later niet meer ui
 
 msgid "Create"
 msgstr "Maken"
+
+msgid "{size}. It is sent to the room through your Matrix server, encrypted: only the people in the room can open it."
+msgstr "{size}. Het gaat via je Matrix-server naar de kamer, versleuteld: alleen de mensen in de kamer kunnen het openen."
+
+msgid "{size}. It is sent to the room through your Matrix server. The room is not encrypted: the server and the people in the room can open it."
+msgstr "{size}. Het gaat via je Matrix-server naar de kamer. De kamer is niet versleuteld: de server en de mensen in de kamer kunnen het openen."
+
+msgid "Sending {name}…"
+msgstr "{name} versturen…"
+
+msgid "Sending {name} failed: {e}"
+msgstr "{name} versturen is mislukt: {e}"

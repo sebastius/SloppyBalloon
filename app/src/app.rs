@@ -1291,6 +1291,25 @@ impl App {
                     self.relook(&nick, &got);
                 }
             }
+            MatrixEvent::FileSent {
+                buffer,
+                name,
+                error,
+            } => {
+                if std::env::var("SLOPPY_BALLOON_UPLOAD").is_ok() {
+                    eprintln!(
+                        "upload: {name} sent{}",
+                        if error.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {error}")
+                        }
+                    );
+                }
+                if let Some(w) = self.window() {
+                    crate::dialogs::file_sent(&w, buffer, &name, &error);
+                }
+            }
             MatrixEvent::RoomsFound {
                 search,
                 rooms,
@@ -2053,6 +2072,13 @@ impl App {
             .borrow()
             .get(&buffer)
             .is_some_and(|b| b.info.group == "invites")
+    }
+
+    /// Send a file to a Matrix room (encrypted if the room is).
+    pub fn send_file(&self, buffer: u64, name: &str, mime: &str, data: Vec<u8>) {
+        self.matrix_of(buffer, |a| {
+            a.send_file(buffer, name.into(), mime.into(), data)
+        });
     }
 
     pub fn accept_invite(&self, buffer: u64) {

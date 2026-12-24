@@ -47,8 +47,9 @@ use matrix_sdk::store::RoomLoadSettings;
 use matrix_sdk::utils::UrlOrQuery;
 use matrix_sdk::{Client, LoopCtrl, Room, RoomMemberships, SessionChange};
 use matrix_sdk_ui::timeline::{
-    EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, Timeline, TimelineDetails,
-    TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
+    AttachmentConfig, AttachmentSource, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt,
+    Timeline, TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem,
+    TimelineItemContent,
 };
 use tokio::task::JoinHandle;
 use url::Url;
@@ -105,6 +106,12 @@ pub enum MatrixEvent {
         user_id: String,
         nick: String,
         character: String,
+    },
+    /// A file sent with send_file is in the room (error empty), or could not be sent.
+    FileSent {
+        buffer: u64,
+        name: String,
+        error: String,
     },
     /// What find_rooms found for search (error: why it found nothing).
     RoomsFound {
@@ -623,6 +630,51 @@ impl MatrixAccount {
         }
         inner.start_thread(room, buf, root);
         Some(buf)
+    }
+
+    /// Send a file to the room of buffer, through our own homeserver: encrypted when the
+    /// room is. Pictures, video and sound go as such, the rest as a file. FileSent after.
+    pub fn send_file(&self, buffer: u64, name: String, mime: String, data: Vec<u8>) {
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let mime = mime
+                .parse::<mime::Mime>()
+                .unwrap_or(mime::APPLICATION_OCTET_STREAM);
+            let error = match (inner.timeline(buffer), inner.room(buffer)) {
+                (None, None) => "not in the room".to_string(),
+                // the room's timeline is still being set up: straight to the room
+                (None, Some(room)) => match room
+                    .send_attachment(
+                        name.clone(),
+                        &mime,
+                        data,
+                        matrix_sdk::attachment::AttachmentConfig::new(),
+                    )
+                    .await
+                {
+                    Ok(_) => String::new(),
+                    Err(e) => e.to_string(),
+                },
+                (Some(tl), _) => {
+                    let source = AttachmentSource::Data {
+                        bytes: data,
+                        filename: name.clone(),
+                    };
+                    match tl
+                        .send_attachment(source, mime, AttachmentConfig::default())
+                        .await
+                    {
+                        Ok(()) => String::new(),
+                        Err(e) => e.to_string(),
+                    }
+                }
+            };
+            inner.app.on_event(MatrixEvent::FileSent {
+                buffer,
+                name,
+                error,
+            });
+        });
     }
 
     /// Look in the room directory of server ("": our own) for rooms matching search
