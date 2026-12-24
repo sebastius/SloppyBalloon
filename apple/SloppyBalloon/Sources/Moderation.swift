@@ -63,7 +63,7 @@ struct ReportSheet: View {
                 }
             }
             .navigationTitle(tr("Report"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -121,7 +121,7 @@ struct IgnoredList: View {
         }
         .alert(tr("Ignore someone"), isPresented: $adding) {
             TextField(isMatrix ? "@name:server" : tr("nick or mask"), text: $who)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .plainTyping()
             Button(tr("Ignore")) {
                 let w = who.trimmingCharacters(in: .whitespaces)
                 if !w.isEmpty { model.ignore(server, w, true) }
@@ -131,7 +131,7 @@ struct IgnoredList: View {
         }
         .alert(tr("Stop Ignoring Someone…"), isPresented: $freeing) {
             TextField(tr("nick or mask"), text: $who)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .plainTyping()
             Button(tr("Stop ignoring")) {
                 let w = who.trimmingCharacters(in: .whitespaces)
                 if !w.isEmpty { model.ignore(server, w, false) }

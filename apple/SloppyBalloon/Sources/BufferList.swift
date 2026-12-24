@@ -10,7 +10,6 @@ struct BufferList: View {
     @State private var editing: String?
     @State private var removing: String?
     @State private var findingRooms: String?
-    @State private var showingMentions = false
     @State private var listingChannels: UInt64?
     @State private var ignoring: UInt64?
     /// in a panel over the conversation (on a phone): what closes it, after a pick
@@ -28,7 +27,7 @@ struct BufferList: View {
                 .listStyle(.sidebar)
                 .navigationTitle(tr("Sloppy Balloon"))
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { mentionsButton }
+                    ToolbarItem(placement: .barLeading) { mentionsButton }
                     ToolbarItem(placement: .primaryAction) { mainMenu }
                 }
         }
@@ -41,7 +40,7 @@ struct BufferList: View {
     }
 
     private var mentionsButton: some View {
-        Button { showingMentions = true } label: {
+        Button { model.mentionsWanted = true } label: {
             Image(systemName: model.mentionsUnseen > 0 ? "bell.badge" : "bell")
         }
         .accessibilityLabel(tr("Mentions"))
@@ -130,7 +129,7 @@ struct BufferList: View {
             netSections
             lonelySections
         }
-        .sheet(isPresented: $showingMentions) { MentionsView() }
+        .sheet(isPresented: Binding(get: { model.mentionsWanted }, set: { model.mentionsWanted = $0 })) { MentionsView().sheetSize() }
         .sheet(item: Binding(get: { listingChannels.map { Ident(id: "\($0)") } }, set: { listingChannels = $0.flatMap { UInt64($0.id) } })) { n in
             ChannelList(network: UInt64(n.id) ?? 0)
         }

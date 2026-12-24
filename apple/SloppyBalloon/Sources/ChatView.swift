@@ -34,7 +34,7 @@ struct ChatView: View {
                     // a long press: change it
                     .onLongPressGesture {
                         guard buf?.info.kind == .channel else { return }
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        Feedback.tap()
                         editingTopic = true
                     }
                     .accessibilityAction(named: tr("Change topic…")) { editingTopic = true }
@@ -59,7 +59,7 @@ struct ChatView: View {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(tr("Search"), text: $query)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .plainTyping()
                         .focused($findFocus)
                         .onAppear { findFocus = true }
                     if !query.isEmpty {
@@ -114,10 +114,10 @@ struct ChatView: View {
             }
         }
         .navigationTitle(buf?.info.kind == .server ? (model.nets[buf?.info.network ?? 0]?.info.name ?? "") : (buf?.name ?? ""))
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             if buf?.info.kind != .server, model.comic(buffer) != nil {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .barTrailing) {
                     // the comic's balloon and the text's lines, as on Linux: the one you go to
                     Button {
                         withAnimation { model.setShowsComic(buffer, !showsComic) }
@@ -133,12 +133,12 @@ struct ChatView: View {
                 }
             }
             if buf?.info.kind == .channel {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .barTrailing) {
                     Button { withAnimation(.snappy) { showingMembers = true } } label: { Image(systemName: "person.2") }
                         .accessibilityLabel(tr("People"))
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .barTrailing) {
                 BufferMenu(
                     buffer: buffer, searching: $searching, sharing: $sharing, editingTopic: $editingTopic,
                     showingBans: $showingBans)
@@ -257,7 +257,7 @@ struct InputBar: View {
                     .submitLabel(.send)
                     .onSubmit(send)
                     .autocorrectionDisabled(text.hasPrefix("/"))
-                    .textInputAutocapitalization(text.hasPrefix("/") ? .never : .sentences)
+                    .sentences(!text.hasPrefix("/"))
                 SendButton(action: send)
                     .disabled(text.isEmpty)
                     .accessibilityLabel(tr("Send"))
@@ -273,7 +273,7 @@ struct SendButton: View {
     let action: () -> Void
 
     var body: some View {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, macOS 26, *) {
             Button(action: action) {
                 Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 26, height: 26)
             }
@@ -288,7 +288,7 @@ struct SendButton: View {
 /// The line to type in: a capsule of glass (iOS 26), else a rounded field.
 struct FieldStyle: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, macOS 26, *) {
             content
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
@@ -303,7 +303,7 @@ struct FieldStyle: ViewModifier {
 struct Glass<S: Shape>: ViewModifier {
     let shape: S
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, macOS 26, *) {
             content.glassEffect(.regular, in: shape)
         } else {
             content.background(.bar, in: shape)
@@ -313,7 +313,7 @@ struct Glass<S: Shape>: ViewModifier {
 
 struct BarBackground: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, macOS 26, *) {
             // the controls float on glass over the conversation
             content
         } else {
@@ -344,7 +344,7 @@ struct TopicEditor: View {
                     .focused($focused)
             }
             .navigationTitle(trf("Topic of {channel}", ["channel": name]))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -507,7 +507,7 @@ struct LinesView: View {
 
     @ViewBuilder
     private func menu(_ line: Line) -> some View {
-        Button(tr("Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = strip(text: line.text) }
+        Button(tr("Copy"), systemImage: "doc.on.doc") { Clipboard.copy(strip(text: line.text)) }
         if isMatrix, !line.msgid.isEmpty, model.isTalk(line), !line.deleted,
             case .matrix(let a) = model.backend(ofBuffer: buffer)?.1
         {
@@ -617,8 +617,8 @@ struct LineRow: View {
         guard timestamps, layout.time == .inline else { return AttributedString() }
         var t = AttributedString(timeWords + " ")
         t.foregroundColor = .secondary
-        t.uiKit.foregroundColor = .tertiaryLabel
-        t.uiKit.font = layout.uiFont()
+        t.platformColor(.secondary)
+        t.platformFont(layout.platformFont())
         return t
     }
 
@@ -641,11 +641,11 @@ struct LineRow: View {
     /// For UIKit: the base font and colour where a run has none of its own.
     private func uiText(_ text: AttributedString) -> NSAttributedString {
         let s = NSMutableAttributedString(
-            attributedString: (try? NSAttributedString(text, including: \.uiKit)) ?? NSAttributedString(string: String(text.characters)))
+            attributedString: text.platform)
         let all = NSRange(location: 0, length: s.length)
-        let base = UIColor(color)
+        let base = PlatformColor(color)
         s.enumerateAttributes(in: all) { attrs, range, _ in
-            if attrs[.font] == nil { s.addAttribute(.font, value: layout.uiFont(), range: range) }
+            if attrs[.font] == nil { s.addAttribute(.font, value: layout.platformFont(), range: range) }
             if attrs[.foregroundColor] == nil { s.addAttribute(.foregroundColor, value: base, range: range) }
         }
         return s
@@ -671,24 +671,24 @@ struct LineRow: View {
             if st.italic { font = font.italic() }
             if st.bold || st.italic || st.mono {
                 a.font = font
-                if let layout { a.uiKit.font = layout.uiFont(bold: st.bold, italic: st.italic, mono: st.mono) }
+                if let layout { a.platformFont(layout.platformFont(bold: st.bold, italic: st.italic, mono: st.mono)) }
             }
             if st.underline {
                 a.underlineStyle = .single
-                a.uiKit.underlineStyle = .single
+                a.platformUnderline()
             }
             if st.strike {
                 a.strikethroughStyle = .single
-                a.uiKit.strikethroughStyle = .single
+                a.platformStrike()
             }
             let (fg, bg) = st.reverse ? (st.bg, st.fg) : (st.fg, st.bg)
             if let c = fg.flatMap(Color.init(hex:)) {
                 a.foregroundColor = c
-                a.uiKit.foregroundColor = UIColor(c)
+                a.platformColor(c)
             }
             if let c = bg.flatMap(Color.init(hex:)) {
                 a.backgroundColor = c
-                a.uiKit.backgroundColor = UIColor(c)
+                a.platformBackground(c)
             }
             out += a
         }
@@ -709,10 +709,10 @@ struct LineRow: View {
         }
         var s = AttributedString(w)
         s.font = layout.font.weight(.semibold)
-        s.uiKit.font = layout.uiFont(bold: true)
+        s.platformFont(layout.platformFont(bold: true))
         if nickColors, !line.own, let c = Color(hex: NickColors.color(line.nick, dark: scheme == .dark)) {
             s.foregroundColor = c
-            s.uiKit.foregroundColor = UIColor(c)
+            s.platformColor(c)
         }
         return s
     }
@@ -818,7 +818,7 @@ struct MembersView: View {
         }
         .alert(removing.map { $0.title } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             if removing?.ban == true {
-                TextField(tr("Ban mask"), text: $mask).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField(tr("Ban mask"), text: $mask).plainTyping()
             }
             if removing?.kick == true {
                 TextField(tr("Reason (optional)"), text: $reason)

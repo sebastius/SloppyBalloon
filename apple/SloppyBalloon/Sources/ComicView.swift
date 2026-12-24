@@ -190,7 +190,7 @@ final class PanelImage {
 struct OnScreen: ViewModifier {
     let changed: (Bool) -> Void
     func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
+        if #available(iOS 18, macOS 15, *) {
             content
                 .onScrollVisibilityChange(threshold: 0.5, changed)
                 .onDisappear { changed(false) }

@@ -125,7 +125,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle(tr("Settings"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { Button(tr("Done")) { dismiss() } }
         }
     }
@@ -229,7 +229,7 @@ struct MatrixKeys: View {
             Text(trf("Keys of {name}", ["name": name]))
         }
         .alert(tr("Recovery key"), isPresented: $askingKey) {
-            TextField(tr("Recovery key"), text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField(tr("Recovery key"), text: $key).plainTyping()
             Button(tr("Unlock")) {
                 model.matrix(configId)?.recover(key: key)
                 key = ""
@@ -282,7 +282,7 @@ struct VerificationView: View {
             .multilineTextAlignment(.center)
             .padding()
             .navigationTitle(tr("Verify"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 Button(["done", "cancelled"].contains(verification.state) ? tr("Done") : tr("Cancel")) {
                     if !["done", "cancelled"].contains(verification.state) { a?.verifyCancel(flow: verification.flow) }
@@ -339,7 +339,7 @@ struct FindRoom: View {
                 model.matrix(configId)?.findRooms(search: "", server: "")
             }
             .navigationTitle(tr("Find a Room"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .primaryAction) { Button(tr("New Room…")) { creating = true } }
@@ -365,8 +365,7 @@ struct HighlightWords: View {
 
     var body: some View {
         TextField(tr("Extra highlight words (comma separated)"), text: $text)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+            .plainTyping()
             .onAppear { text = (model.value("highlight_words") as? [String] ?? []).joined(separator: ", ") }
             .onSubmit {
                 let words = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

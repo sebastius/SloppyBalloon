@@ -5,7 +5,6 @@
 // so it is always shown.
 import BalloonCore
 import SwiftUI
-import UIKit
 
 /// What a preview shows.
 struct Loaded {
@@ -13,7 +12,7 @@ struct Loaded {
     var title = ""
     var description = ""
     var site = ""
-    var image: UIImage?
+    var image: PlatformImage?
     /// the picture for a comic panel (RGBA)
     var picture: BalloonCore.Picture?
 }
@@ -71,7 +70,7 @@ extension AppModel {
             previews[url] = Loaded(imageOnly: true)
             return
         }
-        let img = p.image.flatMap { UIImage(data: Data($0)) }.map(Self.thumb)
+        let img = p.image.flatMap { PlatformImage(data: Data($0)) }.map(Self.thumb)
         previews[url] = Loaded(
             imageOnly: p.kind == .image, title: p.title, description: p.description, site: p.site,
             image: img, picture: img.flatMap(Self.picture))
@@ -105,19 +104,19 @@ extension AppModel {
     }
 
     /// At most 1024 on its longest side.
-    static func thumb(_ img: UIImage) -> UIImage {
-        let side = max(img.size.width, img.size.height)
-        guard side > 1024 else { return img }
+    static func thumb(_ img: PlatformImage) -> PlatformImage {
+        let px = img.pixels
+        let side = max(px.width, px.height)
+        guard side > 1024, let cg = img.cg else { return img }
         let k = 1024 / side
-        let size = CGSize(width: (img.size.width * k).rounded(), height: (img.size.height * k).rounded())
-        let f = UIGraphicsImageRendererFormat()
-        f.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: f).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+        let (w, h) = (Int((px.width * k).rounded()), Int((px.height * k).rounded()))
+        guard let small = Pictures.draw(w, h, { $0.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h)) }) else { return img }
+        return .of(small)
     }
 
     /// An image as the core's picture: RGBA, not premultiplied.
-    static func picture(_ img: UIImage) -> BalloonCore.Picture? {
-        guard let cg = img.cgImage else { return nil }
+    static func picture(_ img: PlatformImage) -> BalloonCore.Picture? {
+        guard let cg = img.cg else { return nil }
         let (w, h) = (cg.width, cg.height)
         var rgba = [UInt8](repeating: 0, count: w * h * 4)
         let ok = rgba.withUnsafeMutableBytes { buf -> Bool in
@@ -181,7 +180,7 @@ struct LinePreviews: View {
     @ViewBuilder
     private func card(_ url: String, _ p: Loaded) -> some View {
         if p.imageOnly, let img = p.image {
-            Image(uiImage: img).resizable().scaledToFit()
+            Image(platform: img).resizable().scaledToFit()
                 .frame(maxWidth: 260, maxHeight: 200, alignment: .leading)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .onTapGesture { if let u = URL(string: url), u.scheme != nil, !url.hasPrefix(Media.prefix) { openURL(u) } }
@@ -191,7 +190,7 @@ struct LinePreviews: View {
             } label: {
                 HStack(alignment: .top, spacing: 8) {
                     if let img = p.image {
-                        Image(uiImage: img).resizable().scaledToFill().frame(width: 56, height: 56).clipped()
+                        Image(platform: img).resizable().scaledToFill().frame(width: 56, height: 56).clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                     }
                     VStack(alignment: .leading, spacing: 2) {

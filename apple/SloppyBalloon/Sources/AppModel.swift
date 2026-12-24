@@ -54,7 +54,7 @@ struct Verification: Identifiable {
 @MainActor
 @Observable
 final class AppModel {
-    let settings: Settings
+    let settings: BalloonCore.Settings
     let keychain = Keychain()
     @ObservationIgnored private(set) var session: Session!
     let art: ArtLibrary
@@ -64,6 +64,9 @@ final class AppModel {
     /// counts the changes to the settings (the core's settings are not observed by SwiftUI)
     var settingsChanged = 0
     var showingSettings = false
+    var addingNetwork = false
+    /// the list of mentions asked for (its button, or the Mac's menu)
+    var mentionsWanted = false
     /// per account: what it is doing, or what went wrong (shown while it has no networks)
     var accountState: [String: (text: String, error: Bool)] = [:]
     var bufs: [UInt64: Buf] = [:]
@@ -124,7 +127,7 @@ final class AppModel {
 
     init() {
         let dir = Self.dataDir
-        settings = Settings.open(
+        settings = BalloonCore.Settings.open(
             path: dir.appendingPathComponent("settings.json").path, secrets: keychain)
         I18n.set(Self.string(settings, "language"))
         let root = Bundle.main.url(forResource: "art", withExtension: nil)?.path ?? ""
@@ -139,7 +142,7 @@ final class AppModel {
 
     // ------------------------------------------------------------ settings
 
-    static func string(_ s: Settings, _ key: String) -> String {
+    static func string(_ s: BalloonCore.Settings, _ key: String) -> String {
         (try? JSONSerialization.jsonObject(with: Data(s.get(key: key).utf8), options: .fragmentsAllowed))
             as? String ?? ""
     }
@@ -316,7 +319,7 @@ final class AppModel {
     /// a sandbox, Application Support is the user's own).
     static var dataDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        #if targetEnvironment(macCatalyst)
+        #if os(macOS)
             let dir = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.sebastius.SloppyBalloon")
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             return dir
@@ -343,7 +346,7 @@ final class AppModel {
         return MatrixConfig(
             homeserver: s("homeserver"), name: s("name"), user: s("user"), password: s("password"),
             session: s("session"), storeDir: Self.matrixStore(id).path, storePassphrase: passphrase,
-            deviceName: "Sloppy Balloon (\(UIDevice.current.model))")
+            deviceName: "Sloppy Balloon (\(AppState.deviceModel))")
     }
 
     private func ircConfig(_ cfg: [String: Any]) -> IrcConfig {
@@ -546,7 +549,7 @@ final class AppModel {
             // on a device without the keys (recovery set up elsewhere), ask once how to get them
             if recovery == "incomplete", !verified, askedKeys.insert(id).inserted { unlocking = id }
         case .invited(let buffer, let room, let inviter, let direct):
-            if UIApplication.shared.applicationState != .active, bool(direct ? "notify_queries" : "notifications") {
+            if !AppState.active, bool(direct ? "notify_queries" : "notifications") {
                 inviteNotification(buffer, room, inviter)
             }
         case .recoveryKey(let key):
@@ -720,6 +723,30 @@ final class AppModel {
     }
 
     func myNick(_ network: UInt64) -> String { nets[network]?.info.nick ?? "" }
+
+    /// The buffers in the order of the list: by network, the server window first.
+    var orderedBuffers: [UInt64] {
+        nets.values.sorted { $0.info.id < $1.info.id }.flatMap { n in
+            bufs.values.filter { $0.info.network == n.id }.sorted { a, b in
+                if (a.info.kind == .server) != (b.info.kind == .server) { return a.info.kind == .server }
+                return a.name.lowercased() < b.name.lowercased()
+            }.map(\.id)
+        }
+    }
+
+    /// The next (1) or previous (-1) buffer of the list.
+    func step(_ by: Int) {
+        let all = orderedBuffers
+        guard !all.isEmpty else { return }
+        let i = selected.flatMap { all.firstIndex(of: $0) } ?? -by
+        selected = all[(i + by + all.count) % all.count]
+    }
+
+    /// The n-th channel or conversation (⌘1 … ⌘9), server windows not counted.
+    func pick(_ n: Int) {
+        let talk = orderedBuffers.filter { bufs[$0]?.info.kind != .server }
+        if n <= talk.count { selected = talk[n - 1] }
+    }
 
     /// The user picks a character: drawn so from now on, kept in the Matrix profiles, and (when
     /// the setting says so) announced where the user is, so other Comic Chat programs draw it too.

@@ -65,7 +65,7 @@ struct NetworkForm: View {
                 }
             }
             .navigationTitle(configId == nil ? tr("New Network") : tr("Edit Network"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -110,11 +110,11 @@ struct NetworkForm: View {
     @ViewBuilder private var loungeFields: some View {
         Section(tr("Server")) {
             TextField(tr("Address"), text: $url, prompt: Text("https://lounge.example.org"))
-                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .keys(.url).plainTyping()
             Toggle(tr("Check the certificate"), isOn: $lverify)
         }
         Section(tr("Login")) {
-            TextField(tr("User name"), text: $luser).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField(tr("User name"), text: $luser).plainTyping()
             SecureField(configId == nil ? tr("Password") : tr("New password (empty: keep)"), text: $lpassword)
         }
     }
@@ -122,11 +122,11 @@ struct NetworkForm: View {
     @ViewBuilder private var matrixFields: some View {
         Section(tr("Server")) {
             TextField(tr("Homeserver"), text: $homeserver, prompt: Text("matrix.org"))
-                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .keys(.url).plainTyping()
         }
         Section {
             TextField(tr("User name"), text: $muser, prompt: Text("@alice:matrix.org"))
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .plainTyping()
             SecureField(tr("Password"), text: $mpassword)
         } header: {
             Text(tr("Login"))
@@ -138,8 +138,8 @@ struct NetworkForm: View {
     @ViewBuilder private var ircFields: some View {
         Section(tr("Server")) {
             TextField(tr("Host"), text: $host, prompt: Text("irc.libera.chat"))
-                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            TextField(tr("Port"), text: $port).keyboardType(.numberPad)
+                .keys(.url).plainTyping()
+            TextField(tr("Port"), text: $port).keys(.number)
             Toggle(tr("Encrypted (TLS)"), isOn: $tls)
                 .onChange(of: tls) { _, on in
                     if on, port == "6667" { port = "6697" }
@@ -149,18 +149,18 @@ struct NetworkForm: View {
             SecureField(tr("Server password"), text: $serverPassword)
         }
         Section(tr("You")) {
-            TextField(tr("Nickname"), text: $nick).textInputAutocapitalization(.never).autocorrectionDisabled()
-            TextField(tr("Alternative nickname"), text: $altNick).textInputAutocapitalization(.never).autocorrectionDisabled()
-            TextField(tr("User name"), text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField(tr("Nickname"), text: $nick).plainTyping()
+            TextField(tr("Alternative nickname"), text: $altNick).plainTyping()
+            TextField(tr("User name"), text: $username).plainTyping()
             TextField(tr("Real name"), text: $realname)
         }
         Section(tr("SASL")) {
-            TextField(tr("Account"), text: $saslUser).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField(tr("Account"), text: $saslUser).plainTyping()
             SecureField(tr("Password"), text: $saslPassword)
         }
         Section {
             TextField(tr("Channels"), text: $autojoin, prompt: Text("#balloon #help"))
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .plainTyping()
         } header: {
             Text(tr("Join on connect"))
         }

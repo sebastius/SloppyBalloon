@@ -3,6 +3,7 @@
 // server: WHOIS, the ban list and the network's channel list.
 import BalloonCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension AppModel {
     /// "network/buffer" in lower case: how the settings name a buffer.
@@ -84,7 +85,7 @@ extension AppModel {
     }
 
     /// The panels of the comic on the screen now, in rows as there, as a picture to share.
-    func comicPicture(_ buffer: UInt64) -> UIImage? {
+    func comicPicture(_ buffer: UInt64) -> PlatformImage? {
         guard let whole = comic(buffer) else { return nil }
         let panels = whole.panels.filter { whole.onScreen.contains($0.seq) }
         guard !panels.isEmpty else { return nil }
@@ -94,10 +95,9 @@ extension AppModel {
         let r = renderer(for: background(buffer), dark: dark)
         let rows = (panels.count + cols - 1) / cols
         let size = CGSize(width: cols * side + (cols + 1) * gap, height: rows * side + (rows + 1) * gap)
-        let f = UIGraphicsImageRendererFormat()
-        f.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: f).image { ctx in
-            UIColor(comicPaper.page(dark: dark)).setFill()
+        let (w, h) = (Int(size.width), Int(size.height))
+        let made = Pictures.draw(w, h) { ctx in
+            ctx.setFillColor(PlatformColor(comicPaper.page(dark: dark)).cgColor)
             ctx.fill(CGRect(origin: .zero, size: size))
             for (i, p) in panels.enumerated() {
                 let picture = p.kind == "image" ? previews[p.url]?.picture : nil
@@ -105,9 +105,11 @@ extension AppModel {
                     let img = cgImage(d)
                 else { continue }
                 let x = gap + (i % cols) * (side + gap), y = gap + (i / cols) * (side + gap)
-                UIImage(cgImage: img).draw(in: CGRect(x: x, y: y, width: side, height: side))
+                // Core Graphics counts from the bottom
+                ctx.draw(img, in: CGRect(x: x, y: h - y - side, width: side, height: side))
             }
         }
+        return made.map { PlatformImage.of($0) }
     }
 }
 
@@ -182,18 +184,55 @@ struct BufferMenu: View {
 
 struct SharedPicture: Identifiable {
     let id = UUID()
-    let image: UIImage
+    let image: PlatformImage
     let name: String
 }
 
-/// The share sheet, for a picture (it can also be saved to Photos or Files from there).
-struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+#if os(macOS)
+    /// On the Mac: the picture, to share or save.
+    struct ShareSheet: View {
+        @Environment(\.dismiss) private var dismiss
+        let items: [Any]
+        @State private var saving = false
+
+        var body: some View {
+            let img = items.first as? NSImage
+            VStack(spacing: 16) {
+                if let img { Image(nsImage: img).resizable().scaledToFit().frame(maxWidth: 520, maxHeight: 420) }
+                HStack {
+                    Button(tr("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    if let img, let cg = img.cg {
+                        ShareLink(item: Image(nsImage: img), preview: SharePreview(tr("Comic"), image: Image(nsImage: img)))
+                        Button(tr("Save…")) { saving = true }
+                            .keyboardShortcut(.defaultAction)
+                            .fileExporter(isPresented: $saving, document: PNGFile(image: cg), contentType: .png, defaultFilename: "comic.png") { _ in dismiss() }
+                    }
+                }
+            }
+            .padding(20)
+        }
     }
-    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
-}
+
+    struct PNGFile: FileDocument {
+        static var readableContentTypes: [UTType] { [.png] }
+        let image: CGImage
+        init(image: CGImage) { self.image = image }
+        init(configuration: ReadConfiguration) throws { throw CocoaError(.fileReadUnsupportedScheme) }
+        func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+            FileWrapper(regularFileWithContents: Pictures.data(image, .png) ?? Data())
+        }
+    }
+#else
+    /// The share sheet, for a picture (it can also be saved to Photos or Files from there).
+    struct ShareSheet: UIViewControllerRepresentable {
+        let items: [Any]
+        func makeUIViewController(context: Context) -> UIActivityViewController {
+            UIActivityViewController(activityItems: items, applicationActivities: nil)
+        }
+        func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+    }
+#endif
 
 struct BansView: View {
     @Environment(AppModel.self) private var model
@@ -221,7 +260,7 @@ struct BansView: View {
                 }
             }
             .navigationTitle(trf("Bans in {channel}", ["channel": model.bufs[buffer]?.name ?? ""]))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { Button(tr("Done")) { dismiss() } }
         }
     }
@@ -254,7 +293,7 @@ struct WhoisView: View {
                 }
             }
             .navigationTitle(info.nick)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { Button(tr("Done")) { dismiss() } }
         }
         .presentationDetents([.medium, .large])
@@ -301,7 +340,7 @@ struct ChannelList: View {
             }
             .searchable(text: $search, prompt: tr("Channel name or topic"))
             .navigationTitle(trf("Channels on {name}", ["name": model.nets[network]?.info.name ?? ""]))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { Button(tr("Done")) { dismiss() } }
         }
         .onAppear { model.requestChannels(network) }

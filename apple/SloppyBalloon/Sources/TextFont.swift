@@ -24,27 +24,39 @@ enum TextFont {
         }
     }
 
-    /// The same font for UIKit (justified text is drawn by UIKit).
-    static func uiFont(kind: String, size: Double, bold: Bool = false, italic: Bool = false, mono: Bool = false) -> UIFont {
-        let base = size > 0 ? size : UIFont.preferredFont(forTextStyle: .body).pointSize
-        var f: UIFont
+    /// The system's size for text.
+    static var bodySize: Double {
+        Double(PlatformFont.preferredFont(forTextStyle: .body).pointSize)
+    }
+
+    /// The same font for UIKit or AppKit (justified text is drawn by them).
+    static func platformFont(kind: String, size: Double, bold: Bool = false, italic: Bool = false, mono: Bool = false) -> PlatformFont {
+        let base = CGFloat(size > 0 ? size : bodySize)
+        var f: PlatformFont
         switch mono ? "monospaced" : kind {
         case "monospaced": f = .monospacedSystemFont(ofSize: base, weight: .regular)
-        case "comic": f = UIFont(name: "ComicRelief-Regular", size: base) ?? .systemFont(ofSize: base)
+        case "comic": f = PlatformFont(name: "ComicRelief-Regular", size: base) ?? .systemFont(ofSize: base)
         case "serif", "rounded":
-            let d = UIFont.systemFont(ofSize: base).fontDescriptor.withDesign(kind == "serif" ? .serif : .rounded)
-            f = d.map { UIFont(descriptor: $0, size: base) } ?? .systemFont(ofSize: base)
+            let d = PlatformFont.systemFont(ofSize: base).fontDescriptor.withDesign(kind == "serif" ? .serif : .rounded)
+            f = d.flatMap { PlatformFont(descriptor: $0, size: base) } ?? .systemFont(ofSize: base)
         default: f = .systemFont(ofSize: base)
         }
-        var traits = f.fontDescriptor.symbolicTraits
-        if bold { traits.insert(.traitBold) }
-        if italic { traits.insert(.traitItalic) }
-        if let d = f.fontDescriptor.withSymbolicTraits(traits) { f = UIFont(descriptor: d, size: base) }
+        #if os(macOS)
+            var traits = f.fontDescriptor.symbolicTraits
+            if bold { traits.insert(.bold) }
+            if italic { traits.insert(.italic) }
+            f = PlatformFont(descriptor: f.fontDescriptor.withSymbolicTraits(traits), size: base) ?? f
+        #else
+            var traits = f.fontDescriptor.symbolicTraits
+            if bold { traits.insert(.traitBold) }
+            if italic { traits.insert(.traitItalic) }
+            if let d = f.fontDescriptor.withSymbolicTraits(traits) { f = UIFont(descriptor: d, size: base) }
+        #endif
         return f
     }
 
     static func font(kind: String, size: Double) -> Font {
-        let base = size > 0 ? size : UIFont.preferredFont(forTextStyle: .body).pointSize
+        let base = size > 0 ? size : bodySize
         switch kind {
         case "monospaced": return size > 0 ? .system(size: base, design: .monospaced) : .body.monospaced()
         case "serif": return size > 0 ? .system(size: base, design: .serif) : .system(.body, design: .serif)
@@ -104,8 +116,8 @@ struct TextLayout {
 
     var timeWidth: CGFloat { seconds ? 58 : 40 }
 
-    func uiFont(bold: Bool = false, italic: Bool = false, mono: Bool = false) -> UIFont {
-        TextFont.uiFont(kind: kind, size: size, bold: bold, italic: italic, mono: mono)
+    func platformFont(bold: Bool = false, italic: Bool = false, mono: Bool = false) -> PlatformFont {
+        TextFont.platformFont(kind: kind, size: size, bold: bold, italic: italic, mono: mono)
     }
 
     var textAlignment: TextAlignment {
@@ -125,7 +137,36 @@ struct TextLayout {
     }
 }
 
-/// Justified text: SwiftUI cannot, so UIKit draws it (selectable, links work).
+/// Justified text: SwiftUI cannot, so UIKit or AppKit draws it (selectable, links work).
+#if os(macOS)
+    struct JustifiedText: NSViewRepresentable {
+        let text: NSAttributedString
+        let spacing: Double
+
+        func makeNSView(context: Context) -> NSTextView {
+            let v = NSTextView()
+            v.isEditable = false
+            v.isSelectable = true
+            v.drawsBackground = false
+            v.textContainerInset = .zero
+            v.textContainer?.lineFragmentPadding = 0
+            v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            return v
+        }
+
+        func updateNSView(_ v: NSTextView, context: Context) {
+            v.textStorage?.setAttributedString(JustifiedText.justified(text, spacing))
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView v: NSTextView, context: Context) -> CGSize? {
+            let w = proposal.width ?? 320
+            guard let box = v.textContainer, let layout = v.layoutManager else { return nil }
+            box.containerSize = CGSize(width: w, height: .greatestFiniteMagnitude)
+            layout.ensureLayout(for: box)
+            return CGSize(width: w, height: ceil(layout.usedRect(for: box).height))
+        }
+    }
+#else
 struct JustifiedText: UIViewRepresentable {
     let text: NSAttributedString
     let spacing: Double
@@ -142,17 +183,24 @@ struct JustifiedText: UIViewRepresentable {
     }
 
     func updateUIView(_ v: UITextView, context: Context) {
-        let s = NSMutableAttributedString(attributedString: text)
-        let p = NSMutableParagraphStyle()
-        p.alignment = .justified
-        p.lineSpacing = spacing
-        s.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: s.length))
-        v.attributedText = s
+        v.attributedText = JustifiedText.justified(text, spacing)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView v: UITextView, context: Context) -> CGSize? {
         let w = proposal.width ?? 320
         let h = v.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height
         return CGSize(width: w, height: ceil(h))
+    }
+}
+#endif
+
+extension JustifiedText {
+    static func justified(_ text: NSAttributedString, _ spacing: Double) -> NSAttributedString {
+        let s = NSMutableAttributedString(attributedString: text)
+        let p = NSMutableParagraphStyle()
+        p.alignment = .justified
+        p.lineSpacing = spacing
+        s.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: s.length))
+        return s
     }
 }

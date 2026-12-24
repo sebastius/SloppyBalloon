@@ -110,7 +110,7 @@ struct AttachButton: View {
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false))
             .replacingOccurrences(of: ":", with: "")
         if type.conforms(to: .heic) || type.conforms(to: .heif),
-            let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9)
+            let jpeg = PlatformImage(data: data)?.cg.flatMap({ Pictures.data($0, .jpeg) })
         {
             return Picked(name: "photo-\(stamp).jpg", mime: "image/jpeg", data: jpeg)
         }
@@ -134,8 +134,8 @@ struct UploadOffer: View {
         let hasLocation = BalloonCore.hasLocation(data: file.data)
         NavigationStack {
             Form {
-                if file.mime.hasPrefix("image/"), let img = UIImage(data: file.data) {
-                    Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 220).frame(maxWidth: .infinity)
+                if file.mime.hasPrefix("image/"), let img = PlatformImage(data: file.data) {
+                    Image(platform: img).resizable().scaledToFit().frame(maxHeight: 220).frame(maxWidth: .infinity)
                 }
                 Section {
                     Text(words(dest))
@@ -145,7 +145,7 @@ struct UploadOffer: View {
                 }
             }
             .navigationTitle(trf("Send {name}?", ["name": file.name]))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

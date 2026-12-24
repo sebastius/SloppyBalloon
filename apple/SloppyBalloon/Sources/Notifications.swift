@@ -49,7 +49,7 @@ extension AppModel {
             if mentions.count > 200 { mentions.removeFirst(mentions.count - 200) }
             if !showingMentions { mentionsUnseen += 1 }
         }
-        let looking = selected == buffer && UIApplication.shared.applicationState == .active
+        let looking = selected == buffer && AppState.active
         if !looking, bufs[buffer]?.info.muted != true,
             (line.highlight && bool("notifications")) || (query && bool("notify_queries"))
         {
@@ -132,7 +132,7 @@ struct MentionsView: View {
                 }
             }
             .navigationTitle(tr("Mentions"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(tr("Clear")) { model.mentions = [] }.disabled(model.mentions.isEmpty)
