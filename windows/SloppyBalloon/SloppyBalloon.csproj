@@ -1,0 +1,32 @@
+<!-- Sloppy Balloon for Windows: WinUI 3 on the shared Rust core (balloon_core.dll, with its
+     C# bindings made by tools/build-windows.ps1 into windows/build). -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>SloppyBalloon</RootNamespace>
+    <AssemblyName>SloppyBalloon</AssemblyName>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <!-- for now an app that runs from its folder; an installer (MSIX) comes later -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- the generated bindings -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604;CS8625</NoWarn>
+    <CoreBuild>$(MSBuildThisFileDirectory)..\build\</CoreBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="$(CoreBuild)balloon_core.cs" Link="Core\balloon_core.cs" />
+    <None Include="$(CoreBuild)balloon_core.dll" Link="balloon_core.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,11 @@
+# Settings for the bindings made from the core. Only the C# ones (the Windows app) need any:
+# C# allows no member named like a type beside it, so variants whose name a field in the same
+# enum has get another name there. (By crate, as uniffi-bindgen-cs reads them; its own
+# documentation shows another layout, which it does not read.)
+[bindings.csharp.rename.balloon_core]
+# Input::Nick beside the field nick (in Whois and in Nick itself)
+"Input.Nick" = "SetNick"
+# MatrixEvent::Error beside the field error (in FileSent and others)
+"MatrixEvent.Error" = "Failed"
+# ConnEvent::Message beside the field message (in Error)
+"ConnEvent.Message" = "Received"

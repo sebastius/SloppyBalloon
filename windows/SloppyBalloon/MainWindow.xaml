@@ -1,0 +1,13 @@
+<Window
+    x:Class="SloppyBalloon.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Sloppy Balloon">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+    <StackPanel Padding="32" Spacing="12" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <TextBlock Text="Sloppy Balloon" Style="{StaticResource TitleLargeTextBlockStyle}" />
+        <TextBlock x:Name="CoreText" Style="{StaticResource BodyTextBlockStyle}" />
+    </StackPanel>
+</Window>

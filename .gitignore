@@ -11,3 +11,7 @@ __pycache__/
 /apple/BalloonCore/.build/
 /apple/BalloonCore/.swiftpm/
 /apple/SloppyBalloon/SloppyBalloon.xcodeproj/
+# made by tools/build-windows.ps1
+/windows/build/
+/windows/SloppyBalloon/bin/
+/windows/SloppyBalloon/obj/
