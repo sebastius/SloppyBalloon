@@ -18,14 +18,15 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz
+      # the cargo-fuzz this installs is built for musl, and builds for that unless told
       - name: Build
         working-directory: core
-        run: cargo +nightly fuzz build
+        run: cargo +nightly fuzz build --target x86_64-unknown-linux-gnu
       - name: Run each target for five minutes
         working-directory: core
         run: |
           for t in irc_line format ignore exif; do
-            cargo +nightly fuzz run "$t" -- -max_total_time=300 -timeout=5 -rss_limit_mb=2048
+            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$t" -- -max_total_time=300 -timeout=5 -rss_limit_mb=2048
           done
       - name: Keep what it found
         if: failure()
