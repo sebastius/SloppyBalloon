@@ -49,7 +49,7 @@ extension AppModel {
             if mentions.count > 200 { mentions.removeFirst(mentions.count - 200) }
             if !showingMentions { mentionsUnseen += 1 }
         }
-        let looking = selected == buffer && AppState.active
+        let looking = isShown(buffer) && AppState.active
         if !looking, bufs[buffer]?.info.muted != true,
             (line.highlight && bool("notifications")) || (query && bool("notify_queries"))
         {
@@ -104,6 +104,7 @@ extension AppModel {
 
 struct MentionsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(Pane.self) private var pane
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -114,7 +115,7 @@ struct MentionsView: View {
                 }
                 ForEach(model.mentions.reversed()) { m in
                     Button {
-                        model.selected = m.buffer
+                        pane.selected = m.buffer
                         dismiss()
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {

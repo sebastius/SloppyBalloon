@@ -97,6 +97,7 @@ struct IgnoredList: View {
                 Section {
                     Button(tr("Show the List"), systemImage: "list.bullet") {
                         model.input(server, "/ignorelist")
+                        // the settings may be a window of their own: to the window used last
                         model.selected = server
                         model.showingSettings = false
                         dismiss()
