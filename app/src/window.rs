@@ -1031,6 +1031,7 @@ impl Window {
                 }
             }),
         );
+        add("save-comic", &[], target(|w, a, b| w.save_comic(a, b)));
         add(
             "ignored",
             &[],
@@ -2072,6 +2073,60 @@ impl Window {
 
     // ------------------------------------------------------------ menus
 
+    /// The comic panels in view of buffer b, as a picture.
+    pub fn comic_picture(&self, b: u64) -> Option<gdk::MemoryTexture> {
+        let comic = self.pages.borrow().get(&b).and_then(|p| p.comic.clone())?;
+        let mut pic = comic.picture_of_view()?;
+        let (w, h, stride) = (pic.width(), pic.height(), pic.stride() as usize);
+        let data = pic.data().map(|d| glib::Bytes::from(&d[..])).ok()?;
+        Some(gdk::MemoryTexture::new(
+            w,
+            h,
+            gdk::MemoryFormat::B8g8r8x8,
+            &data,
+            stride,
+        ))
+    }
+
+    /// The comic panels in view, saved as a PNG where the user says.
+    pub fn save_comic(&self, app: &App, b: u64) {
+        let Some(pic) = self.comic_picture(b) else {
+            return;
+        };
+        let name: String = app
+            .title_of(b)
+            .chars()
+            .map(|c| {
+                if c == '/' || c == '\\' || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let d = gtk::FileDialog::builder()
+            .title(tr("Save the comic as a picture"))
+            .initial_name(format!("{name}.png"))
+            .build();
+        let toasts = self.toasts.clone();
+        d.save(Some(&self.win), gio::Cancellable::NONE, move |r| {
+            let Ok(f) = r else { return };
+            let Some(path) = f.path() else { return };
+            let ok = pic.save_to_png(&path).map_err(|e| e.to_string());
+            let msg = match ok {
+                Ok(()) => trf(
+                    "{name} saved",
+                    &[(
+                        "name",
+                        &path.file_name().unwrap_or_default().to_string_lossy(),
+                    )],
+                ),
+                Err(e) => trf("Could not save the picture: {e}", &[("e", &e)]),
+            };
+            toasts.add_toast(adw::Toast::new(&msg));
+        });
+    }
+
     fn buffer_menu_model(&self, app: &App, b: u64) -> gio::Menu {
         let m = gio::Menu::new();
         let zoom = gio::MenuItem::new(None, None);
@@ -2090,6 +2145,10 @@ impl Window {
             }
             let sec = gio::Menu::new();
             sec.append_submenu(Some(&tr("Background")), &bgm);
+            sec.append(
+                Some(&tr("Save the comic as a picture…")),
+                Some("win.save-comic"),
+            );
             if kind == BufferKind::Channel {
                 sec.append(Some(&tr("Change topic…")), Some("win.edit-topic"));
                 sec.append(Some(&tr("Bans…")), Some("win.bans"));
@@ -3200,6 +3259,11 @@ pub fn test_hook(app: &Rc<App>) {
             && let Some(crate::app::Backend::Matrix(a)) = app.backends.borrow().get(&id)
         {
             a.create_room(name, "Made by a test".into(), false, true);
+        }
+        // SLOPPY_BALLOON_SAVE_COMIC=path: the comic in view as a picture
+        if let (Some(b), Ok(path)) = (found, std::env::var("SLOPPY_BALLOON_SAVE_COMIC")) {
+            let pic = w.comic_picture(b);
+            eprintln!("save-comic: {:?}", pic.map(|p| p.save_to_png(&path)));
         }
         // SLOPPY_BALLOON_SCROLL=top: the user scrolls to the top, a few times
         if let (Some(b), Ok(_)) = (found, std::env::var("SLOPPY_BALLOON_SCROLL")) {

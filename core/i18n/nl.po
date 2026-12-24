@@ -1481,3 +1481,12 @@ msgstr "Mensen in het kanaal"
 
 msgid "{n} more: search to find them"
 msgstr "Nog {n}: zoek om ze te vinden"
+
+msgid "Save the comic as a picture…"
+msgstr "De strip opslaan als afbeelding…"
+
+msgid "Save the comic as a picture"
+msgstr "De strip opslaan als afbeelding"
+
+msgid "Could not save the picture: {e}"
+msgstr "De afbeelding opslaan is mislukt: {e}"

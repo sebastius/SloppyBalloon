@@ -312,6 +312,59 @@ impl ComicView {
             .set((w - (cols as f64 * pw + (cols as f64 - 1.0) * GAP)) / 2.0);
     }
 
+    /// The panels in view (whole rows), as a picture at twice the size: to save or share.
+    pub fn picture_of_view(&self) -> Option<cairo::ImageSurface> {
+        let app = self.app.upgrade()?;
+        let panels = self.panels();
+        let panels = panels.borrow();
+        if panels.is_empty() {
+            return None;
+        }
+        let (cols, pw, ph) = (self.cols.get().max(1), self.pw.get(), self.ph.get());
+        let (y0, y1) = (self.adj.value(), self.adj.value() + self.adj.page_size());
+        let rows: Vec<usize> = (0..panels.len().div_ceil(cols))
+            .filter(|r| {
+                let y = GAP + *r as f64 * (ph + GAP);
+                y + ph > y0 + ph / 3.0 && y < y1 - ph / 3.0
+            })
+            .collect();
+        let (first, last) = match (rows.first(), rows.last()) {
+            (Some(f), Some(l)) => (*f, *l),
+            _ => {
+                let l = (panels.len() - 1) / cols;
+                (l, l)
+            }
+        };
+        let n_rows = last - first + 1;
+        let used = (first * cols..((last + 1) * cols).min(panels.len())).count();
+        let n_cols = used.min(cols);
+        const K: i32 = 2;
+        let width = ((n_cols as f64 * (pw + GAP) + GAP) * K as f64).round() as i32;
+        let height = ((n_rows as f64 * (ph + GAP) + GAP) * K as f64).round() as i32;
+        let out = cairo::ImageSurface::create(cairo::Format::Rgb24, width, height).ok()?;
+        let cr = cairo::Context::new(&out).ok()?;
+        let th = comic_theme(&app.settings.str("comic_theme"));
+        let page = if adw::StyleManager::default().is_dark() {
+            th.page_dark
+        } else {
+            th.page_light
+        };
+        cr.set_source_rgb(page[0], page[1], page[2]);
+        let _ = cr.paint();
+        for i in first * cols..((last + 1) * cols).min(panels.len()) {
+            let Some(s) = self.surface_of(&app, &panels[i], K) else {
+                continue;
+            };
+            let (r, c) = (i / cols - first, i % cols);
+            let x = (GAP + c as f64 * (pw + GAP)) * K as f64;
+            let y = (GAP + r as f64 * (ph + GAP)) * K as f64;
+            let _ = cr.set_source_surface(&s, x.round(), y.round());
+            let _ = cr.paint();
+        }
+        drop(cr);
+        Some(out)
+    }
+
     fn rect(&self, i: usize) -> (f64, f64) {
         let cols = self.cols.get();
         let (r, c) = (i / cols, i % cols);
