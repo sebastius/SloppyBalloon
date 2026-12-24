@@ -9,7 +9,7 @@
 #   tools/build-apple.sh --debug   quicker, for working on the app
 #   tools/build-apple.sh --sim     quicker still: for the iPhone simulator only, optimised but
 #                                  without debug information (it takes gigabytes)
-#   tools/build-apple.sh --phone   the same, for an iPhone itself
+#   tools/build-apple.sh --phone   the same, for an iPhone itself and the simulator
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -26,7 +26,8 @@ if [ "${1:-}" = "--debug" ] || [ "${1:-}" = "--sim" ] || [ "${1:-}" = "--phone" 
 fi
 if [ "${1:-}" = "--sim" ] || [ "${1:-}" = "--phone" ]; then
     targets="aarch64-apple-ios-sim"
-    [ "$1" = "--phone" ] && targets="aarch64-apple-ios"
+    # an iPhone, and its simulator alongside (one XCFramework for both)
+    [ "$1" = "--phone" ] && targets="aarch64-apple-ios aarch64-apple-ios-sim"
     export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
     # the core itself optimised too (its dependencies always are): drawing the comic in an
     # unoptimised core makes switching channels slow

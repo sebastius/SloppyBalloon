@@ -24,6 +24,25 @@ enum TextFont {
         }
     }
 
+    /// The same font for UIKit (justified text is drawn by UIKit).
+    static func uiFont(kind: String, size: Double, bold: Bool = false, italic: Bool = false, mono: Bool = false) -> UIFont {
+        let base = size > 0 ? size : UIFont.preferredFont(forTextStyle: .body).pointSize
+        var f: UIFont
+        switch mono ? "monospaced" : kind {
+        case "monospaced": f = .monospacedSystemFont(ofSize: base, weight: .regular)
+        case "comic": f = UIFont(name: "ComicRelief-Regular", size: base) ?? .systemFont(ofSize: base)
+        case "serif", "rounded":
+            let d = UIFont.systemFont(ofSize: base).fontDescriptor.withDesign(kind == "serif" ? .serif : .rounded)
+            f = d.map { UIFont(descriptor: $0, size: base) } ?? .systemFont(ofSize: base)
+        default: f = .systemFont(ofSize: base)
+        }
+        var traits = f.fontDescriptor.symbolicTraits
+        if bold { traits.insert(.traitBold) }
+        if italic { traits.insert(.traitItalic) }
+        if let d = f.fontDescriptor.withSymbolicTraits(traits) { f = UIFont(descriptor: d, size: base) }
+        return f
+    }
+
     static func font(kind: String, size: Double) -> Font {
         let base = size > 0 ? size : UIFont.preferredFont(forTextStyle: .body).pointSize
         switch kind {
@@ -44,7 +63,14 @@ extension AppModel {
     /// How the text view lays out a line: its font, the room between lines, and whether the
     /// nicks stand in a column of their own, right-aligned (as in many IRC programs).
     var textLayout: TextLayout {
-        TextLayout(font: textFont, spacing: double("apple_line_spacing"), column: string("apple_text_align") == "column")
+        let align = string("apple_text_alignment")
+        return TextLayout(
+            font: textFont, kind: string("apple_text_font"), size: double("apple_text_size"),
+            spacing: double("apple_line_spacing"), column: string("apple_text_align") == "column",
+            time: !bool("show_timestamps") ? .off : (string("apple_time_place") == "inline" ? .inline : .column),
+            seconds: bool("apple_time_seconds"),
+            alignment: TextLayout.Alignment(rawValue: align) ?? .leading,
+            brackets: value("apple_nick_brackets") as? Bool ?? true)
     }
 }
 
@@ -61,9 +87,72 @@ extension Line {
 }
 
 struct TextLayout {
+    enum Time { case off, column, inline }
+    enum Alignment: String, CaseIterable { case leading, center, trailing, justified }
+
     var font = Font.body
+    var kind = ""
+    var size = 0.0
     var spacing = 0.0
     var column = false
+    var time = Time.off
+    var seconds = false
+    var alignment = Alignment.leading
+    var brackets = true
     /// the width of the nick column
     static let nickWidth: CGFloat = 96
+
+    var timeWidth: CGFloat { seconds ? 58 : 40 }
+
+    func uiFont(bold: Bool = false, italic: Bool = false, mono: Bool = false) -> UIFont {
+        TextFont.uiFont(kind: kind, size: size, bold: bold, italic: italic, mono: mono)
+    }
+
+    var textAlignment: TextAlignment {
+        switch alignment {
+        case .center: return .center
+        case .trailing: return .trailing
+        default: return .leading
+        }
+    }
+
+    var frameAlignment: SwiftUI.Alignment {
+        switch alignment {
+        case .center: return .center
+        case .trailing: return .trailing
+        default: return .leading
+        }
+    }
+}
+
+/// Justified text: SwiftUI cannot, so UIKit draws it (selectable, links work).
+struct JustifiedText: UIViewRepresentable {
+    let text: NSAttributedString
+    let spacing: Double
+
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView()
+        v.isEditable = false
+        v.isScrollEnabled = false
+        v.backgroundColor = .clear
+        v.textContainerInset = .zero
+        v.textContainer.lineFragmentPadding = 0
+        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return v
+    }
+
+    func updateUIView(_ v: UITextView, context: Context) {
+        let s = NSMutableAttributedString(attributedString: text)
+        let p = NSMutableParagraphStyle()
+        p.alignment = .justified
+        p.lineSpacing = spacing
+        s.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: s.length))
+        v.attributedText = s
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView v: UITextView, context: Context) -> CGSize? {
+        let w = proposal.width ?? 320
+        let h = v.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: w, height: ceil(h))
+    }
 }

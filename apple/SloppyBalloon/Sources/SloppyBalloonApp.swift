@@ -23,26 +23,63 @@ struct SloppyBalloonApp: App {
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+    /// on a phone: the channels in their panel over the conversation
+    @State private var showingList = true
+
+    @ViewBuilder
+    private var detail: some View {
+        if let b = model.selected, model.bufs[b] != nil {
+            ChatView(buffer: b).id(b)
+        } else {
+            ContentUnavailableView {
+                Label(tr("Sloppy Balloon"), systemImage: "bubble.left.and.bubble.right")
+            } description: {
+                Text(model.configs.isEmpty ? tr("Add a network to start chatting.") : tr("Pick a channel."))
+            } actions: {
+                if model.configs.isEmpty {
+                    Button(tr("Add Network…")) { addingNetwork = true }.buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
     @State private var addingNetwork = false
     @State private var enteringKey: String?
     @State private var key = ""
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView {
-            BufferList(addingNetwork: $addingNetwork, showingSettings: $model.showingSettings)
-        } detail: {
-            if let b = model.selected, model.bufs[b] != nil {
-                ChatView(buffer: b).id(b)
-            } else {
-                ContentUnavailableView {
-                    Label(tr("Sloppy Balloon"), systemImage: "bubble.left.and.bubble.right")
-                } description: {
-                    Text(model.configs.isEmpty ? tr("Add a network to start chatting.") : tr("Pick a channel."))
-                } actions: {
-                    if model.configs.isEmpty {
-                        Button(tr("Add Network…")) { addingNetwork = true }.buttonStyle(.borderedProminent)
+        Group {
+            if width == .compact {
+                // a phone: the conversation fills the screen, the channels slide in over it
+                NavigationStack {
+                    detail
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button { withAnimation(.snappy) { showingList = true } } label: {
+                                    Image(systemName: "sidebar.leading")
+                                }
+                                .accessibilityLabel(tr("Channels"))
+                            }
+                        }
+                }
+                .overlay(alignment: .leading) {
+                    // a swipe from the left edge brings the channels
+                    Color.clear.frame(width: 18).contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 15).onEnded { g in
+                            if g.translation.width > 50 { withAnimation(.snappy) { showingList = true } }
+                        })
+                }
+                .drawer($showingList, edge: .leading) {
+                    BufferList(addingNetwork: $addingNetwork, showingSettings: $model.showingSettings) {
+                        withAnimation(.snappy) { showingList = false }
                     }
+                }
+            } else {
+                NavigationSplitView {
+                    BufferList(addingNetwork: $addingNetwork, showingSettings: $model.showingSettings)
+                } detail: {
+                    detail
                 }
             }
         }

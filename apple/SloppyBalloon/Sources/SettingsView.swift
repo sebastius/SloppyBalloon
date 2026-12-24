@@ -12,7 +12,6 @@ struct SettingsView: View {
                 Section(tr("Appearance")) {
                     picker("language", tr("Language"), [("auto", tr("System"))] + languages().map { ($0, languageName($0)) })
                     picker("default_view", tr("Show channels as"), [("comic", tr("Comic")), ("text", tr("Text"))])
-                    toggle("show_timestamps", tr("Show times"))
                     picker("joins", tr("Joins and parts"), [("show", tr("Show")), ("compact", tr("Compact")), ("hide", tr("Hide"))])
                     toggle("show_motd", tr("Show the message of the day"))
                     toggle("nick_colors", tr("Coloured nicknames"))
@@ -30,14 +29,24 @@ struct SettingsView: View {
                             Text(sp == 0 ? tr("Tight") : "\(Int(sp)) pt").tag(sp)
                         }
                     }
+                    picker("apple_text_alignment", tr("Alignment"), [
+                        ("leading", tr("Left")), ("justified", tr("Justified")), ("center", tr("Centred")), ("trailing", tr("Right")),
+                    ])
                     picker("apple_text_align", tr("Nicks"), [("inline", tr("Before the words")), ("column", tr("In a column"))])
+                    Toggle(tr("Brackets around nicks"), isOn: Binding(
+                        get: { model.value("apple_nick_brackets") as? Bool ?? true }, set: { model.set("apple_nick_brackets", $0) }))
+                    toggle("show_timestamps", tr("Show times"))
+                    if model.bool("show_timestamps") {
+                        picker("apple_time_place", tr("Times"), [("column", tr("In a column")), ("inline", tr("In the line"))])
+                        toggle("apple_time_seconds", tr("With seconds"))
+                    }
                     VStack(alignment: .leading, spacing: 2 + model.textLayout.spacing) {
                         LineRow(
                             line: Line.sample, words: tr("The quick brown fox jumps over the lazy dog"),
-                            timestamps: false, formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
+                            timestamps: model.bool("show_timestamps"), formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
                         LineRow(
                             line: Line.sample2, words: tr("Pack my box with five dozen liquor jugs, and then some more of them."),
-                            timestamps: false, formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
+                            timestamps: model.bool("show_timestamps"), formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
                     }
                 }
                 Section(tr("Comic")) {

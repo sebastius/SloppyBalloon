@@ -111,7 +111,7 @@ struct ChatView: View {
             }
             if buf?.info.kind == .channel {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingMembers = true } label: { Image(systemName: "person.2") }
+                    Button { withAnimation(.snappy) { showingMembers = true } } label: { Image(systemName: "person.2") }
                         .accessibilityLabel(tr("People"))
                 }
             }
@@ -128,7 +128,9 @@ struct ChatView: View {
                 model.input(buffer, "/topic \(t)")
             }
         }
-        .sheet(isPresented: $showingMembers) { MembersView(buffer: buffer) }
+        .drawer($showingMembers, edge: .trailing, width: 300) {
+            MembersView(buffer: buffer) { withAnimation(.snappy) { showingMembers = false } }
+        }
         .sheet(item: $picked) { f in
             UploadOffer(buffer: buffer, file: f) { url in text = text.isEmpty ? url : text + " " + url }
         }
@@ -449,10 +451,11 @@ struct LineRow: View {
                     .lineLimit(1)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if timestamps {
-                    Text(Date(timeIntervalSince1970: line.time), format: .dateTime.hour().minute())
+                if timeColumn {
+                    Text(timeWords)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.tertiary)
+                        .frame(width: layout.timeWidth, alignment: .leading)
                 }
                 if layout.column {
                     // the nick right-aligned in its column, the words beside it
@@ -461,17 +464,9 @@ struct LineRow: View {
                         .lineLimit(1)
                         .truncationMode(.head)
                         .frame(width: TextLayout.nickWidth, alignment: .trailing)
-                    Text(linked(said))
-                        .font(layout.font)
-                        .lineSpacing(layout.spacing)
-                        .textSelection(.enabled)
-                        .foregroundStyle(color)
+                    words(inlineTime + said)
                 } else {
-                    Text(linked(who + said))
-                        .font(layout.font)
-                        .lineSpacing(layout.spacing)
-                        .textSelection(.enabled)
-                        .foregroundStyle(color)
+                    words(inlineTime + who + said)
                 }
             }
             if !line.reactions.isEmpty || line.threadReplies > 0 {
@@ -487,11 +482,58 @@ struct LineRow: View {
                         Text("💬 \(line.threadReplies)").font(.caption)
                     }
                 }
-                .padding(.leading, (timestamps ? 44 : 0) + (layout.column ? TextLayout.nickWidth + 6 : 0))
+                .padding(.leading, (timeColumn ? layout.timeWidth + 6 : 0) + (layout.column ? TextLayout.nickWidth + 6 : 0))
             }
         }
         .padding(.vertical, 1)
         .background(line.highlight ? Color.yellow.opacity(0.18) : .clear)
+    }
+
+    private var timeColumn: Bool { timestamps && layout.time == .column }
+
+    private var timeWords: String {
+        let d = Date(timeIntervalSince1970: line.time)
+        return layout.seconds
+            ? d.formatted(.dateTime.hour().minute().second()) : d.formatted(.dateTime.hour().minute())
+    }
+
+    /// The time in the line itself, when it is not in a column.
+    private var inlineTime: AttributedString {
+        guard timestamps, layout.time == .inline else { return AttributedString() }
+        var t = AttributedString(timeWords + " ")
+        t.foregroundColor = .secondary
+        t.uiKit.foregroundColor = .tertiaryLabel
+        t.uiKit.font = layout.uiFont()
+        return t
+    }
+
+    /// The words of a line, aligned as the settings say.
+    @ViewBuilder
+    private func words(_ text: AttributedString) -> some View {
+        if layout.alignment == .justified {
+            JustifiedText(text: uiText(linked(text)), spacing: layout.spacing)
+        } else {
+            Text(linked(text))
+                .font(layout.font)
+                .lineSpacing(layout.spacing)
+                .multilineTextAlignment(layout.textAlignment)
+                .textSelection(.enabled)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity, alignment: layout.frameAlignment)
+        }
+    }
+
+    /// For UIKit: the base font and colour where a run has none of its own.
+    private func uiText(_ text: AttributedString) -> NSAttributedString {
+        let s = NSMutableAttributedString(
+            attributedString: (try? NSAttributedString(text, including: \.uiKit)) ?? NSAttributedString(string: String(text.characters)))
+        let all = NSRange(location: 0, length: s.length)
+        let base = UIColor(color)
+        s.enumerateAttributes(in: all) { attrs, range, _ in
+            if attrs[.font] == nil { s.addAttribute(.font, value: layout.uiFont(), range: range) }
+            if attrs[.foregroundColor] == nil { s.addAttribute(.foregroundColor, value: base, range: range) }
+        }
+        return s
     }
 
     private var color: Color {
@@ -503,7 +545,7 @@ struct LineRow: View {
     }
 
     /// IRC's formatting codes as styles (the core reads them).
-    static func formatted(_ text: String, font base: Font = .body) -> AttributedString {
+    static func formatted(_ text: String, font base: Font = .body, layout: TextLayout? = nil) -> AttributedString {
         var out = AttributedString()
         for span in formatSpans(text: text) {
             var a = AttributedString(span.text)
@@ -512,12 +554,27 @@ struct LineRow: View {
             if st.mono { font = font.monospaced() }
             if st.bold { font = font.bold() }
             if st.italic { font = font.italic() }
-            if st.bold || st.italic || st.mono { a.font = font }
-            if st.underline { a.underlineStyle = .single }
-            if st.strike { a.strikethroughStyle = .single }
+            if st.bold || st.italic || st.mono {
+                a.font = font
+                if let layout { a.uiKit.font = layout.uiFont(bold: st.bold, italic: st.italic, mono: st.mono) }
+            }
+            if st.underline {
+                a.underlineStyle = .single
+                a.uiKit.underlineStyle = .single
+            }
+            if st.strike {
+                a.strikethroughStyle = .single
+                a.uiKit.strikethroughStyle = .single
+            }
             let (fg, bg) = st.reverse ? (st.bg, st.fg) : (st.fg, st.bg)
-            if let c = fg.flatMap(Color.init(hex:)) { a.foregroundColor = c }
-            if let c = bg.flatMap(Color.init(hex:)) { a.backgroundColor = c }
+            if let c = fg.flatMap(Color.init(hex:)) {
+                a.foregroundColor = c
+                a.uiKit.foregroundColor = UIColor(c)
+            }
+            if let c = bg.flatMap(Color.init(hex:)) {
+                a.backgroundColor = c
+                a.uiKit.backgroundColor = UIColor(c)
+            }
             out += a
         }
         return out
@@ -529,7 +586,7 @@ struct LineRow: View {
         var w = ""
         if !line.nick.isEmpty {
             switch line.kind {
-            case .privmsg: w = layout.column ? line.nick : "<\(line.nick)> "
+            case .privmsg: w = layout.column ? line.nick : (layout.brackets ? "<\(line.nick)> " : "\(line.nick): ")
             case .action: w = layout.column ? "* \(line.nick)" : "* \(line.nick) "
             case .notice: w = layout.column ? "-\(line.nick)-" : "-\(line.nick)- "
             default: break
@@ -537,15 +594,17 @@ struct LineRow: View {
         }
         var s = AttributedString(w)
         s.font = layout.font.weight(.semibold)
+        s.uiKit.font = layout.uiFont(bold: true)
         if nickColors, !line.own, let c = Color(hex: NickColors.color(line.nick, dark: scheme == .dark)) {
             s.foregroundColor = c
+            s.uiKit.foregroundColor = UIColor(c)
         }
         return s
     }
 
     /// The words.
     private var said: AttributedString {
-        var s = formatting ? Self.formatted(words, font: layout.font) : AttributedString(strip(text: words))
+        var s = formatting ? Self.formatted(words, font: layout.font, layout: layout) : AttributedString(strip(text: words))
         if line.edited { s += AttributedString(" " + tr("(edited)")) }
         return s
     }
@@ -568,17 +627,22 @@ struct LineRow: View {
     }
 }
 
+/// The people in a channel, in a panel from the right.
 struct MembersView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     let buffer: UInt64
+    let close: () -> Void
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
             let isup = model.session.isupport(network: model.bufs[buffer]?.info.network ?? 0)
             let members = (model.members[buffer] ?? []).sorted {
                 let (a, b) = (isup?.rank(prefixes: $0.prefix) ?? 99, isup?.rank(prefixes: $1.prefix) ?? 99)
                 return a != b ? a < b : $0.nick.lowercased() < $1.nick.lowercased()
+            }
+            DrawerHeader(title: trf("{n} people", ["n": "\(members.count)"])) {
+                Button { close() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel(tr("Done"))
             }
             List(members, id: \.nick) { m in
                 HStack {
@@ -592,7 +656,7 @@ struct MembersView: View {
                 }
                 .contextMenu {
                     Button(tr("Who is this?"), systemImage: "person.text.rectangle") {
-                        dismiss()
+                        close()
                         model.whois(buffer, m.nick)
                     }
                     if m.nick != model.myNick(model.bufs[buffer]?.info.network ?? 0) {
@@ -602,10 +666,10 @@ struct MembersView: View {
                         }
                     }
                 }
+                .listRowBackground(Color.clear)
             }
-            .navigationTitle(trf("{n} people", ["n": "\(members.count)"]))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(tr("Done")) { dismiss() } }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 }

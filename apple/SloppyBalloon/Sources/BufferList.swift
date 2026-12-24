@@ -13,18 +13,65 @@ struct BufferList: View {
     @State private var showingMentions = false
     @State private var listingChannels: UInt64?
     @State private var ignoring: UInt64?
+    /// in a panel over the conversation (on a phone): what closes it, after a pick
+    var close: (() -> Void)?
 
     var body: some View {
+        if close != nil {
+            VStack(spacing: 0) {
+                DrawerHeader(title: tr("Sloppy Balloon")) { actions }
+                list.scrollContentBackground(.hidden).listStyle(.sidebar)
+            }
+        } else {
+            list
+                .navigationTitle(tr("Sloppy Balloon"))
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { mentionsButton }
+                    ToolbarItem(placement: .primaryAction) { mainMenu }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        mentionsButton
+        mainMenu
+    }
+
+    private var mentionsButton: some View {
+        Button { showingMentions = true } label: {
+            Image(systemName: model.mentionsUnseen > 0 ? "bell.badge" : "bell")
+        }
+        .accessibilityLabel(tr("Mentions"))
+    }
+
+    private var mainMenu: some View {
+        Menu {
+            Button(tr("Add Network…"), systemImage: "plus") { addingNetwork = true }
+            ForEach(model.matrixAccounts(), id: \.0) { id, name in
+                Button(trf("Find a Room on {name}…", ["name": name]), systemImage: "magnifyingglass") { findingRooms = id }
+            }
+            Divider()
+            Button(tr("Settings"), systemImage: "gear") { showingSettings = true }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+    }
+
+    private var selection: Binding<UInt64?> {
         @Bindable var model = model
-        List(selection: $model.selected) {
+        return close == nil ? $model.selected : .constant(nil)
+    }
+
+    @ViewBuilder
+    private var netSections: some View {
             ForEach(sortedNets) { net in
                 // a section per group (Matrix: spaces, rooms, conversations); the network's
                 // heading over the first
                 ForEach(Array(groups(of: net).enumerated()), id: \.element.0) { i, group in
                     Section {
                         ForEach(group.1) { buf in
-                            BufferRow(buf: buf, server: buf.info.kind == .server)
-                                .tag(buf.id)
+                            row(buf)
                                 .contextMenu {
                                     if buf.info.kind != .server {
                                         Button(closeWords(buf), systemImage: "xmark", role: .destructive) { model.close(buf.id) }
@@ -51,6 +98,10 @@ struct BufferList: View {
                     }
                 }
             }
+    }
+
+    @ViewBuilder
+    private var lonelySections: some View {
             // accounts without networks (not logged in yet, or refused): to change or remove them
             ForEach(lonelyAccounts, id: \.id) { a in
                 Section {
@@ -67,27 +118,12 @@ struct BufferList: View {
                     .contextMenu { netMenu(a.id, nil) }
                 }
             }
-        }
-        .navigationTitle(tr("Sloppy Balloon"))
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { showingMentions = true } label: {
-                    Image(systemName: model.mentionsUnseen > 0 ? "bell.badge" : "bell")
-                }
-                .accessibilityLabel(tr("Mentions"))
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button(tr("Add Network…"), systemImage: "plus") { addingNetwork = true }
-                    ForEach(model.matrixAccounts(), id: \.0) { id, name in
-                        Button(trf("Find a Room on {name}…", ["name": name]), systemImage: "magnifyingglass") { findingRooms = id }
-                    }
-                    Divider()
-                    Button(tr("Settings"), systemImage: "gear") { showingSettings = true }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-            }
+    }
+
+    private var list: some View {
+        List(selection: selection) {
+            netSections
+            lonelySections
         }
         .sheet(isPresented: $showingMentions) { MentionsView() }
         .sheet(item: Binding(get: { listingChannels.map { Ident(id: "\($0)") } }, set: { listingChannels = $0.flatMap { UInt64($0.id) } })) { n in
@@ -123,6 +159,25 @@ struct BufferList: View {
             guard let id = c["id"] as? String, !used.contains(id) else { return nil }
             let name = c["name"] as? String ?? ""
             return (id, name.isEmpty ? (c["url"] as? String ?? c["host"] as? String ?? id) : name)
+        }
+    }
+
+    /// A buffer in the list; in a panel, a tap opens it and closes the panel.
+    @ViewBuilder
+    private func row(_ buf: Buf) -> some View {
+        if let close {
+            Button {
+                model.selected = buf.id
+                close()
+            } label: {
+                BufferRow(buf: buf, server: buf.info.kind == .server).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(
+                model.selected == buf.id
+                    ? RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.22)) : nil)
+        } else {
+            BufferRow(buf: buf, server: buf.info.kind == .server).tag(buf.id)
         }
     }
 
