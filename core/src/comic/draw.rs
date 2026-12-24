@@ -9,13 +9,13 @@ use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use harfrust::GlyphId;
+use harfrust::font::glyph::bitmap::{Origin, Pixels};
+use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use resvg::tiny_skia::{
     self as sk, Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, PathBuilder,
     Pixmap, PixmapPaint, Rect, Stroke, StrokeDash, Transform,
 };
-use harfrust::GlyphId;
-use harfrust::font::glyph::bitmap::{Origin, Pixels};
-use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use resvg::usvg;
 
 use super::art::{Character, Library, Part, Pose};
@@ -418,7 +418,9 @@ impl Renderer {
             // a colour emoji is a picture
             let ppem = (st.size * (cv.t.sy as f64).abs()).round().max(1.0) as f32;
             let font = face.font();
-            if let Some(img) = font.bitmap_strikes().select_bitmap(gid, Some(ppem.max(16.0)))
+            if let Some(img) = font
+                .bitmap_strikes()
+                .select_bitmap(gid, Some(ppem.max(16.0)))
                 && let Pixels::Png(png) = img.pixels()
                 && let Ok(bm) = Pixmap::decode_png(png)
             {

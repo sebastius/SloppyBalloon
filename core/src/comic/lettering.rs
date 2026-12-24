@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use harfrust::Tag;
 use harfrust::font::attribute::Style as FontStyle;
 use harfrust::font::{Font, Variation};
-use harfrust::Tag;
 
 /// A cache of faces, kept for good.
 type Faces<K> = OnceLock<Mutex<HashMap<K, Option<&'static Face>>>>;
