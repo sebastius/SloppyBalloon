@@ -5,5 +5,7 @@ set -e
 H=/var/opt/thelounge
 mkdir -p "$H/users"
 [ -f "$H/config.js" ] || cp /seed/config.js "$H/config.js"
-[ -f "$H/users/tester.json" ] || cp /seed/users/tester.json "$H/users/tester.json"
+for u in /seed/users/*.json; do
+  [ -f "$H/users/${u##*/}" ] || cp "$u" "$H/users/${u##*/}"
+done
 exec thelounge start

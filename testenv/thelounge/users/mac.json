@@ -1,0 +1,70 @@
+{
+  "password": "$2a$11$x3.akE7xIrzC9Y1bvW6Cyu6fQwmIpAWgskog24.WNlYyTRMRo9wpu",
+  "log": true,
+  "sessions": {},
+  "clientSettings": {},
+  "networks": [
+    {
+      "uuid": "6b0d1c1e-0000-4000-8000-000000000003",
+      "name": "BalloonTest",
+      "host": "ergo",
+      "port": 6697,
+      "tls": true,
+      "userDisconnected": false,
+      "rejectUnauthorized": false,
+      "password": "",
+      "nick": "mac",
+      "username": "mac",
+      "realname": "Mac Tester",
+      "leaveMessage": "",
+      "sasl": "",
+      "saslAccount": "",
+      "saslPassword": "",
+      "commands": [],
+      "ignoreList": [],
+      "channels": [
+        {
+          "name": "#test",
+          "key": ""
+        },
+        {
+          "name": "#comics",
+          "key": ""
+        },
+        {
+          "name": "#lobby",
+          "key": ""
+        }
+      ]
+    },
+    {
+      "uuid": "6b0d1c1e-0000-4000-8000-000000000004",
+      "name": "ClassicTest",
+      "host": "inspircd",
+      "port": 6697,
+      "tls": true,
+      "userDisconnected": false,
+      "rejectUnauthorized": false,
+      "password": "",
+      "nick": "mac",
+      "username": "mac",
+      "realname": "Mac Tester",
+      "leaveMessage": "",
+      "sasl": "",
+      "saslAccount": "",
+      "saslPassword": "",
+      "commands": [],
+      "ignoreList": [],
+      "channels": [
+        {
+          "name": "#test",
+          "key": ""
+        },
+        {
+          "name": "#comics",
+          "key": ""
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
-"""Bots for the test setup's Matrix servers: they make the accounts (the bots' and tester's),
-a space with rooms, a private conversation with tester, and keep the rooms busy with what
+"""Bots for the test setup's Matrix servers: they make the accounts (the bots' and the
+testers': tester for this machine, mac for the Mac), a space with rooms, a private
+conversation with each tester, and keep the rooms busy with what
 Matrix has and IRC hasn't: edits, replies, reactions, deletions, threads, typing,
 formatted text. Only the Python standard library.
 
@@ -22,7 +23,7 @@ import urllib.parse
 import urllib.request
 
 BOTS = ["alice", "bob", "carol", "dave", "erin", "frank"]
-TESTER = ("tester", "tester")
+TESTERS = [("tester", "tester"), ("mac", "mac")]
 PASSWORD = "botpassword"
 PACE = float(os.environ.get("MATRIX_PACE", "6"))
 MAS_URL = os.environ.get("MAS_URL", "http://mas:8080")
@@ -206,7 +207,7 @@ def connect(server, base, name, password):
 
 # --- the rooms --------------------------------------------------------------------------
 
-def setup(alice, tester, others):
+def setup(alice, testers, others):
     host = alice.mxid.split(":", 1)[1]
     rooms = {}
     space = alice.alias(f"#balloon:{host}")
@@ -225,10 +226,16 @@ def setup(alice, tester, others):
             alice.state(space, "m.space.child", {"via": [host]}, rid)
             alice.state(rid, "m.space.parent", {"via": [host], "canonical": True}, space)
         rooms[name] = rid
-    for c in [tester] + others:
+    for c in testers + others:
         for rid in [space] + list(rooms.values()):
             c.join(rid)
-    # a private conversation between alice and tester, once
+    # a private conversation between alice and each tester, once
+    for tester in testers:
+        dm(alice, tester)
+    return rooms
+
+
+def dm(alice, tester):
     try:
         direct = tester.call("GET", f"/user/{q(tester.mxid)}/account_data/m.direct")
     except Error as e:
@@ -242,9 +249,14 @@ def setup(alice, tester, others):
         tester.join(rid)
         direct[alice.mxid] = [rid]
         tester.call("PUT", f"/user/{q(tester.mxid)}/account_data/m.direct", direct)
-        alice.call("PUT", f"/user/{q(alice.mxid)}/account_data/m.direct", {tester.mxid: [rid]})
-        alice.send(rid, {"msgtype": "m.text", "body": "Hi tester! Say !help in a room."})
-    return rooms
+        try:
+            mine = alice.call("GET", f"/user/{q(alice.mxid)}/account_data/m.direct")
+        except Error:
+            mine = {}
+        mine[tester.mxid] = [rid]
+        alice.call("PUT", f"/user/{q(alice.mxid)}/account_data/m.direct", mine)
+        name = tester.mxid[1:].split(":")[0]
+        alice.send(rid, {"msgtype": "m.text", "body": f"Hi {name}! Say !help in a room."})
 
 
 def text(c, room, reply_to=None, thread=None):
@@ -369,8 +381,8 @@ def run(server, base):
 
 def busy(server, base):
     bots = [connect(server, base, name, PASSWORD) for name in BOTS]
-    tester = connect(server, base, *TESTER)
-    rooms = setup(bots[0], tester, bots[1:])
+    testers = [connect(server, base, *t) for t in TESTERS]
+    rooms = setup(bots[0], testers, bots[1:])
     print(f"{server}: ready, rooms {', '.join(rooms)}")
     quiet = set()
     threading.Thread(target=listen, args=(bots[0], bots, quiet), daemon=True).start()

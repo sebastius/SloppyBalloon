@@ -3,10 +3,10 @@
 #
 #   BalloonTest  Ergo (NickServ, ChanServ, SASL, history, IRCv3)  127.0.0.1:16667, TLS 16697
 #   ClassicTest  InspIRCd 4 with Anope 2 services                  127.0.0.1:26667, TLS 26697
-#   The Lounge   user tester / tester, on both networks            http://127.0.0.1:19000
+#   The Lounge   users tester and mac (password = name)            http://127.0.0.1:19000
 #   Matrix       Synapse (balloon.test, logins through MAS)        http://127.0.0.1:18008
 #                Continuwuity (classic.test)                        http://127.0.0.1:18448
-#                tester / tester on both, with bots
+#                tester and mac (password = name) on both, with bots
 #
 # Only on 127.0.0.1, and with made-up passwords: not for a real server.
 
