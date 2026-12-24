@@ -13,7 +13,7 @@ enum I18n {
             setting.isEmpty || setting == "auto"
             ? (Locale.preferredLanguages.first ?? "en") : setting
         language = languageOf(code: code)
-        table = translations(language: language)
+        table = (AppStrings.tables[language] ?? [:]).merging(translations(language: language)) { _, core in core }
     }
 
     static func tr(_ text: String) -> String { table[text] ?? text }

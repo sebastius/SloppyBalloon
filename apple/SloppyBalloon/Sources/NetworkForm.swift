@@ -64,7 +64,7 @@ struct NetworkForm: View {
                 case .irc: ircFields
                 }
             }
-            .navigationTitle(configId == nil ? tr("Add Network") : tr("Edit Network"))
+            .navigationTitle(configId == nil ? tr("New Network") : tr("Edit Network"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel")) { dismiss() } }

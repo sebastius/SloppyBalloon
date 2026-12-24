@@ -61,6 +61,16 @@ struct ContentView: View {
         }
         .background(BrowserLogin(url: model.loginURL) { model.loginURL = nil })
         .onAppear {
+            #if DEBUG
+                // for screenshots in the simulator: -show settings | characters | none
+                switch UserDefaults.standard.string(forKey: "show") {
+                case "settings":
+                    showingSettings = true
+                    return
+                case "none": return
+                default: break
+                }
+            #endif
             if model.configs.isEmpty { addingNetwork = true }
         }
     }
