@@ -35,7 +35,9 @@ The iPhone simulator uses the Mac's network, so it gets there too; a real iPhone
 So that the two do not get in each other's way:
 
 - **Each machine has its own accounts.** Linux uses `tester`, the Mac uses `mac` (password
-  `mac`): on both Matrix servers, in The Lounge, and as its IRC nick. Ignore lists, read
+  `mac`): on both Matrix servers and in The Lounge. On IRC the nicks `tester` and `mac` are
+  taken by The Lounge, so straight to IRC the Mac is `mac2`, and Linux uses a nick of its
+  own per test (e.g. `ignoretest`). Ignore lists, read
   markers, devices and keys are then each their own. The bots, channels and rooms are shared;
   alice has a private conversation with both. Tests that make accounts of their own give
   them names of their own.

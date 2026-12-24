@@ -864,7 +864,19 @@ impl Inner {
         let from = s(&m["from"], "nick");
         let own = m["self"].as_bool().unwrap_or(false);
         let time = parse_time(m);
-        let hl = m["highlight"].as_bool().unwrap_or(false) && !own;
+        // The Lounge marks every line in a conversation with one person a highlight; there
+        // only a line that names us is one (the conversation itself is noticed anyway)
+        let query =
+            e.st.bufs
+                .get(&b)
+                .is_some_and(|x| x.kind == BufferKind::Query);
+        let hl = !own
+            && if query {
+                let me = e.st.nets.get(&net).map(|n| n.nick.as_str()).unwrap_or("");
+                crate::irc::is_highlight(&crate::proto::ISupport::default(), me, &[], &text)
+            } else {
+                m["highlight"].as_bool().unwrap_or(false)
+            };
         let ev =
             |kind: LineKind, args: Vec<String>| Line::event(kind, &from, args).at(time).own(own);
         let mut line = match typ.as_str() {

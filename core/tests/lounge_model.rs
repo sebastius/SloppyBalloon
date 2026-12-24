@@ -217,6 +217,31 @@ fn an_account_in_the_model() {
     members.sort();
     assert_eq!(members, vec!["@bob", "me"]);
 
+    // in a conversation with one person The Lounge calls every line a highlight: only one
+    // that names us is
+    let q = bufs.iter().find(|b| b.name == "bob").unwrap().id;
+    p.event("more", json!({"chan": 3, "messages": []}));
+    let mut hi = |id: i64, text: &str| {
+        let mut m = msg(id, "message", "bob", text);
+        m["highlight"] = json!(true);
+        p.event("msg", json!({"chan": 3, "msg": m}));
+    };
+    hi(30, "just talking");
+    hi(31, "me, look");
+    let end = Instant::now() + Duration::from_secs(5);
+    while session.lines(q, 10).len() < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let hl: Vec<(String, bool)> = session
+        .lines(q, 10)
+        .into_iter()
+        .map(|l| (l.text, l.highlight))
+        .collect();
+    assert_eq!(
+        hl,
+        vec![("just talking".into(), false), ("me, look".into(), true)]
+    );
+
     // we type, look, mute
     acc.input(t.id, "hello".into());
     assert_eq!(p.until("input"), json!({"target": 2, "text": "hello"}));

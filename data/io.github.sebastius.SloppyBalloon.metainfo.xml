@@ -61,6 +61,15 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.7.1" date="2026-12-24">
+      <description>
+        <p>Fixes.</p>
+        <ul>
+          <li>Through The Lounge, a private conversation no longer marks every line as a highlight: only one that names you</li>
+          <li>The comic's lettering uses a maintained text shaping library; it looks the same</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.7.0" date="2026-12-24">
       <description>
         <p>Ignoring, reporting, and pictures in Matrix.</p>

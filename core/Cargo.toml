@@ -33,13 +33,13 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 resvg = { version = "0.51.0", default-features = false }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7.1"
-rustybuzz = "0.20.1"
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 unicode-general-category = "1.1.0"
 uniffi = { version = "0.33.0", features = ["cli"] }
+harfrust = "0.16.2"
 
 # the drawing (resvg, tiny-skia) and the shaping are slow unoptimised: optimise the
 # dependencies in debug builds too
