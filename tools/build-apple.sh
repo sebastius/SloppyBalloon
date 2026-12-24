@@ -7,8 +7,8 @@
 #
 #   tools/build-apple.sh           optimised, as for a release (slow: link-time optimisation)
 #   tools/build-apple.sh --debug   quicker, for working on the app
-#   tools/build-apple.sh --sim     quicker still: debug, for the iPhone simulator only, without
-#                                  debug information (it takes gigabytes)
+#   tools/build-apple.sh --sim     quicker still: for the iPhone simulator only, optimised but
+#                                  without debug information (it takes gigabytes)
 #   tools/build-apple.sh --phone   the same, for an iPhone itself
 set -eu
 
@@ -28,6 +28,9 @@ if [ "${1:-}" = "--sim" ] || [ "${1:-}" = "--phone" ]; then
     targets="aarch64-apple-ios-sim"
     [ "$1" = "--phone" ] && targets="aarch64-apple-ios"
     export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    # the core itself optimised too (its dependencies always are): drawing the comic in an
+    # unoptimised core makes switching channels slow
+    export CARGO_PROFILE_DEV_OPT_LEVEL=2
 fi
 
 for tool in cargo rustup xcodebuild; do

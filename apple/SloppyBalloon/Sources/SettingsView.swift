@@ -25,9 +25,20 @@ struct SettingsView: View {
                             Text(size == 0 ? tr("System") : "\(Int(size)) pt").tag(size)
                         }
                     }
-                    LineRow(
-                        line: Line.sample, words: tr("The quick brown fox jumps over the lazy dog"),
-                        timestamps: false, formatting: false, nickColors: model.bool("nick_colors"), font: model.textFont)
+                    Picker(tr("Line spacing"), selection: Binding(get: { model.double("apple_line_spacing") }, set: { model.set("apple_line_spacing", $0) })) {
+                        ForEach(TextFont.spacings, id: \.self) { sp in
+                            Text(sp == 0 ? tr("Tight") : "\(Int(sp)) pt").tag(sp)
+                        }
+                    }
+                    picker("apple_text_align", tr("Nicks"), [("inline", tr("Before the words")), ("column", tr("In a column"))])
+                    VStack(alignment: .leading, spacing: 2 + model.textLayout.spacing) {
+                        LineRow(
+                            line: Line.sample, words: tr("The quick brown fox jumps over the lazy dog"),
+                            timestamps: false, formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
+                        LineRow(
+                            line: Line.sample2, words: tr("Pack my box with five dozen liquor jugs, and then some more of them."),
+                            timestamps: false, formatting: false, nickColors: model.bool("nick_colors"), layout: model.textLayout)
+                    }
                 }
                 Section(tr("Comic")) {
                     NavigationLink {

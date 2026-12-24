@@ -110,6 +110,12 @@ final class AppModel {
     @ObservationIgnored private var refused: Set<String> = []
     @ObservationIgnored private var comics: [UInt64: ComicBuf] = [:]
     @ObservationIgnored private var renderers: [String: ComicRenderer] = [:]
+    /// drawn comic panels, at most about 200 MB of them
+    @ObservationIgnored let panelImages: NSCache<NSString, PanelImage> = {
+        let c = NSCache<NSString, PanelImage>()
+        c.totalCostLimit = 200 << 20
+        return c
+    }()
     /// a ban list asked for with /banlist, to show
     var showingBans: UInt64?
     @ObservationIgnored private var started = false

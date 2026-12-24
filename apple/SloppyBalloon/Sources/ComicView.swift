@@ -66,12 +66,11 @@ struct PanelView: View {
     let buffer: UInt64
     let restyled: Int
     @Binding var reporting: Line?
-    @State private var image: CGImage?
-    @State private var links: [LinkArea] = []
+    @State private var drawn: PanelImage?
 
     var body: some View {
         ZStack {
-            if let image {
+            if let image = (cached ?? drawn)?.image {
                 Image(decorative: image, scale: scale)
                     .resizable()
                     .interpolation(.high)
@@ -92,10 +91,24 @@ struct PanelView: View {
         }
         .accessibilityElement()
         .accessibilityLabel(words)
-        .task(id: "\(panel.seq)/\(panel.rev)/\(Int(side * scale))/\(pictureState)/\(restyled)/\(model.comicStyle(dark: dark))") { await draw() }
+        .task(id: cacheKey) { await draw() }
     }
 
+    /// The panel as it is drawn now: drawn once, kept a while (going back to a channel is quick).
+    private var cacheKey: String {
+        "\(buffer)/\(panel.seq)/\(panel.rev)/\(Int(side * scale))/\(pictureState)/\(restyled)/\(model.background(buffer))/\(model.comicStyle(dark: dark))"
+    }
+
+    private var cached: PanelImage? { model.panelImages.object(forKey: cacheKey as NSString) }
+
+    private var links: [LinkArea] { (cached ?? drawn)?.links ?? [] }
+
     private func draw() async {
+        let key = cacheKey
+        if let c = model.panelImages.object(forKey: key as NSString) {
+            drawn = c
+            return
+        }
         let px = UInt32(max(1, side * scale))
         let renderer = model.renderer(for: model.background(buffer), dark: dark)
         let p = panel
@@ -104,9 +117,10 @@ struct PanelView: View {
         let drawing = await Task.detached(priority: .userInitiated) {
             renderer.panel(panel: p, width: px, height: px, picture: picture, loading: loading)
         }.value
-        guard let drawing, !Task.isCancelled else { return }
-        image = cgImage(drawing)
-        links = drawing.links
+        guard let drawing, !Task.isCancelled, let image = cgImage(drawing) else { return }
+        let done = PanelImage(image: image, links: drawing.links)
+        model.panelImages.setObject(done, forKey: key as NSString, cost: Int(px * px * 4))
+        drawn = done
     }
 
     private func tapped(_ at: CGPoint) {
@@ -153,5 +167,15 @@ struct PanelView: View {
             let who = b.actor >= 0 && Int(b.actor) < panel.actors.count ? panel.actors[Int(b.actor)].nick + ": " : ""
             return who + b.lines.joined(separator: " ")
         }.joined(separator: ". ")
+    }
+}
+
+/// A drawn panel, and where its links are.
+final class PanelImage {
+    let image: CGImage
+    let links: [LinkArea]
+    init(image: CGImage, links: [LinkArea]) {
+        self.image = image
+        self.links = links
     }
 }

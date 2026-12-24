@@ -158,6 +158,9 @@ struct BufferMenu: View {
                     }
                 }
             }
+            Section {
+                Button(tr("Settings"), systemImage: "gear") { model.showingSettings = true }
+            }
         } label: {
             Image(systemName: "ellipsis")
         }

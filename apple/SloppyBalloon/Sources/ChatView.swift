@@ -352,9 +352,10 @@ struct LinesView: View {
         let lines = (model.lines[buffer] ?? []).compactMap { l in
             model.words(l, buffer).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Shown(line: l, words: $0) }
         }.filter { q.isEmpty || $0.words.localizedCaseInsensitiveContains(q) || $0.line.nick.localizedCaseInsensitiveContains(q) }
+        let layout = model.textLayout
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: 2 + layout.spacing) {
                     if isMatrix, model.bufs[buffer]?.info.kind != .server {
                         Button(tr("Load Older Messages")) { model.more(buffer) }
                             .font(.footnote)
@@ -366,7 +367,7 @@ struct LinesView: View {
                             LineRow(
                                 line: s.line, words: s.words, timestamps: model.bool("show_timestamps"),
                                 formatting: model.bool("mirc_colors"), nickColors: model.bool("nick_colors"),
-                                font: model.textFont)
+                                layout: layout)
                                 .contextMenu { menu(s.line) }
                             LinePreviews(buffer: buffer, line: s.line)
                         }
@@ -437,7 +438,7 @@ struct LineRow: View {
     /// IRC's colours, bold, italic... shown (else taken out)
     var formatting = true
     var nickColors = true
-    var font = Font.body
+    var layout = TextLayout()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -453,10 +454,25 @@ struct LineRow: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
-                Text(attributed)
-                    .font(font)
-                    .textSelection(.enabled)
-                    .foregroundStyle(color)
+                if layout.column {
+                    // the nick right-aligned in its column, the words beside it
+                    Text(who)
+                        .font(layout.font)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .frame(width: TextLayout.nickWidth, alignment: .trailing)
+                    Text(linked(said))
+                        .font(layout.font)
+                        .lineSpacing(layout.spacing)
+                        .textSelection(.enabled)
+                        .foregroundStyle(color)
+                } else {
+                    Text(linked(who + said))
+                        .font(layout.font)
+                        .lineSpacing(layout.spacing)
+                        .textSelection(.enabled)
+                        .foregroundStyle(color)
+                }
             }
             if !line.reactions.isEmpty || line.threadReplies > 0 {
                 HStack(spacing: 6) {
@@ -471,7 +487,7 @@ struct LineRow: View {
                         Text("💬 \(line.threadReplies)").font(.caption)
                     }
                 }
-                .padding(.leading, timestamps ? 44 : 0)
+                .padding(.leading, (timestamps ? 44 : 0) + (layout.column ? TextLayout.nickWidth + 6 : 0))
             }
         }
         .padding(.vertical, 1)
@@ -507,25 +523,36 @@ struct LineRow: View {
         return out
     }
 
-    /// The words, with links that open on a tap.
-    private var attributed: AttributedString {
-        // who said it, before the words: <nick> talk, * nick acts, -nick- notice
-        var who = ""
+    /// Who said it: <nick> talk, * nick acts, -nick- notice; in a column without the
+    /// brackets of talk.
+    private var who: AttributedString {
+        var w = ""
         if !line.nick.isEmpty {
             switch line.kind {
-            case .privmsg: who = "<\(line.nick)> "
-            case .action: who = "* \(line.nick) "
-            case .notice: who = "-\(line.nick)- "
+            case .privmsg: w = layout.column ? line.nick : "<\(line.nick)> "
+            case .action: w = layout.column ? "* \(line.nick)" : "* \(line.nick) "
+            case .notice: w = layout.column ? "-\(line.nick)-" : "-\(line.nick)- "
             default: break
             }
         }
-        var s = AttributedString(who)
-        s.font = font.weight(.semibold)
+        var s = AttributedString(w)
+        s.font = layout.font.weight(.semibold)
         if nickColors, !line.own, let c = Color(hex: NickColors.color(line.nick, dark: scheme == .dark)) {
             s.foregroundColor = c
         }
-        s += formatting ? Self.formatted(words, font: font) : AttributedString(strip(text: words))
+        return s
+    }
+
+    /// The words.
+    private var said: AttributedString {
+        var s = formatting ? Self.formatted(words, font: layout.font) : AttributedString(strip(text: words))
         if line.edited { s += AttributedString(" " + tr("(edited)")) }
+        return s
+    }
+
+    /// With links that open on a tap.
+    private func linked(_ text: AttributedString) -> AttributedString {
+        var s = text
         if let d = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let plain = String(s.characters)
             for m in d.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {

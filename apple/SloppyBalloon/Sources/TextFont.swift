@@ -11,7 +11,9 @@ enum TextFont {
         ("comic", "Comic Relief"),
     ]
     /// the sizes to choose from; 0: the system's (and so its text size setting)
-    static let sizes: [Double] = [0, 13, 15, 17, 19, 21, 24]
+    static let sizes: [Double] = [0, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 21, 24]
+    /// room between lines, in points
+    static let spacings: [Double] = [0, 2, 4, 6, 8, 12]
 
     /// Comic Relief for the text views (the comic itself draws with the core's copy).
     static func register() {
@@ -38,6 +40,12 @@ extension AppModel {
     var textFont: Font {
         TextFont.font(kind: string("apple_text_font"), size: double("apple_text_size"))
     }
+
+    /// How the text view lays out a line: its font, the room between lines, and whether the
+    /// nicks stand in a column of their own, right-aligned (as in many IRC programs).
+    var textLayout: TextLayout {
+        TextLayout(font: textFont, spacing: double("apple_line_spacing"), column: string("apple_text_align") == "column")
+    }
 }
 
 extension Line {
@@ -46,4 +54,16 @@ extension Line {
         id: 0, time: 0, kind: .privmsg, nick: "alice", text: "", own: false, highlight: false, history: false,
         code: "", args: [], tags: [:], msgid: "", edited: false, deleted: false, reply: nil, reactions: [],
         threadReplies: 0)
+    static let sample2 = Line(
+        id: 1, time: 0, kind: .privmsg, nick: "bob", text: "", own: false, highlight: false, history: false,
+        code: "", args: [], tags: [:], msgid: "", edited: false, deleted: false, reply: nil, reactions: [],
+        threadReplies: 0)
+}
+
+struct TextLayout {
+    var font = Font.body
+    var spacing = 0.0
+    var column = false
+    /// the width of the nick column
+    static let nickWidth: CGFloat = 96
 }
