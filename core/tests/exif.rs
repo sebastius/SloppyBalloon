@@ -33,3 +33,14 @@ fn locations() {
     assert!(!has_location(b"hello".to_vec()));
     assert_eq!(without_location(b"hello".to_vec()), b"hello");
 }
+
+/// A file made so that taking out one XMP part would make the bytes around it into another
+/// (found by fuzzing): nothing that names a place may be left.
+#[test]
+fn nested_xmp() {
+    let d = data("exif-nested-xmp.jpg");
+    assert!(has_location(d.clone()));
+    let clean = without_location(d.clone());
+    assert!(!has_location(clean.clone()));
+    assert_eq!(clean.len(), d.len());
+}

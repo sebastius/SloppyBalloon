@@ -43,9 +43,8 @@ fn xmp_has_gps(x: &[u8]) -> bool {
         .any(|w| x.windows(w.len()).any(|s| s == *w))
 }
 
-fn jpeg(d: &mut Vec<u8>, strip: bool) -> bool {
+fn jpeg(d: &mut [u8], strip: bool) -> bool {
     let mut found = false;
-    let mut drop: Vec<(usize, usize)> = Vec::new();
     let mut i = 2;
     while i + 4 <= d.len() && d[i] == 0xFF {
         let marker = d[i + 1];
@@ -66,15 +65,15 @@ fn jpeg(d: &mut Vec<u8>, strip: bool) -> bool {
                 found |= tiff(&mut d[start + EXIF_HEADER.len()..end], strip);
             } else if d[start..end].starts_with(XMP_HEADER) && xmp_has_gps(&d[start..end]) {
                 found = true;
-                drop.push((i, end));
+                // blanked rather than taken out: nothing moves, so the bytes around it cannot
+                // become a new part that names a place (in a file made that way, found by
+                // fuzzing); spaces are allowed as padding in XMP
+                if strip {
+                    d[start + XMP_HEADER.len()..end].fill(b' ');
+                }
             }
         }
         i = end;
-    }
-    if strip {
-        for (a, b) in drop.into_iter().rev() {
-            d.drain(a..b);
-        }
     }
     found
 }
@@ -175,7 +174,8 @@ fn boxes(d: &[u8], from: usize, to: usize) -> Vec<([u8; 4], usize, usize)> {
             1 => break,
             n => (8, n),
         };
-        if size < head || i + size > to {
+        // a size from the file can be anything: past the end, or past what a number holds
+        if size < head || i.checked_add(size).is_none_or(|end| end > to) {
             break;
         }
         out.push((kind, i + head, i + size));
@@ -272,13 +272,14 @@ fn heif(d: &mut [u8], strip: bool) -> bool {
                 p += off_n;
                 let len = be(d, p, len_n).unwrap_or(0);
                 p += len_n;
+                // offsets and lengths from the file: added with care, they can be anything
                 let start = match method {
-                    0 => Some(base + off),
-                    1 => idat.map(|i| i + base + off),
+                    0 => base.checked_add(off),
+                    1 => idat.and_then(|i| i.checked_add(base)?.checked_add(off)),
                     _ => None,
                 };
                 if let Some(start) = start
-                    && start + len <= d.len()
+                    && start.checked_add(len).is_some_and(|e| e <= d.len())
                 {
                     // a length of 0: to the end of the file
                     let end = if len == 0 { d.len() } else { start + len };
@@ -294,7 +295,9 @@ fn heif(d: &mut [u8], strip: bool) -> bool {
             let Some(skip) = be(d, start, 4) else {
                 continue;
             };
-            let t = start + 4 + skip;
+            let Some(t) = start.checked_add(4 + skip) else {
+                continue;
+            };
             if t < end {
                 found |= tiff(&mut d[t..end], strip);
             }
@@ -453,6 +456,44 @@ fn tiff(t: &mut [u8], strip: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box whose 64-bit size runs past what a number holds (found by fuzzing): no panic.
+    #[test]
+    fn huge_box_size() {
+        let mut d = Vec::new();
+        d.extend_from_slice(&[0, 0, 0, 12]);
+        d.extend_from_slice(b"ftyp");
+        d.extend_from_slice(&[0xff, 0xfe, 0xff, 0xff]);
+        d.extend_from_slice(&[0, 0, 0, 1]);
+        d.extend_from_slice(b"meta");
+        d.extend_from_slice(&[0xff; 8]);
+        d.extend_from_slice(&[0xff; 100]);
+        assert!(!has_location(d.clone()));
+        assert_eq!(without_location(d.clone()), d);
+    }
+
+    /// Taking out one XMP part makes the bytes around it into another (found by fuzzing).
+    #[test]
+    fn nested_xmp() {
+        let xmp = |inner: &[u8]| {
+            let mut body = XMP_HEADER.to_vec();
+            body.extend_from_slice(b"<x exif:GPSLatitude=\"52,1N\"/>");
+            body.extend_from_slice(inner);
+            let mut seg = vec![0xFF, 0xE1];
+            seg.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+            seg.extend_from_slice(&body);
+            seg
+        };
+        // the outer part ends with a fill byte, the inner part's marker follows it
+        let inner = xmp(b"");
+        let mut d = vec![0xFF, 0xD8, 0xFF];
+        let mut outer = xmp(&[0xFF]);
+        outer.extend_from_slice(&inner[1..]);
+        d.extend_from_slice(&outer);
+        d.extend_from_slice(&[0xFF, 0xD9]);
+        assert!(has_location(d.clone()));
+        assert!(!has_location(without_location(d)));
+    }
 
     #[test]
     fn xmp_blanked() {

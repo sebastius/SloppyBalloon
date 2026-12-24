@@ -1,0 +1,35 @@
+# Fuzzing: the code that reads what servers and files send (IRC lines, formatting codes,
+# ignore masks, the metadata of pictures to upload) gets millions of odd inputs, to find
+# what makes it crash or hang. Every Monday, and by hand; see core/fuzz.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install nightly --profile minimal
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Build
+        working-directory: core
+        run: cargo +nightly fuzz build
+      - name: Run each target for five minutes
+        working-directory: core
+        run: |
+          for t in irc_line format ignore exif; do
+            cargo +nightly fuzz run "$t" -- -max_total_time=300 -timeout=5 -rss_limit_mb=2048
+          done
+      - name: Keep what it found
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts
+          path: core/fuzz/artifacts
