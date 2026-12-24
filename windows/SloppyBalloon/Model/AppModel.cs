@@ -40,6 +40,9 @@ internal sealed class AppModel
     /// <summary>Someone said something where the user was not looking: for a notification.</summary>
     public event Action<BufferItem, Line>? LineHeard;
 
+    /// <summary>A Matrix account must sign in again (its id, what went wrong).</summary>
+    public event Action<string, string>? SignInFailed;
+
     /// <summary>A Matrix picture fetched (for the comic and the text).</summary>
     public event Action<MatrixEvent.Media>? MediaCame;
 
@@ -286,6 +289,12 @@ internal sealed class AppModel
         if (Config(id) is { } saved) StartBackend(saved);
     }
 
+    /// <summary>A Matrix account signed in anew: its session forgotten, so the server asks
+    /// again (in the browser, or with the password the user gives).</summary>
+    public void SignInAgain(string id) => ChangeNetwork(id, new JsonObject { ["session"] = "" });
+
+    public bool IsMatrixAccount(string id) => backends.GetValueOrDefault(id) is MatrixAccount;
+
     public void RemoveNetwork(string id)
     {
         StopBackend(id);
@@ -507,7 +516,11 @@ internal sealed class AppModel
                 Status?.Invoke(NameOf(id), T("Sign in in your browser"), false);
                 break;
             case MatrixEvent.LoginFailed f:
-                Status?.Invoke(NameOf(id), T("Login failed: {e}").Replace("{e}", f.Message), true);
+                SignInFailed?.Invoke(id, T("Login failed: {e}").Replace("{e}", f.Message));
+                break;
+            case MatrixEvent.Failed f when f.Message.Contains("refresh token", StringComparison.OrdinalIgnoreCase):
+                // the session cannot be renewed (its token was used up): only signing in again helps
+                SignInFailed?.Invoke(id, f.Message);
                 break;
             case MatrixEvent.Failed f:
                 Status?.Invoke(NameOf(id), f.Message, true);
@@ -596,11 +609,26 @@ internal sealed class AppModel
         {
             l = new ObservableCollection<LineItem>();
             var name = Buffers.FirstOrDefault(b => b.Id == buffer)?.info.Name ?? "";
-            foreach (var line in session.Lines(buffer, MaxLines))
-                if (Item(line, name) is { } item) l.Add(item);
+            var compact = Str("joins") == "compact";
+            foreach (var line in session.Lines(buffer, MaxLines)) Append(l, line, name, compact);
             lines[buffer] = l;
         }
         return l;
+    }
+
+    /// <summary>A line at the end of a buffer's rows: into the run before it if both fold.</summary>
+    private void Append(ObservableCollection<LineItem> list, Line line, string bufferName, bool compact)
+    {
+        if (Item(line, bufferName) is not { } item) return;
+        if (compact && LineItem.Folds(line) && list.Count > 0 && LineItem.Folds(list[^1].Line))
+            list[^1] = list[^1].With(line, item.AllWords.First());
+        else list.Add(item);
+    }
+
+    /// <summary>A fold opened or closed.</summary>
+    public void Toggle(ulong buffer, LineItem row)
+    {
+        if (lines.TryGetValue(buffer, out var list) && list.IndexOf(row) is >= 0 and var i) list[i] = row.Toggled();
     }
 
     private LineItem? Item(Line line, string bufferName)
@@ -698,7 +726,7 @@ internal sealed class AppModel
                 if (lines.TryGetValue(l.Buffer, out var list) && (list.Count == 0 || l.Line.Id > list[^1].Id))
                 {
                     var name = Buffers.FirstOrDefault(b => b.Id == l.Buffer)?.info.Name ?? "";
-                    if (Item(l.Line, name) is { } item) list.Add(item);
+                    Append(list, l.Line, name, Str("joins") == "compact");
                     while (list.Count > MaxLines) list.RemoveAt(0);
                 }
                 if (comics.TryGetValue(l.Buffer, out var cb)) cb.Add(l.Line);
@@ -712,9 +740,10 @@ internal sealed class AppModel
             case ModelEvent.LineChanged l:
                 if (lines.TryGetValue(l.Buffer, out var ll))
                 {
-                    var i = ll.ToList().FindLastIndex(x => x.Id == l.Line.Id);
+                    var i = ll.ToList().FindLastIndex(x => x.Lines.Any(y => y.Id == l.Line.Id));
                     var name = Buffers.FirstOrDefault(b => b.Id == l.Buffer)?.info.Name ?? "";
-                    if (i >= 0 && Item(l.Line, name) is { } item) ll[i] = item;
+                    if (i >= 0 && Item(l.Line, name) is { } item)
+                        ll[i] = ll[i].IsFold ? ll[i].Replaced(l.Line, item.AllWords.First()) : item;
                 }
                 break;
             case ModelEvent.Cleared c:

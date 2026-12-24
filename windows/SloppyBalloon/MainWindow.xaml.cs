@@ -6,6 +6,9 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using System.Runtime.InteropServices.WindowsRuntime;
 using SloppyBalloon.Model;
 using Windows.System;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
+using System.Text.RegularExpressions;
 
 namespace SloppyBalloon;
 
@@ -30,6 +33,16 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         model.SettingChanged += OnSetting;
         model.MatrixNews += OnMatrixNews;
+        model.SignInFailed += (id, text) =>
+        {
+            StatusBar.Title = model.Configs.FirstOrDefault(c => c["id"]?.ToString() == id)?["name"]?.ToString() ?? "";
+            StatusBar.Message = text;
+            StatusBar.Severity = InfoBarSeverity.Error;
+            var again = new Button { Content = model.T("Sign In Again") };
+            again.Click += (_, _) => { StatusBar.IsOpen = false; model.SignInAgain(id); };
+            StatusBar.ActionButton = again;
+            StatusBar.IsOpen = true;
+        };
         model.NetworkStatus += n =>
         {
             if (shown is { } b && model.Buffers.FirstOrDefault(x => x.Id == b) is { IsServer: true } item && item.Network == n) Show(b);
@@ -111,6 +124,7 @@ public sealed partial class MainWindow : Window
     private void Show(ulong buffer)
     {
         shown = buffer;
+        ReadLook();
         var item = model.Buffers.FirstOrDefault(x => x.Id == buffer);
         BufferTitle.Text = item?.Name ?? "";
         BufferTopic.Text = item is { IsServer: true } ? model.StatusOf(item.Network) : item?.Topic ?? "";
@@ -367,6 +381,8 @@ public sealed partial class MainWindow : Window
             if (cid != null)
             {
                 items.Add(new MenuFlyoutSeparator());
+                if (model.IsMatrixAccount(cid))
+                    Item(items, "Sign In Again", "\uE8D7", () => model.SignInAgain(cid));
                 Item(items, "Edit Network…", "\uE70F", () => _ = Guard(() => NetworkDialog.Edit(model, cid, Content.XamlRoot)));
                 Item(items, "Remove Network…", "\uE74D", () => _ = Guard(() => NetworkDialog.ConfirmRemove(model, cid, Content.XamlRoot)));
             }
@@ -512,4 +528,125 @@ public sealed partial class MainWindow : Window
     }
 
     private readonly HashSet<string> askedKeys = new();
+
+    // ------------------------------------------------------------ the text
+
+    private bool timestamps = true, nickColors = true, mircColors = true;
+
+    private void ReadLook()
+    {
+        timestamps = model.Bool("show_timestamps");
+        nickColors = model.Bool("nick_colors");
+        mircColors = model.Bool("mirc_colors");
+    }
+
+    private static readonly Regex Url = new(@"\b(?:https?://|www\.)[^\s<>""']+[^\s<>""'.,;:!?)\]]", RegexOptions.IgnoreCase);
+
+    /// <summary>A row of the text came into view: its words with IRC's formatting and links.</summary>
+    private void OnLineShown(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.InRecycleQueue || args.Item is not LineItem row || args.ItemContainer.ContentTemplateRoot is not Grid g)
+            return;
+        try
+        {
+            var time = (TextBlock)g.Children[0];
+            var text = (RichTextBlock)g.Children[1];
+            time.Text = row.Time();
+            time.Visibility = timestamps ? Visibility.Visible : Visibility.Collapsed;
+            g.Background = row.Highlight
+                ? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(48, 0xF2, 0xC2, 0x00))
+                : null;
+            text.Opacity = row.Opacity;
+            text.Blocks.Clear();
+            var p = new Paragraph();
+            if (row.IsFold) Fold(p, row);
+            else
+            {
+                if (row.Nick.Length > 0)
+                {
+                    var nick = new Run { Text = row.Nick, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+                    if (nickColors) nick.Foreground = new SolidColorBrush(LineItem.NickColor(row.Nick));
+                    p.Inlines.Add(nick);
+                    p.Inlines.Add(new Run { Text = "  " });
+                }
+                Words(p.Inlines, row.Words);
+            }
+            text.Blocks.Add(p);
+        }
+        catch (Exception x)
+        {
+            App.Log(x);
+        }
+    }
+
+    /// <summary>A run of joins and parts: its summary, or (opened) each of them.</summary>
+    private void Fold(Paragraph p, LineItem row)
+    {
+        var link = new Hyperlink { UnderlineStyle = UnderlineStyle.None };
+        link.Inlines.Add(new Run { Text = row.Open ? "\u2296 " + model.T("Fold") : "\u2295 " + row.Summary(model.T) });
+        link.Click += (_, _) =>
+        {
+            if (shown is { } b) model.Toggle(b, row);
+        };
+        p.Inlines.Add(link);
+        if (!row.Open) return;
+        foreach (var w in row.AllWords)
+        {
+            p.Inlines.Add(new LineBreak());
+            p.Inlines.Add(new Run { Text = uniffi.balloon_core.BalloonCoreMethods.Strip(w) });
+        }
+    }
+
+    /// <summary>Words with IRC's formatting (bold, colours...) as runs, links clickable.</summary>
+    private void Words(InlineCollection to, string words)
+    {
+        foreach (var span in uniffi.balloon_core.BalloonCoreMethods.FormatSpans(words))
+        {
+            var st = span.Style;
+            var at = 0;
+            foreach (Match m in Url.Matches(span.Text))
+            {
+                if (m.Index > at) to.Add(Styled(span.Text[at..m.Index], st));
+                var url = m.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? "https://" + m.Value : m.Value;
+                if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+                {
+                    var h = new Hyperlink { NavigateUri = uri };
+                    h.Inlines.Add(new Run { Text = m.Value });
+                    ToolTipService.SetToolTip(h, uri.ToString());
+                    to.Add(h);
+                }
+                else to.Add(Styled(m.Value, st));
+                at = m.Index + m.Length;
+            }
+            if (at < span.Text.Length) to.Add(Styled(span.Text[at..], st));
+        }
+    }
+
+    private Run Styled(string text, uniffi.balloon_core.Style st)
+    {
+        var r = new Run { Text = text };
+        if (st.Bold) r.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
+        if (st.Italic) r.FontStyle = Windows.UI.Text.FontStyle.Italic;
+        if (st.Mono) r.FontFamily = new FontFamily("Consolas");
+        var deco = Windows.UI.Text.TextDecorations.None;
+        if (st.Underline) deco |= Windows.UI.Text.TextDecorations.Underline;
+        if (st.Strike) deco |= Windows.UI.Text.TextDecorations.Strikethrough;
+        r.TextDecorations = deco;
+        var fg = st.Reverse ? st.Bg : st.Fg;
+        if (mircColors && fg != null && Hex(fg) is { } c) r.Foreground = new SolidColorBrush(c);
+        return r;
+    }
+
+    private static Windows.UI.Color? Hex(string s)
+    {
+        if (s.Length != 7 || s[0] != '#') return null;
+        try
+        {
+            return Microsoft.UI.ColorHelper.FromArgb(255, Convert.ToByte(s[1..3], 16), Convert.ToByte(s[3..5], 16), Convert.ToByte(s[5..7], 16));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
 }

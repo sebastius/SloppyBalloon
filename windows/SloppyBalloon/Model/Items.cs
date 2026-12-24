@@ -104,30 +104,93 @@ public sealed class BufferItem : Observable
     }
 }
 
-/// <summary>A line of a buffer, as the text view shows it.</summary>
+/// <summary>
+/// A row of the text view: a line, or (joins and parts shown compact) a run of joins, parts,
+/// quits and nick changes in one row that opens when clicked.
+/// </summary>
 public sealed class LineItem
 {
     internal LineItem(Line line, string words)
     {
-        Line = line;
-        // an action: "* nick does something", as on IRC
-        // without IRC's formatting codes for now (they come later, as formatting)
-        words = BalloonCoreMethods.Strip(words);
-        Words = line.Kind == LineKind.Action ? $"* {line.Nick} {words}" : words;
+        Lines = new List<Line> { line };
+        this.words = new List<string> { words };
     }
 
-    internal Line Line { get; }
+    private LineItem(List<Line> lines, List<string> words, bool open)
+    {
+        Lines = lines;
+        this.words = words;
+        Open = open;
+    }
+
+    internal List<Line> Lines { get; }
+    private readonly List<string> words;
+    internal Line Line => Lines[^1];
     public ulong Id => Line.Id;
-    public string Words { get; }
-    public string Time => DateTimeOffset.FromUnixTimeMilliseconds((long)(Line.Time * 1000)).ToLocalTime().ToString("HH:mm");
-    public bool IsMessage => Line.Kind is LineKind.Privmsg or LineKind.Notice;
-    public string Nick => IsMessage ? Line.Nick : "";
-    public bool IsEvent => !IsMessage;
-    public bool Highlight => Line.Highlight;
-    /// <summary>After the nick, before the words.</summary>
-    public string Gap => IsMessage ? "  " : "";
+    internal bool Open { get; }
+
+    /// <summary>A run of more than one join, part and the like.</summary>
+    internal bool IsFold => Lines.Count > 1;
+
+    /// <summary>Whether a line folds into a run (compact): joins, parts, quits, nick changes of others.</summary>
+    internal static bool Folds(Line l) => l.Kind is LineKind.Join or LineKind.Part or LineKind.Quit or LineKind.Nick && !l.Own;
+
+    internal LineItem With(Line line, string w) =>
+        new(Lines.Append(line).ToList(), words.Append(w).ToList(), Open);
+
+    internal LineItem Toggled() => new(Lines, words, !Open);
+
+    internal LineItem Replaced(Line line, string w)
+    {
+        var i = Lines.FindIndex(x => x.Id == line.Id);
+        if (i < 0) return this;
+        var l = Lines.ToList();
+        var ws = words.ToList();
+        l[i] = line;
+        ws[i] = w;
+        return new LineItem(l, ws, Open);
+    }
+
+    /// <summary>The words of the row: IRC's formatting codes still in them (for the spans).</summary>
+    internal string Words => Line.Kind == LineKind.Action ? $"* {Line.Nick} {words[^1]}" : words[^1];
+
+    internal IEnumerable<string> AllWords => words;
+
+    public string Time(bool seconds = false) =>
+        DateTimeOffset.FromUnixTimeMilliseconds((long)(Lines[0].Time * 1000)).ToLocalTime().ToString(seconds ? "HH:mm:ss" : "HH:mm");
+
+    internal bool IsMessage => Line.Kind is LineKind.Privmsg or LineKind.Notice;
+    internal string Nick => IsMessage ? Line.Nick : "";
+    internal bool Highlight => Line.Highlight && !Line.Own;
     /// <summary>Joins, parts and the like: quieter than what people say.</summary>
-    public double Opacity => IsMessage || Line.Kind == LineKind.Action ? 1.0 : 0.6;
+    internal double Opacity => IsMessage || Line.Kind == LineKind.Action ? 1.0 : 0.6;
+
+    /// <summary>What a fold says: who came, went and changed names (as the other apps).</summary>
+    internal string Summary(Func<string, string> t)
+    {
+        static string Names(List<string> nicks, Func<string, string> t)
+        {
+            var seen = nicks.Distinct().ToList();
+            if (seen.Count <= 4) return string.Join(", ", seen);
+            return t("{names} and {n} more").Replace("{names}", string.Join(", ", seen.Take(3))).Replace("{n}", (seen.Count - 3).ToString());
+        }
+        var parts = new List<string>();
+        foreach (var (kind, one, many) in new[]
+                 {
+                     (LineKind.Join, "{n} joined", "{names} joined"), (LineKind.Part, "{n} left", "{names} left"),
+                     (LineKind.Quit, "{n} quit", "{names} quit"),
+                 })
+        {
+            var who = Lines.Where(l => l.Kind == kind).Select(l => l.Nick).ToList();
+            if (who.Distinct().Count() == 1) parts.Add(t(one).Replace("{n}", who[0]));
+            else if (who.Count > 0) parts.Add(t(many).Replace("{names}", Names(who, t)));
+        }
+        var nicks = Lines.Where(l => l.Kind == LineKind.Nick).ToList();
+        foreach (var l in nicks.Take(3))
+            parts.Add(t("{o} is now known as {n}").Replace("{o}", l.Nick).Replace("{n}", l.Args.FirstOrDefault() ?? ""));
+        if (nicks.Count > 3) parts.Add(t("{n} more nick changes").Replace("{n}", (nicks.Count - 3).ToString()));
+        return string.Join(" \u00b7 ", parts);
+    }
 
     private static readonly Windows.UI.Color[] Colors =
     {
@@ -138,13 +201,10 @@ public sealed class LineItem
     };
 
     /// <summary>A colour of its own for each nick, the same every time.</summary>
-    public Brush NickBrush
+    internal static Windows.UI.Color NickColor(string nick)
     {
-        get
-        {
-            uint h = 2166136261;
-            foreach (var c in Line.Nick.ToLowerInvariant()) h = (h ^ c) * 16777619;
-            return new SolidColorBrush(Colors[h % (uint)Colors.Length]);
-        }
+        uint h = 2166136261;
+        foreach (var c in nick.ToLowerInvariant()) h = (h ^ c) * 16777619;
+        return Colors[h % (uint)Colors.Length];
     }
 }

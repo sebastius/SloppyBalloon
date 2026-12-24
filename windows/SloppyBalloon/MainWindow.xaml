@@ -111,11 +111,11 @@
                     </Button>
                 </Grid>
                 <ListView x:Name="LineList" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"
-                          IsItemClickEnabled="False">
+                          IsItemClickEnabled="False" ContainerContentChanging="OnLineShown">
                     <ListView.ItemContainerStyle>
                         <Style TargetType="ListViewItem">
                             <Setter Property="MinHeight" Value="0" />
-                            <Setter Property="Padding" Value="12,2,12,2" />
+                            <Setter Property="Padding" Value="4,0,4,0" />
                         </Style>
                     </ListView.ItemContainerStyle>
                     <ListView.ItemsPanel>
@@ -125,17 +125,14 @@
                     </ListView.ItemsPanel>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="m:LineItem">
-                            <Grid ColumnSpacing="12">
+                            <Grid ColumnSpacing="12" Padding="8,2,8,2" CornerRadius="4">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="44" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{x:Bind Time}" Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}"
-                                           VerticalAlignment="Top" Margin="0,2,0,0" />
-                                <TextBlock Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True"
-                                           Opacity="{x:Bind Opacity}">
-                                    <Run Text="{x:Bind Nick}" FontWeight="SemiBold" Foreground="{x:Bind NickBrush}" /><Run Text="{x:Bind Gap}" /><Run Text="{x:Bind Words}" />
-                                </TextBlock>
+                                <TextBlock Opacity="0.5" Style="{StaticResource CaptionTextBlockStyle}"
+                                           VerticalAlignment="Top" Margin="0,3,0,0" MinWidth="36" />
+                                <RichTextBlock Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
