@@ -7,21 +7,35 @@
 > short leash: small, focused changes, short commit messages and PR descriptions, no
 > walls of generated text, comments or summaries. Say what changed and why, and that's it.
 
-A modern IRC client for the GNOME desktop that can show every channel as a **comic strip**,
-the way **Microsoft Comic Chat** (1996) did, or as an ordinary IRC text window. You can switch
-between the two at any moment with one button (Ctrl+E). Sloppy Balloon also connects to a
-**The Lounge** server, so you keep your networks, channels and history when your computer is off,
-and to **Matrix**, encrypted rooms included.
+A chat app that can show every conversation as a **comic strip**, the way **Microsoft Comic
+Chat** (1996) did, or as an ordinary text window. You can switch between the two at any moment
+with one button (Ctrl+E). It speaks three kinds of chat:
 
-It's the desktop sibling of the Comic Chat app for the WHY2025 badge and the
-cyd-comicchat project, and it uses the same comic engine and Microsoft's own
-Comic Chat art (released under the MIT licence). The art here is traced to vector
-outlines, so it stays sharp at any size and on HiDPI screens.
+- **IRC**, straight to any network;
+- **The Lounge**, so your networks, channels and history stay online when your device is off;
+- **Matrix**, encrypted rooms included.
+
+It is the bigger sibling of the Comic Chat app for the WHY2025 badge and the cyd-comicchat
+project, and it uses the same comic engine and Microsoft's own Comic Chat art (released under
+the MIT licence). The art here is traced to vector outlines, so it stays sharp at any size.
 
 | Comic view | Text view |
 |---|---|
 | ![Comic view](docs/screenshot-comic-light.png) | ![Text view](docs/screenshot-text-light.png) |
 | ![Comic view, dark](docs/screenshot-comic-dark.png) | ![Text view, dark](docs/screenshot-text-dark.png) |
+
+## Platforms
+
+One core in Rust does the chatting, the comics and the drawing; each platform gets an app of its
+own on top of it.
+
+| Platform | App | Status |
+|---|---|---|
+| Linux | GTK 4 and libadwaita | **Released**: a signed Flatpak, see [Installing](#installing) |
+| iPhone and iPad | SwiftUI | In development, see [apple/README.md](apple/README.md); TestFlight comes first |
+| Mac | SwiftUI: a macOS app of its own, on the same sources as the iPhone app | In development, together with the iPhone app |
+| Windows | WinUI | Planned |
+| Android | Jetpack Compose | Planned |
 
 On the iPhone and the Mac (in `apple/`, on the same core):
 
@@ -51,6 +65,8 @@ On the iPhone and the Mac (in `apple/`, on the same core):
 - Mute a channel (right-click it, or the channel menu): no count and no bold name for new
   messages; mentions still count. On The Lounge the mute is The Lounge's own, shared with its
   web page.
+- **Join a channel…** shows the network's channel list, to search by name or topic and join
+  with one click.
 - Right-click someone in the member list: private message, whois, and as an operator op,
   voice, kick and ban. The ban list (channel menu, or `/banlist`) shows who is banned, by whom
   and since when; lift a ban with one click or add one. `/op *` (or `/voice guest*`, `/deop *`, ...) works on everyone matching.
@@ -61,9 +77,10 @@ On the iPhone and the Mac (in `apple/`, on the same core):
 - Joins, parts and nick changes folded into one line that opens with a click (or shown, or
   hidden); wrapped lines line up with the start of the message.
 - Passwords and The Lounge's session token are kept in the GNOME keyring (libsecret).
-- Send files and pictures: paste, drop on the window or use the paperclip. The file is uploaded
-  (to catbox.moe or the temporary Litterbox; on The Lounge to its own uploader) and the link
-  goes into your message line. You are asked first.
+- Send files and pictures: paste, drop on the window or use the paperclip. You are asked first,
+  and where a photo was taken is removed if you want. On IRC the file is uploaded (to catbox.moe
+  or the temporary Litterbox; on The Lounge to its own uploader) and the link goes into your
+  message line; on Matrix it goes to the room through your own server.
 - Picture and link previews, both off by default (fetching a link tells its site you saw it).
 
 **The Lounge (v4)**
@@ -83,9 +100,22 @@ On the iPhone and the Mac (in `apple/`, on the same core):
   short quote above the balloon, reactions become stickers with their counts.
 - Right-click (or long-press) a message or balloon to answer it, in a thread too, react to it,
   or change or delete your own.
+- Pictures others send show under the message and in the comic; any file can be opened or
+  saved from the message menu. Files you send go through your own server, encrypted in
+  encrypted rooms.
+- Older messages load when you scroll to the top.
 - Threads open as a comic of their own; the root balloon shows how many replies there are.
 - Who is typing shows under the comic (sending your own typing can be turned off).
 - The character you appear as is kept in your Matrix profile, so others see you as you chose.
+
+**Ignoring and reporting**
+- Ignore someone from the menu of a person or a message, or with `/ignore` and `/unignore`.
+  What they said before is hidden too, and **Ignored people…** in the window menu lists them.
+- On IRC an ignore is a mask (`nick!user@host`, with `*` and `?`) kept with the network, and it
+  drops their messages, notices and invitations. On Matrix it is your account's own ignore list,
+  so it holds on all your devices.
+- Report a Matrix message to the administrators of your server, with a reason; you can ignore
+  the person at the same time.
 
 **Comic view**
 - All 31 Comic Chat characters; pick your own from the input bar, or with `/appear <name>`.
@@ -99,10 +129,12 @@ On the iPhone and the Mac (in `apple/`, on the same core):
 - Comic Chat's panel layout: a camera that zooms in on whoever is speaking, balloons in reading
   order, hyphenation (Dutch and English), a title panel with the cast, name tags.
 - Backgrounds per channel, paper themes (classic, newsprint, sepia, blue), lettering size.
+- Save the comic as a picture (window menu): the panels in view, at twice the size.
 
-**Desktop**
+**Linux app**
 - GTK 4 and libadwaita: follows the system's light or dark style, adaptive layout for narrow
   windows, keyboard shortcuts (press Ctrl+? to see them all).
+- **Ctrl+F** searches the window shown, with the number of matches and arrows to step through them.
 - Text themes: Adwaita, Solarized, Gruvbox, Nord, Dracula, mIRC, green terminal, comic paper;
   any font.
 - English and Dutch (follows your system language, or choose it in Preferences). The
@@ -111,7 +143,7 @@ On the iPhone and the Mac (in `apple/`, on the same core):
 
 ## Installing
 
-The easy way is the Flatpak from **<https://sebastius.github.io/SloppyBalloon/>**: click *Install*
+On Linux, the easy way is the Flatpak from **<https://sebastius.github.io/SloppyBalloon/>**: click *Install*
 (GNOME Software opens it), or in a terminal:
 
 ```sh
@@ -123,7 +155,7 @@ GNOME Software; the GNOME runtime comes from Flathub. There are builds for x86_6
 (ARM). Each
 [release](https://github.com/sebastius/SloppyBalloon/releases) also has a single `.flatpak` file.
 
-### From source
+### From source (Linux)
 
 Sloppy Balloon is written in Rust: a shared core (`core/`) and the GTK app on it (`app/`), see
 [ARCHITECTURE.md](ARCHITECTURE.md). It needs **GNOME 46 or newer** (GTK 4.14, libadwaita 1.5)
@@ -198,26 +230,38 @@ repository and install page on GitHub Pages and attach the bundle to a release.
 
 ```
 core/               the shared core in Rust: IRC protocol and connections, The Lounge, Matrix,
-                    the model of networks and channels, the comic engine, previews,
-                    uploads, settings and translations (see ARCHITECTURE.md)
-app/                the GTK app, on the core:
-  src/app.rs        networks, buffers, notifications, mentions, logs
-  src/window.rs     the main window: channel list, members, input line, menus, shortcuts
+                    the model of networks and channels, ignoring, the comic engine and its
+                    drawing, previews, uploads, settings and translations (see ARCHITECTURE.md);
+                    UniFFI makes it usable from Swift and other languages
+app/                the Linux app (GTK 4, libadwaita), on the core:
+  src/app.rs        networks, buffers, notifications, mentions, ignoring, logs
+  src/window.rs     the main window: channel list, members, input line, search, menus, shortcuts
   src/textview.rs   the text view;  src/comic.rs  the comic view and the character picker
   src/dialogs.rs    preferences, network editor, whois, bans, kick/ban, uploads
+  src/message.rs    the message menu: answer, react, change, delete, ignore, report, open, save
+  src/preview.rs    picture and link previews, Matrix pictures and files
   src/keys.rs       Matrix encryption: recovery key and verification
-  src/message.rs    the message menu: answer, react, change, delete
   src/rooms.rs      Matrix: find a room in a directory, make a new one
-data/               art, fonts, hyphenation patterns, icons, desktop files
+  src/channels.rs   IRC: the channel list to search and join
+  src/ignored.rs    the list of people you ignore
+apple/              the core as a Swift package (BalloonCore), and the iPhone and Mac app
+data/               art, fonts, hyphenation patterns, icons, desktop and metainfo files
+flatpak/            building and signing the Flatpak release, the install page
 testenv/            a test setup: two IRC networks with services, The Lounge, two Matrix
                     servers and bots
-tools/
-  vectorize_art.py  converts the Comic Chat bitmaps to vector art (potrace)
+tools/              the Apple build, the Flatpak's crate list, the art's vectorising
 ```
 
-To try the app against real servers without bothering anyone, `testenv/up.sh` starts two IRC
-networks (Ergo, and InspIRCd with Anope), a The Lounge and a crowd of bots in containers; see
-[testenv/README.md](testenv/README.md).
+## Testing
+
+`cargo test` in `core/` runs the core's tests; `cargo clippy -- -D warnings` must be clean in
+`core/` and `app/`. GitHub Actions does both for every change, and builds the Apple core on a Mac.
+
+To try the apps against real servers without bothering anyone, `testenv/up.sh` starts two IRC
+networks (Ergo, and InspIRCd with Anope), a The Lounge, two Matrix servers (Synapse with Matrix
+Authentication Service, and Continuwuity) and a crowd of bots in containers. One machine runs
+it; another can use it through an SSH tunnel. See [testenv/README.md](testenv/README.md). The
+Matrix integration tests run against it with `cargo test --test matrix -- --ignored`.
 
 The art in `data/art` was made with `tools/vectorize_art.py` from the PNG files of
 cyd-comicchat (which come from Microsoft's original `.avb`/`.bgb` files); it needs `potrace`
@@ -225,8 +269,13 @@ and Pillow.
 
 ## Security
 
-Found a security problem? Please report it privately, not in an issue: see
-[SECURITY.md](SECURITY.md).
+Found a security problem? Please report it privately through the repository's Security tab,
+not in an issue: see [SECURITY.md](SECURITY.md).
+
+Passwords, tokens and Matrix keys are kept in the system's keyring, never in files or logs. Every
+change to the crates, and a weekly run, checks them with `cargo audit` and `cargo deny` for
+known vulnerabilities, licences that do not fit and crates from unknown places (see
+`deny.toml`), and Dependabot keeps the GitHub Actions up to date.
 
 ## Licence
 

@@ -1,13 +1,14 @@
-# Known security problems in the crates the core and the app use (the RustSec advisories):
-# on every change to a Cargo.lock, and every Monday, as new advisories come out.
+# The crates the core and the app use: known security problems (the RustSec advisories, with
+# cargo audit and cargo deny), licences, and where they come from (cargo deny, see deny.toml).
+# On every change to a Cargo.lock or deny.toml, and every Monday, as new advisories come out.
 name: Security
 
 on:
   push:
     branches: [main]
-    paths: ["core/Cargo.lock", "app/Cargo.lock", ".github/workflows/security.yml"]
+    paths: ["core/Cargo.lock", "app/Cargo.lock", "deny.toml", ".github/workflows/security.yml"]
   pull_request:
-    paths: ["core/Cargo.lock", "app/Cargo.lock"]
+    paths: ["core/Cargo.lock", "app/Cargo.lock", "deny.toml"]
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
@@ -24,3 +25,15 @@ jobs:
         run: cargo audit --file core/Cargo.lock
       - name: The app's crates
         run: cargo audit --file app/Cargo.lock
+
+  deny:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: The core's crates
+        run: cargo deny --manifest-path core/Cargo.toml --config deny.toml check
+      - name: The app's crates
+        run: cargo deny --manifest-path app/Cargo.toml --config deny.toml check
