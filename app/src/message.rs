@@ -1,7 +1,9 @@
 //! What to do with a message (Matrix): answer it, in a thread too, react to it, change or
-//! delete your own, copy its text. Opened with a right-click (or a long press) on a line of
+//! delete your own, copy its text, open or save its file. Opened with a right-click (or a long press) on a line of
 //! the text view or on a balloon of the comic.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -9,7 +11,7 @@ use balloon_core::format::strip;
 use balloon_core::model::{Line, LineKind};
 use gtk::{gdk, gio, glib};
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::window::Window;
 
 thread_local! {
@@ -51,6 +53,10 @@ pub fn menu(w: &Rc<Window>, widget: &gtk::Widget, x: f64, y: f64, buffer: u64, l
         acts.append(Some(&tr("Change")), Some("msg.edit"));
     }
     acts.append(Some(&tr("Copy text")), Some("msg.copy"));
+    if line.code == "media" {
+        acts.append(Some(&tr("Open")), Some("msg.open"));
+        acts.append(Some(&tr("Save…")), Some("msg.save"));
+    }
     model.append_section(None, &acts);
     if mine {
         let del = gio::Menu::new();
@@ -159,9 +165,121 @@ pub fn menu(w: &Rc<Window>, widget: &gtk::Widget, x: f64, y: f64, buffer: u64, l
     );
     let l = line.clone();
     add("report", Box::new(move |w| ask_report(w, buffer, &l)));
+    let id = line.msgid.clone();
+    add(
+        "open",
+        Box::new(move |w| {
+            if let Some(app) = w.app() {
+                app.fetch_media(buffer, &id, false);
+            }
+        }),
+    );
+    let l = line.clone();
+    add("save", Box::new(move |w| save_media(w, buffer, &l)));
     pop.insert_action_group("msg", Some(&group));
     OPEN.with(|o| *o.borrow_mut() = Some(pop.downgrade()));
     pop.popup();
+}
+
+thread_local! {
+    /// Files being fetched to be saved, not opened: (buffer, msgid) → where.
+    static SAVE_TO: RefCell<HashMap<(u64, String), gio::File>> = RefCell::new(HashMap::new());
+}
+
+/// Save a message's file: where first, then it is fetched.
+pub fn save_media(w: &Rc<Window>, buffer: u64, line: &Line) {
+    let d = gtk::FileDialog::builder()
+        .title(tr("Save the file"))
+        .initial_name(line.text.as_str())
+        .build();
+    let (ww, msgid) = (Rc::downgrade(w), line.msgid.clone());
+    d.save(Some(&w.win), gio::Cancellable::NONE, move |r| {
+        let (Ok(f), Some(app)) = (r, ww.upgrade().and_then(|w| w.app())) else {
+            return;
+        };
+        SAVE_TO.with(|s| s.borrow_mut().insert((buffer, msgid.clone()), f));
+        app.fetch_media(buffer, &msgid, false);
+    });
+}
+
+/// A message's file came: saved where the user said, or else opened.
+pub fn media_got(
+    app: &Rc<crate::app::App>,
+    buffer: u64,
+    msgid: &str,
+    name: &str,
+    mime: &str,
+    data: Vec<u8>,
+    error: &str,
+) {
+    let toast = |t: String| {
+        if let Some(w) = app.window() {
+            w.toasts.add_toast(adw::Toast::new(&t));
+        }
+    };
+    let to = SAVE_TO.with(|s| s.borrow_mut().remove(&(buffer, msgid.to_string())));
+    if !error.is_empty() {
+        toast(trf(
+            "Could not get {name}: {e}",
+            &[("name", name), ("e", error)],
+        ));
+        return;
+    }
+    let file = match to {
+        Some(f) => f,
+        None => {
+            // opened from a folder of our own, by the app that opens such files
+            let dir = glib::user_cache_dir().join("sloppy-balloon").join("files");
+            let _ = std::fs::create_dir_all(&dir);
+            let safe: String = name
+                .chars()
+                .map(|c| {
+                    if c == '/' || c == '\\' || c.is_control() {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let safe = if safe.trim_matches('.').is_empty() {
+                "file".to_string()
+            } else {
+                safe
+            };
+            gio::File::for_path(dir.join(safe))
+        }
+    };
+    let saved = to_is_save(&file);
+    if let Err(e) = file.replace_contents(
+        &data,
+        None,
+        false,
+        gio::FileCreateFlags::REPLACE_DESTINATION,
+        gio::Cancellable::NONE,
+    ) {
+        toast(trf(
+            "Could not get {name}: {e}",
+            &[("name", name), ("e", &e.to_string())],
+        ));
+        return;
+    }
+    let _ = mime;
+    if saved {
+        toast(trf("{name} saved", &[("name", name)]));
+    } else {
+        let win = app.window();
+        gtk::FileLauncher::new(Some(&file)).launch(
+            win.as_ref().map(|w| &w.win),
+            gio::Cancellable::NONE,
+            |_| {},
+        );
+    }
+}
+
+/// Whether a file is one the user chose (not one in our own folder of opened files).
+fn to_is_save(f: &gio::File) -> bool {
+    let ours = glib::user_cache_dir().join("sloppy-balloon").join("files");
+    !f.path().is_some_and(|p| p.starts_with(&ours))
 }
 
 /// Report a message to the administrators of the user's server: why (they read it), and

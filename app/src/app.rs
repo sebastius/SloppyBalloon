@@ -277,6 +277,12 @@ impl App {
             }
         });
         let weak = Rc::downgrade(&app);
+        crate::preview::set_media_handler(move |buffer, msgid, preview| {
+            if let Some(app) = weak.upgrade() {
+                app.fetch_media(buffer, msgid, preview);
+            }
+        });
+        let weak = Rc::downgrade(&app);
         adw::StyleManager::default().connect_dark_notify(move |_| {
             if let Some(app) = weak.upgrade() {
                 app.restyle();
@@ -1133,6 +1139,14 @@ impl App {
                     {
                         self.mention_panels.borrow_mut().insert(line.id, p.seq);
                     }
+                    // through our own server: no other site learns of it, so always
+                    if shows_picture(line) {
+                        comic.image(
+                            line.nick.clone(),
+                            crate::preview::media_url(buffer, &line.msgid),
+                            when,
+                        );
+                    }
                     if self.settings.bool("image_previews") {
                         for (_a, _b, url) in
                             find_urls(&strip(line.text.clone())).into_iter().take(3)
@@ -1387,6 +1401,26 @@ impl App {
                 }
                 if let Some(w) = self.window() {
                     crate::dialogs::file_sent(&w, buffer, &name, &error);
+                }
+            }
+            MatrixEvent::Media {
+                buffer,
+                msgid,
+                preview,
+                data,
+                mime,
+                name,
+                error,
+            } => {
+                if !error.is_empty() {
+                    eprintln!("[{id}] Matrix file {msgid}: {error}");
+                }
+                if preview {
+                    let url = crate::preview::media_url(buffer, &msgid);
+                    let ok = error.is_empty() && !data.is_empty();
+                    self.previews.got_media(&url, ok.then_some(data));
+                } else {
+                    crate::message::media_got(self, buffer, &msgid, &name, &mime, data, &error);
                 }
             }
             MatrixEvent::Ignored { users } => {
@@ -2272,6 +2306,15 @@ impl App {
         }
     }
 
+    /// The file of a Matrix message (preview: a small picture of it); a Media event.
+    pub fn fetch_media(&self, buffer: u64, msgid: &str, preview: bool) {
+        let got = self.matrix_of(buffer, |a| a.fetch_media(buffer, msgid.into(), preview));
+        if got.is_none() && preview {
+            self.previews
+                .got_media(&crate::preview::media_url(buffer, msgid), None);
+        }
+    }
+
     /// Report the message msgid (Matrix) to the administrators of the user's server.
     pub fn report(&self, buffer: u64, msgid: &str, reason: &str) {
         self.matrix_of(buffer, |a| a.report(buffer, msgid.into(), reason.into()));
@@ -2626,6 +2669,16 @@ impl App {
             }
         }
     }
+}
+
+/// A Matrix message with a picture to show: an image, or a video with a small picture.
+pub fn shows_picture(line: &Line) -> bool {
+    line.code == "media"
+        && !line.msgid.is_empty()
+        && matches!(
+            line.tags.get("media").map(String::as_str),
+            Some("image" | "video")
+        )
 }
 
 fn list(v: &Value) -> Vec<String> {

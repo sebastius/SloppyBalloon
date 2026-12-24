@@ -1427,3 +1427,18 @@ msgstr "Reden (bijvoorbeeld: spam, misbruik)"
 
 msgid "Also ignore this person"
 msgstr "Deze persoon ook negeren"
+
+msgid "Open"
+msgstr "Openen"
+
+msgid "Save…"
+msgstr "Opslaan…"
+
+msgid "Save the file"
+msgstr "Het bestand opslaan"
+
+msgid "Could not get {name}: {e}"
+msgstr "{name} ophalen is mislukt: {e}"
+
+msgid "{name} saved"
+msgstr "{name} opgeslagen"

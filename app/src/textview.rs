@@ -261,12 +261,7 @@ impl TextPage {
                     }
                     return;
                 }
-                let parent = me.widget.root().and_downcast::<gtk::Window>();
-                gtk::UriLauncher::new(&url).launch(
-                    parent.as_ref(),
-                    gtk::gio::Cancellable::NONE,
-                    |_| {},
-                );
+                crate::preview::open(&me.widget, &url);
             } else if let Some(f) = me.fold_at(x, y) {
                 me.toggle_fold(&f);
             }
@@ -968,20 +963,26 @@ impl TextPage {
             app.settings.bool("image_previews"),
             app.settings.bool("link_previews"),
         );
-        if !(pics || links) {
-            return;
-        }
-        let urls: Vec<String> = find_urls(&strip(line.text.clone()))
+        let mut urls: Vec<String> = find_urls(&strip(line.text.clone()))
             .into_iter()
             .take(3)
             .map(|u| u.2)
             .collect();
+        if !(pics || links) {
+            urls.clear();
+        }
+        // a Matrix picture comes through our own server: always shown
+        if crate::app::shows_picture(line) {
+            urls.insert(0, crate::preview::media_url(self.buffer, &line.msgid));
+        }
         if urls.is_empty() {
             return;
         }
         let mark = self.tb.create_mark(None, &self.tb.end_iter(), true);
         for url in urls {
-            let link = if links {
+            let link = if crate::preview::media_of(&url).is_some() {
+                false
+            } else if links {
                 true
             } else if pics && is_image_url(&url) {
                 false
@@ -1000,7 +1001,11 @@ impl TextPage {
                 let (Some(res), Some(app)) = (res, a.upgrade()) else {
                     return;
                 };
-                if mark.is_deleted() || (res.image_only && !app.settings.bool("image_previews")) {
+                if mark.is_deleted()
+                    || (res.image_only
+                        && !app.settings.bool("image_previews")
+                        && crate::preview::media_of(&u).is_none())
+                {
                     return;
                 }
                 let Some(w) = crate::preview::widget(&u, &res) else {

@@ -188,12 +188,7 @@ impl ComicView {
                     }
                     return;
                 }
-                let parent = me.widget.root().and_downcast::<gtk::Window>();
-                gtk::UriLauncher::new(&url).launch(
-                    parent.as_ref(),
-                    gtk::gio::Cancellable::NONE,
-                    |_| {},
-                );
+                crate::preview::open(&me.widget, &url);
             }
         });
         self.area.add_controller(click);

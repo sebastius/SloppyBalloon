@@ -113,6 +113,17 @@ pub enum MatrixEvent {
         name: String,
         error: String,
     },
+    /// What fetch_media got: the file (or its small picture: preview), its type and name;
+    /// error: why not.
+    Media {
+        buffer: u64,
+        msgid: String,
+        preview: bool,
+        data: Vec<u8>,
+        mime: String,
+        name: String,
+        error: String,
+    },
     /// The people we ignore (user ids), at login and whenever that changes.
     Ignored { users: Vec<String> },
     /// What find_rooms found for search (error: why it found nothing).
@@ -715,6 +726,122 @@ impl MatrixAccount {
                     .edit(|e| e.add_line(buffer, Line::coded(LineKind::Info, "reported", vec![]))),
                 Err(e) => inner.failed(buffer, &e.to_string()),
             }
+        });
+    }
+
+    /// The file of message msgid in buffer, through our own homeserver (decrypted when it was
+    /// encrypted); preview: a small picture of it, for an image only. A Media event.
+    pub fn fetch_media(&self, buffer: u64, msgid: String, preview: bool) {
+        use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
+        use matrix_sdk::ruma::events::room::MediaSource;
+        let inner = self.inner.clone();
+        runtime().spawn(async move {
+            let got: Result<(Vec<u8>, String, String), String> = async {
+                let tl = inner.timeline(buffer).ok_or("not in the room")?;
+                let client = inner.client().ok_or("not connected")?;
+                let id = EventId::parse(&msgid).map_err(|e| e.to_string())?;
+                let item = tl.item_by_event_id(&id).await.ok_or("no such message")?;
+                let TimelineItemContent::MsgLike(m) = item.content() else {
+                    return Err("not a file".into());
+                };
+                let MsgLikeKind::Message(msg) = &m.kind else {
+                    return Err("not a file".into());
+                };
+                let name = media_name(msg.msgtype());
+                let (source, thumb, mime, size) = match msg.msgtype() {
+                    MessageType::Image(c) => {
+                        let i = c.info.as_deref();
+                        (
+                            c.source.clone(),
+                            i.and_then(|i| i.thumbnail_source.clone()),
+                            i.and_then(|i| i.mimetype.clone()),
+                            i.and_then(|i| i.size).map(u64::from),
+                        )
+                    }
+                    MessageType::Video(c) => {
+                        let i = c.info.as_deref();
+                        (
+                            c.source.clone(),
+                            i.and_then(|i| i.thumbnail_source.clone()),
+                            i.and_then(|i| i.mimetype.clone()),
+                            i.and_then(|i| i.size).map(u64::from),
+                        )
+                    }
+                    MessageType::Audio(c) => {
+                        let i = c.info.as_deref();
+                        (
+                            c.source.clone(),
+                            None,
+                            i.and_then(|i| i.mimetype.clone()),
+                            i.and_then(|i| i.size).map(u64::from),
+                        )
+                    }
+                    MessageType::File(c) => {
+                        let i = c.info.as_deref();
+                        (
+                            c.source.clone(),
+                            i.and_then(|i| i.thumbnail_source.clone()),
+                            i.and_then(|i| i.mimetype.clone()),
+                            i.and_then(|i| i.size).map(u64::from),
+                        )
+                    }
+                    _ => return Err("not a file".into()),
+                };
+                let media = client.media();
+                let get = |source: MediaSource, format: MediaFormat| {
+                    let media = media.clone();
+                    async move {
+                        media
+                            .get_media_content(&MediaRequestParameters { source, format }, true)
+                            .await
+                            .map_err(|e| e.to_string())
+                    }
+                };
+                let small = || {
+                    MediaFormat::Thumbnail(MediaThumbnailSettings::new(
+                        800u32.into(),
+                        600u32.into(),
+                    ))
+                };
+                let data = if !preview {
+                    get(source, MediaFormat::File).await?
+                } else if let Some(t) = thumb {
+                    // the sender's own small picture (encrypted too, when the file is)
+                    get(t, MediaFormat::File).await?
+                } else if !matches!(msg.msgtype(), MessageType::Image(_)) {
+                    return Err("no picture".into());
+                } else if let MediaSource::Plain(_) = &source {
+                    // the server makes a small one; or else the picture itself
+                    match get(source.clone(), small()).await {
+                        Ok(d) => d,
+                        Err(_) => get(source, MediaFormat::File).await?,
+                    }
+                } else if size.is_none_or(|s| s <= MAX_PREVIEW_FILE) {
+                    get(source, MediaFormat::File).await?
+                } else {
+                    return Err("too big for a preview".into());
+                };
+                let mime = if preview {
+                    String::new()
+                } else {
+                    mime.unwrap_or_default()
+                };
+                Ok((data, mime, name))
+            }
+            .await;
+            let (data, mime, name, error) = match got {
+                Ok((d, m, n)) => (d, m, n, String::new()),
+                Err(e) => (vec![], String::new(), String::new(), e),
+            };
+            inner.app.on_event(MatrixEvent::Media {
+                buffer,
+                msgid,
+                preview,
+                data,
+                mime,
+                name,
+                error,
+            });
         });
     }
 
@@ -2089,6 +2216,33 @@ fn fetch_reply(tl: &Arc<Timeline>, item: &TimelineItem) {
     });
 }
 
+/// What kind of file a message carries: image, video, audio, file; None: no file.
+fn media_kind(m: &MessageType) -> Option<&'static str> {
+    Some(match m {
+        MessageType::Image(_) => "image",
+        MessageType::Video(_) => "video",
+        MessageType::Audio(_) => "audio",
+        MessageType::File(_) => "file",
+        _ => return None,
+    })
+}
+
+/// An encrypted picture without a small one of its own is shown whole up to this size (or
+/// when its size is not given).
+const MAX_PREVIEW_FILE: u64 = 8 * 1024 * 1024;
+
+/// A file's name: its file name when the body is a caption.
+fn media_name(m: &MessageType) -> String {
+    let named = match m {
+        MessageType::Image(c) => c.filename.clone(),
+        MessageType::Video(c) => c.filename.clone(),
+        MessageType::Audio(c) => c.filename.clone(),
+        MessageType::File(c) => c.filename.clone(),
+        _ => None,
+    };
+    named.unwrap_or_else(|| m.body().to_string())
+}
+
 /// A timeline event as a line; None: nothing we show.
 fn line_of(ev: &EventTimelineItem, me: &UserId) -> Option<Line> {
     let sender = ev.sender();
@@ -2106,12 +2260,15 @@ fn line_of(ev: &EventTimelineItem, me: &UserId) -> Option<Line> {
                         | MessageType::File(_)
                         | MessageType::Video(_)
                         | MessageType::Audio(_) => {
-                            (LineKind::Privmsg, msg.body().to_string(), "media")
+                            (LineKind::Privmsg, media_name(msg.msgtype()), "media")
                         }
                         other => (LineKind::Privmsg, other.body().to_string(), ""),
                     };
                     let mut l = Line::new(kind, &nick, &text);
                     l.code = code.to_string();
+                    if let Some(what) = media_kind(msg.msgtype()) {
+                        l.tags.insert("media".into(), what.into());
+                    }
                     l.edited = msg.is_edited();
                     l
                 }

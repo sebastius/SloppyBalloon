@@ -3176,7 +3176,7 @@ pub fn test_hook(app: &Rc<App>) {
             dialogs::test_upload(&w, &f);
         }
         // SLOPPY_BALLOON_MESSAGE=menu|reply:text|edit:text|react:key|delete|menu-theirs|
-        // report:why|ask-report|ignore[:off]: act on the last
+        // report:why|ask-report|ignore[:off]|open (its file): act on the last
         // message in the buffer shown (edit, delete: the last one of ours)
         // SLOPPY_BALLOON_CREATE=name: make a private, encrypted room (Matrix)
         if let (Some(b), Ok(name)) = (found, std::env::var("SLOPPY_BALLOON_CREATE"))
@@ -3196,7 +3196,10 @@ pub fn test_hook(app: &Rc<App>) {
         if let (Some(b), Ok(m)) = (found, std::env::var("SLOPPY_BALLOON_MESSAGE")) {
             let (what, arg) = m.split_once(':').unwrap_or((&m, ""));
             let mine = matches!(what, "edit" | "delete");
-            let theirs = matches!(what, "menu-theirs" | "report" | "ask-report" | "ignore");
+            let theirs = matches!(
+                what,
+                "menu-theirs" | "report" | "ask-report" | "ignore" | "open"
+            );
             if let Some(l) = app.lines(b, 1000).into_iter().rev().find(|l| {
                 !l.msgid.is_empty() && !l.deleted && (l.own || !mine) && !(theirs && l.own)
             }) {
@@ -3221,6 +3224,7 @@ pub fn test_hook(app: &Rc<App>) {
                     "report" => app.report(b, &l.msgid, arg),
                     "ask-report" => crate::message::ask_report(&w, b, &l),
                     "ignore" => app.ignore(b, &l.nick, arg != "off"),
+                    "open" => app.fetch_media(b, &l.msgid, false),
                     _ => {}
                 }
             }
