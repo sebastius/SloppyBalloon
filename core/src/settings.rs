@@ -199,6 +199,16 @@ impl Settings {
                 .unwrap_or("")
                 .to_string();
             for f in SECRET_FIELDS {
+                // emptied (a password once a session is there): out of the store as well,
+                // where it would otherwise stay
+                if n.get(f).and_then(Value::as_str) == Some("") {
+                    if let Some(store) = &self.secrets
+                        && self.keyring.load(Ordering::Relaxed)
+                    {
+                        store.clear(id.clone(), f.into());
+                    }
+                    continue;
+                }
                 let Some(v) = n
                     .get(f)
                     .and_then(Value::as_str)
@@ -458,6 +468,19 @@ mod tests {
         let nets: Value = serde_json::from_str(&again.get("networks".into())).unwrap();
         assert_eq!(nets[0]["password"], "geheim");
         assert!(nets[0].get("password_in_keyring").is_none());
+        // emptied (a session came instead): out of the store too
+        again
+            .set(
+                "networks".into(),
+                r#"[{"id": "n1", "password": "", "session": "s"}]"#.into(),
+            )
+            .unwrap();
+        again.save().unwrap();
+        assert_eq!(store.lookup("n1".into(), "password".into()), None);
+        assert_eq!(
+            store.lookup("n1".into(), "session".into()).as_deref(),
+            Some("s")
+        );
         // a store that refuses: into the file, and the store is not asked again
         store.refuse.store(true, Ordering::Relaxed);
         again
