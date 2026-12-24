@@ -1,9 +1,13 @@
-//! Lettering: Comic Relief (SIL OFL) or a system font, measured by shaping it (rustybuzz,
+//! Lettering: Comic Relief (SIL OFL) or a system font, measured by shaping it (harfrust,
 //! HarfBuzz's way), unhinted, in panel units: a line is as wide at every zoom, and as wide as
 //! Pango measures it. What the font lacks (emoji) is measured in a fallback font.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+
+use harfrust::font::attribute::Style as FontStyle;
+use harfrust::font::{Font, Variation};
+use harfrust::Tag;
 
 /// A cache of faces, kept for good.
 type Faces<K> = OnceLock<Mutex<HashMap<K, Option<&'static Face>>>>;
@@ -14,26 +18,35 @@ static BOLD: &[u8] = include_bytes!("../../../data/fonts/ComicRelief-Bold.ttf");
 
 /// A font, ready to shape with.
 pub struct Face {
-    face: rustybuzz::Face<'static>,
+    font: Font,
     upem: f64,
 }
 
 impl Face {
     fn new(data: &'static [u8], index: u32) -> Option<Face> {
-        let face = rustybuzz::Face::from_slice(data, index)?;
-        let upem = face.units_per_em() as f64;
-        Some(Face { face, upem })
+        let font = Font::new(data, index)?;
+        let upem = font.units_per_em() as f64;
+        Some(Face { font, upem })
     }
 
     fn has(&self, c: char) -> bool {
-        self.face.glyph_index(c).is_some()
+        self.font.charmap().map_unicode(c).is_some()
+    }
+
+    /// The glyphs of one run, shaped (HarfBuzz's way), in font units.
+    fn shape(&self, text: &str) -> harfrust::Buffer {
+        let mut buf = harfrust::Buffer::new();
+        buf.push_str(text);
+        buf.guess_segment_properties();
+        let shaper = harfrust::ShaperFont::new(&self.font);
+        // the OpenType shaper can shape any font; an error leaves the run empty
+        let _ = harfrust::shape(&shaper, &mut buf, harfrust::ShapeOptions::new());
+        buf
     }
 
     /// The advance of one run at size, as Pango has it: every advance rounded to its units (1/1024).
     fn run(&self, text: &str, size: f64) -> f64 {
-        let mut buf = rustybuzz::UnicodeBuffer::new();
-        buf.push_str(text);
-        let out = rustybuzz::shape(&self.face, &[], buf);
+        let out = self.shape(text);
         // as HarfBuzz under Pango: scaled to Pango units (1/1024) in 16.16 fixed point
         let scale = (size * 1024.0) as i64;
         let mult = (scale << 16) / self.upem as i64;
@@ -45,28 +58,21 @@ impl Face {
         units as f64 / 1024.0
     }
 
-    pub fn ttf(&self) -> &rustybuzz::Face<'static> {
-        &self.face
+    pub fn font(&self) -> &Font {
+        &self.font
     }
 
     /// The glyphs of one run at size: (glyph, x, x offset, y offset), in the units of size,
     /// placed as run() measures.
-    fn place(&self, text: &str, size: f64) -> (Vec<(u16, f64, f64, f64)>, f64) {
-        let mut buf = rustybuzz::UnicodeBuffer::new();
-        buf.push_str(text);
-        let out = rustybuzz::shape(&self.face, &[], buf);
+    fn place(&self, text: &str, size: f64) -> (Vec<(u32, f64, f64, f64)>, f64) {
+        let out = self.shape(text);
         let scale = (size * 1024.0) as i64;
         let mult = (scale << 16) / self.upem as i64;
         let units = |v: i32| ((v as i64 * mult + 32768) >> 16) as f64 / 1024.0;
         let mut x = 0.0;
         let mut glyphs = Vec::new();
         for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
-            glyphs.push((
-                info.glyph_id as u16,
-                x,
-                units(pos.x_offset),
-                units(pos.y_offset),
-            ));
+            glyphs.push((info.glyph_id, x, units(pos.x_offset), units(pos.y_offset)));
             x += units(pos.x_advance);
         }
         (glyphs, x)
@@ -78,14 +84,14 @@ impl Face {
 
     /// An italic face of its own (not one to slant).
     pub fn is_italic(&self) -> bool {
-        self.face.is_italic() || self.face.is_oblique()
+        !matches!(self.font.default_attributes().style, FontStyle::Normal)
     }
 }
 
 /// A glyph to draw: its face, id, and where (x from the start of the line, offsets up).
 pub struct Placed {
     pub face: &'static Face,
-    pub glyph: u16,
+    pub glyph: u32,
     pub x: f64,
     pub dx: f64,
     pub dy: f64,
@@ -119,11 +125,14 @@ fn load_at(id: fontdb::ID, weight: u16) -> Option<&'static Face> {
         .with_face_data(id, |data, index| {
             let data: &'static [u8] = Box::leak(data.to_vec().into_boxed_slice());
             let mut f = Face::new(data, index)?;
-            let wght = rustybuzz::ttf_parser::Tag::from_bytes(b"wght");
-            if let Some(axis) = f.face.variation_axes().into_iter().find(|a| a.tag == wght) {
-                let value = (weight as f32).clamp(axis.min_value, axis.max_value);
-                f.face
-                    .set_variations(&[rustybuzz::Variation { tag: wght, value }]);
+            let wght = Tag::new(b"wght");
+            if let Some(axis) = f.font.axes().get_by_tag(wght) {
+                let value = (weight as f32).clamp(axis.min_value(), axis.max_value());
+                f.font = f
+                    .font
+                    .instance_builder()
+                    .variations([Variation::new(wght, value)])
+                    .build();
             }
             Some(f)
         })

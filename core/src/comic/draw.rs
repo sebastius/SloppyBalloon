@@ -13,6 +13,9 @@ use resvg::tiny_skia::{
     self as sk, Color, FillRule, FilterQuality, LineCap, LineJoin, Mask, Paint, PathBuilder,
     Pixmap, PixmapPaint, Rect, Stroke, StrokeDash, Transform,
 };
+use harfrust::GlyphId;
+use harfrust::font::glyph::bitmap::{Origin, Pixels};
+use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use resvg::usvg;
 
 use super::art::{Character, Library, Part, Pose};
@@ -409,21 +412,28 @@ impl Renderer {
         for gl in st.glyphs(text) {
             let face = gl.face;
             let s = st.size / face.upem();
-            let gid = rustybuzz::ttf_parser::GlyphId(gl.glyph);
+            let gid = GlyphId::new(gl.glyph);
             let gx = x + gl.x + gl.dx;
             let gy = base - gl.dy;
             // a colour emoji is a picture
-            let ppem = (st.size * (cv.t.sy as f64).abs()).round().max(1.0) as u16;
-            if let Some(img) = face.ttf().glyph_raster_image(gid, ppem.max(16))
-                && img.format == rustybuzz::ttf_parser::RasterImageFormat::PNG
-                && let Ok(bm) = Pixmap::decode_png(img.data)
+            let ppem = (st.size * (cv.t.sy as f64).abs()).round().max(1.0) as f32;
+            let font = face.font();
+            if let Some(img) = font.bitmap_strikes().select_bitmap(gid, Some(ppem.max(16.0)))
+                && let Pixels::Png(png) = img.pixels()
+                && let Ok(bm) = Pixmap::decode_png(png)
             {
-                let k = st.size / img.pixels_per_em as f64;
-                let left = gx + img.x as f64 * k;
-                let top = gy - (img.y as f64 + img.height as f64) * k;
+                // outer bearings in font units, inner ones in pixels of the strike
+                let kx = st.size / img.ppem_x() as f64;
+                let ky = st.size / img.ppem_y() as f64;
+                let top_px = match img.origin() {
+                    Origin::TopLeft => img.inner_y_bearing(),
+                    Origin::BottomLeft => img.inner_y_bearing() + img.height() as i32,
+                };
+                let left = gx + img.x_bearing() as f64 * s + img.inner_x_bearing() as f64 * kx;
+                let top = gy - img.y_bearing() as f64 * s - top_px as f64 * ky;
                 let tt = cv.t.pre_translate(left as f32, top as f32).pre_scale(
-                    (img.width as f64 * k / bm.width() as f64) as f32,
-                    (img.height as f64 * k / bm.height() as f64) as f32,
+                    (img.width() as f64 * kx / bm.width() as f64) as f32,
+                    (img.height() as f64 * ky / bm.height() as f64) as f32,
                 );
                 let pp = PixmapPaint {
                     quality: FilterQuality::Bilinear,
@@ -433,7 +443,13 @@ impl Renderer {
                 continue;
             }
             let mut pb = Outline(PathBuilder::new());
-            if face.ttf().outline_glyph(gid, &mut pb).is_none() {
+            let Some(outline) = font.outline_glyphs().get(gid) else {
+                continue;
+            };
+            if outline
+                .draw(&DrawOptions::new(), DrawMemory::Scratch, &mut pb)
+                .is_err()
+            {
                 continue;
             }
             let Some(path) = pb.0.finish() else { continue };
@@ -1270,7 +1286,7 @@ fn tone(pm: &mut Pixmap, lo: Rgb, hi: Rgb) {
 /// Glyph outlines into a tiny-skia path.
 struct Outline(PathBuilder);
 
-impl rustybuzz::ttf_parser::OutlineBuilder for Outline {
+impl PathSink for Outline {
     fn move_to(&mut self, x: f32, y: f32) {
         self.0.move_to(x, y);
     }

@@ -52,7 +52,7 @@ bindings, one piece at a time, until the GTK app itself moved to Rust (1.4.0).
       window, show a dialog) comes back to it from a typed line as an Input.
    5. The comic engine and its drawing. The engine is done: the mood rules, hyphenation and
       wrapping, the cast, and which panel a line goes in, measured with HarfBuzz's shaping
-      (rustybuzz) the way Pango measures, and checked against the Python engine line by line.
+      (harfrust) the way Pango measures, and checked against the Python engine line by line.
       The drawing is done too (tiny-skia, the characters' SVG parts with resvg), checked
       against the old Python renderer with image tests: the same panels to the antialiasing.
       (done)
