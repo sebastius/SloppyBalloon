@@ -44,3 +44,11 @@ fn nested_xmp() {
     assert!(!has_location(clean.clone()));
     assert_eq!(clean.len(), d.len());
 }
+
+/// A HEIF whose item list is empty, without even its version (found by fuzzing): no panic.
+#[test]
+fn empty_heif_box() {
+    let d = data("exif-empty-iinf.heic");
+    let _ = has_location(d.clone());
+    assert!(!has_location(without_location(d)));
+}
