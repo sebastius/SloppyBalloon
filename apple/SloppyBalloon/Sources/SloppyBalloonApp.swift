@@ -220,6 +220,16 @@ struct ContentView: View {
         }
         .background(BrowserLogin(url: model.loginURL) { model.loginURL = nil })
         .alert(
+            model.endedSession.flatMap { model.config($0.id)?["name"] as? String } ?? "",
+            isPresented: Binding(get: { model.endedSession != nil }, set: { if !$0 { model.endedSession = nil } }),
+            presenting: model.endedSession
+        ) { ended in
+            Button(tr("Sign In Again")) { model.signInAgain(ended.id) }
+            Button(tr("Later"), role: .cancel) {}
+        } message: { ended in
+            Text(ended.text)
+        }
+        .alert(
             tr("Unlock your encrypted messages"),
             isPresented: Binding(get: { model.unlocking != nil }, set: { if !$0 { model.unlocking = nil } }),
             presenting: model.unlocking

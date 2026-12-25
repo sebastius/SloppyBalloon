@@ -130,8 +130,10 @@ Sloppy Balloon is a client for existing chat networks; it has no server or accou
 its own. To try it:
 
 1. Open the app; the New Network form appears.
-2. Choose **Matrix**, homeserver **matrix.org**, user name **@…:matrix.org**, password
-   **…** *(a review account still to be made)*.
+2. Choose **Matrix**, homeserver **matrix.org**, and the user name and password of the
+   review account given in the sign-in information of this submission. *(A separate test
+   account for the review; its password is only in App Store Connect, never in this
+   repository.)*
 3. Tap Add. The account's rooms appear in the channel list; open one, and switch between
    the comic and the text view with the button at the top.
 

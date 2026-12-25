@@ -126,6 +126,8 @@ enum AppStrings {
         "Let others see when I am typing": "Anderen laten zien dat ik typ",
         "Load Older Messages": "Oudere berichten laden",
         "Licences": "Licenties",
+        "Sign In Again": "Opnieuw inloggen",
+        "Your session has ended.": "Je sessie is beëindigd.",
         "Art, Font and Other Works": "Tekeningen, lettertype en ander werk",
         "Libraries": "Bibliotheken",
         "The licence file is missing from the app.": "Het licentiebestand ontbreekt in de app.",

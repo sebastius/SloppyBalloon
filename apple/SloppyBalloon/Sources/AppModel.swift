@@ -106,6 +106,8 @@ final class AppModel {
     var whois: WhoisInfo?
     /// a message for the user (errors that are not about one network)
     var alert: String?
+    /// a Matrix account (its settings id) whose session ended, and why: sign in again?
+    var endedSession: (id: String, text: String)?
     /// the people each Matrix account ignores (user ids), by settings id
     var matrixIgnored: [String: [String]] = [:]
     var mentions: [Mention] = []
@@ -192,11 +194,38 @@ final class AppModel {
 
     func config(_ id: String) -> [String: Any]? { configs.first { $0["id"] as? String == id } }
 
+    /// The networks are read, changed and written by one at a time (a renewed Matrix session
+    /// is kept from the core's thread).
+    nonisolated static let editing = NSLock()
+
     func editConfig(_ id: String, _ change: (inout [String: Any]) -> Void) {
-        var all = configs
-        guard let i = all.firstIndex(where: { $0["id"] as? String == id }) else { return }
-        change(&all[i])
-        set("networks", all)
+        Self.editing.withLock {
+            var all = configs
+            guard let i = all.firstIndex(where: { $0["id"] as? String == id }) else { return }
+            change(&all[i])
+            set("networks", all)
+        }
+    }
+
+    /// Signed in, or the tokens renewed: the session from now on, not the password. Kept at
+    /// once, on the core's thread: the old refresh token is used up, and if the app ended
+    /// before keeping the new one the server would see the old one used again and end the
+    /// session.
+    nonisolated static func keepSession(_ settings: BalloonCore.Settings, _ id: String, _ session: String) {
+        editing.withLock {
+            guard
+                var all = (try? JSONSerialization.jsonObject(with: Data(settings.get(key: "networks").utf8)))
+                    as? [[String: Any]],
+                let i = all.firstIndex(where: { $0["id"] as? String == id })
+            else { return }
+            all[i]["session"] = session
+            all[i]["password"] = ""
+            guard let data = try? JSONSerialization.data(withJSONObject: all),
+                let text = String(data: data, encoding: .utf8),
+                (try? settings.set(key: "networks", value: text)) == true
+            else { return }
+            do { try settings.save() } catch { NSLog("keeping the Matrix session: \(error)") }
+        }
     }
 
     // ------------------------------------------------------------ backends
@@ -207,13 +236,24 @@ final class AppModel {
         started = true
         for cfg in configs { startBackend(cfg) }
         if !configs.isEmpty { askToNotify() }
+        #if DEBUG
+            // to try signing in again in the simulator: -ended "account" shows the question,
+            // -signInAgain "account" does what its button does
+            let named = { (key: String) in
+                UserDefaults.standard.string(forKey: key).flatMap { name in
+                    self.configs.first { $0["name"] as? String == name }?["id"] as? String
+                }
+            }
+            if let id = named("ended") { endedSession = (id, tr("Your session has ended.")) }
+            if let id = named("signInAgain") { signInAgain(id) }
+        #endif
     }
 
     func addNetwork(_ cfg: [String: Any]) {
         var cfg = cfg
         let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
         cfg["id"] = id
-        set("networks", configs + [cfg])
+        Self.editing.withLock { set("networks", configs + [cfg]) }
         if let saved = config(id) { startBackend(saved) }
         askToNotify()
     }
@@ -225,10 +265,18 @@ final class AppModel {
         if let saved = config(id) { startBackend(saved) }
     }
 
+    /// A Matrix account signed in anew: its session forgotten, so the server asks again (in
+    /// the browser, or with the password the user gives). The core starts it with a clean
+    /// store.
+    func signInAgain(_ id: String) {
+        if endedSession?.id == id { endedSession = nil }
+        changeNetwork(id, ["session": ""])
+    }
+
     func removeNetwork(_ id: String) {
         stopBackend(id)
         accountState[id] = nil
-        set("networks", configs.filter { $0["id"] as? String != id })
+        Self.editing.withLock { set("networks", configs.filter { $0["id"] as? String != id }) }
         keychain.clearAll(network: id)
         try? FileManager.default.removeItem(at: Self.matrixStore(id))
     }
@@ -268,9 +316,12 @@ final class AppModel {
             backends[id] = .lounge(a)
             if autoconnect { a.connect() }
         case "matrix":
+            let settings = settings
             let a = MatrixAccount(
                 session: session, config: matrixConfig(cfg),
-                listener: MatrixToMain { [weak self] e in self?.onMatrix(id, e) })
+                listener: MatrixToMain(keep: { Self.keepSession(settings, id, $0) }) { [weak self] e in
+                    self?.onMatrix(id, e)
+                })
             backends[id] = .matrix(a)
             claim(a.network(), id)
             if autoconnect { a.connect() }
@@ -549,20 +600,21 @@ final class AppModel {
 
     private func onMatrix(_ id: String, _ e: MatrixEvent) {
         switch e {
-        case .session(let s, _):
-            editConfig(id) { n in
-                n["session"] = s
-                n["password"] = ""
-            }
+        case .session:
+            // (kept already, see keepSession)
+            settingsChanged += 1
             loginURL = nil
             accountStatus(id, "", false)
         case .loginFailed(let message):
             refused.insert(id)
             accountStatus(id, trf("Login failed: {e}", ["e": message]), true)
+            if Self.ended(message) { endedSession = (id, tr("Your session has ended.")) }
         case .openUrl(let url):
             loginURL = URL(string: url)
         case .error(let message):
             accountStatus(id, message, true)
+            // the session cannot be renewed (its token was used up): only signing in again helps
+            if Self.ended(message) { endedSession = (id, message) }
         case .security(let recovery, let verified):
             security[id] = Security(recovery: recovery, verified: verified)
             // on a device without the keys (recovery set up elsewhere), ask once how to get them
@@ -596,6 +648,11 @@ final class AppModel {
         default:
             break
         }
+    }
+
+    private static func ended(_ message: String) -> Bool {
+        message.localizedCaseInsensitiveContains("refresh token")
+            || message.localizedCaseInsensitiveContains("session ended")
     }
 
     private func accountStatus(_ id: String, _ text: String, _ error: Bool) {
@@ -816,9 +873,17 @@ final class LoungeToMain: LoungeListener, @unchecked Sendable {
 }
 
 final class MatrixToMain: MatrixListener, @unchecked Sendable {
+    let keep: (String) -> Void
     let f: @MainActor (MatrixEvent) -> Void
-    init(_ f: @escaping @MainActor (MatrixEvent) -> Void) { self.f = f }
-    func onEvent(event: MatrixEvent) { DispatchQueue.main.async { self.f(event) } }
+    /// keep: the session, kept before the event goes to the main thread
+    init(keep: @escaping (String) -> Void, _ f: @escaping @MainActor (MatrixEvent) -> Void) {
+        self.keep = keep
+        self.f = f
+    }
+    func onEvent(event: MatrixEvent) {
+        if case .session(let s, _) = event { keep(s) }
+        DispatchQueue.main.async { self.f(event) }
+    }
 }
 
 /// A window: the buffer it shows. Picking one in a window makes it the window used last.
