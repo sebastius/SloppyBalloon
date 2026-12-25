@@ -164,7 +164,7 @@ internal sealed partial class AppModel
 
     // ------------------------------------------------------------ settings
 
-    private JsonNode? Get(string key) => JsonNode.Parse(settings.Get(key));
+    public JsonNode? Get(string key) => JsonNode.Parse(settings.Get(key));
 
     private void Put(string key, JsonNode? value)
     {
@@ -410,6 +410,25 @@ internal sealed partial class AppModel
     public bool IsMatrix(ulong buffer) => BackendOf(buffer) is MatrixAccount;
 
     /// <summary>A channel joined (on IRC or The Lounge: /join; on Matrix: an address).</summary>
+    /// <summary>An IRC network's channel list came (its server buffer, the channels).</summary>
+    public event Action<ulong, ChannelInfo[]>? ChannelsCame;
+
+    /// <summary>The network's channels asked for (IRC; false: it cannot list them).</summary>
+    public bool RequestChannels(ulong onBuffer)
+    {
+        if (BackendOf(onBuffer) is not IrcNetwork n) return false;
+        n.RequestChannels();
+        return true;
+    }
+
+    /// <summary>Public rooms asked for (Matrix; a RoomsFound comes).</summary>
+    public bool FindRooms(ulong onBuffer, string search, string server = "")
+    {
+        if (BackendOf(onBuffer) is not MatrixAccount m) return false;
+        m.FindRooms(search, server);
+        return true;
+    }
+
     public void Join(ulong onBuffer, string channel)
     {
         channel = channel.Trim();
@@ -841,6 +860,9 @@ internal sealed partial class AppModel
                 foreach (var x in Buffers.Where(x => x.Network == n.Network.Id && x.IsServer))
                     x.Connected = n.Network.Status is NetStatus.Connected;
                 NetworkStatus?.Invoke(n.Network.Id);
+                break;
+            case ModelEvent.Channels ch:
+                ChannelsCame?.Invoke(ch.Network, ch.ChannelsValue);
                 break;
             case ModelEvent.WantOpen w:
                 WantOpen?.Invoke(w.Buffer);

@@ -27,11 +27,18 @@ public sealed partial class MainWindow : Window
         // a good size, in the middle of the screen's work area (not under the taskbar)
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id,
             Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
-        var (w, h) = (Math.Min(1100, area.Width - 40), Math.Min(760, area.Height - 40));
+        model = new AppModel(DispatcherQueue);
+        // the size of last time (as the other apps keep it), in the middle of the work area
+        var geo = model.Get("window") as System.Text.Json.Nodes.JsonObject;
+        int Geo(string k, int d) => geo?[k] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<double>(out var x) && x >= 300 ? (int)x : d;
+        var (w, h) = (Math.Min(Geo("width", 1100), area.Width - 40), Math.Min(Geo("height", 760), area.Height - 40));
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(
             area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h));
+        if (geo?["maximized"] is System.Text.Json.Nodes.JsonValue m && m.TryGetValue<bool>(out var max) && max
+            && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op)
+            op.Maximize();
+        AppWindow.Closing += (_, _) => KeepGeometry();
 
-        model = new AppModel(DispatcherQueue);
         ApplyTheme();
         model.SettingChanged += OnSetting;
         model.MatrixNews += OnMatrixNews;
@@ -249,6 +256,7 @@ public sealed partial class MainWindow : Window
         var width = viewWidth - padding - 36; // the scroll bar, and the cells' rounding
         var per = (int)model.Num("comic_panels_per_row");
         var cols = per > 0 ? per : Math.Max(1, (int)(width / wanted));
+        ComicCols = cols;
         var s = Math.Floor(width / cols - gap);
         if (Math.Abs(s - side) < 1 && !always) return;
         side = Math.Max(120, s);
@@ -531,9 +539,9 @@ public sealed partial class MainWindow : Window
 
     private async Task JoinChannel(BufferItem on)
     {
-        var matrix = model.IsMatrix(on.Id);
-        if (await Ask("Join a Channel", matrix ? "Room address" : "Channel", "", matrix ? "#room:example.org" : "#channel") is { } c)
-            model.Join(on.Id, c);
+        // the network's server buffer: its channel list, or its rooms
+        var server = model.Buffers.FirstOrDefault(x => x.IsServer && x.Network == on.Network) ?? on;
+        await JoinDialog.Show(model, server, Content.XamlRoot);
     }
 
     private async Task OpenQuery(BufferItem on)
@@ -782,7 +790,7 @@ public sealed partial class MainWindow : Window
         if (!show || item == null) return;
         var list = model.SortedMembers(item.Id);
         MemberList.ItemsSource = list;
-        MemberCount.Text = model.T("{n} people").Replace("{n}", list.Count.ToString());
+        MemberCount.Text = list.Count == 1 ? model.T("1 person") : model.T("{n} people").Replace("{n}", list.Count.ToString());
     }
 
     /// <summary>A member clicked: their nick into what the user types.</summary>
@@ -1079,5 +1087,105 @@ public sealed partial class MainWindow : Window
             SetInput(t.Length == 0 ? url : t + " " + url);
             InputBox.Focus(FocusState.Programmatic);
         });
+    }
+
+    // ------------------------------------------------------------ window and keys
+
+    /// <summary>The window's size kept for next time (not while maximized: the size before).</summary>
+    private void KeepGeometry()
+    {
+        var max = AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Maximized };
+        var old = model.Get("window") as System.Text.Json.Nodes.JsonObject;
+        var geo = new System.Text.Json.Nodes.JsonObject
+        {
+            ["width"] = max && old?["width"] != null ? old["width"]!.DeepClone() : AppWindow.Size.Width,
+            ["height"] = max && old?["height"] != null ? old["height"]!.DeepClone() : AppWindow.Size.Height,
+            ["maximized"] = max,
+        };
+        model.Set("window", geo);
+    }
+
+    private int ComicCols = 1;
+
+    private static bool Down(Windows.System.VirtualKey k) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    /// <summary>The shortcuts of the other apps: views, channels, sizes.</summary>
+    private void OnShortcut(object sender, KeyRoutedEventArgs e)
+    {
+        var ctrl = Down(Windows.System.VirtualKey.Control);
+        var alt = Down(Windows.System.VirtualKey.Menu);
+        var shift = Down(Windows.System.VirtualKey.Shift);
+        var k = e.Key;
+        bool done = true;
+        if (ctrl && !alt && k == Windows.System.VirtualKey.E && shown != null && !IsServerShown())
+        {
+            ComicToggle.IsChecked = ComicToggle.IsChecked != true;
+            OnViewToggled(ComicToggle, new RoutedEventArgs());
+        }
+        else if (ctrl && !alt && k == Windows.System.VirtualKey.P && MembersToggle.Visibility == Visibility.Visible)
+        {
+            MembersToggle.IsChecked = MembersToggle.IsChecked != true;
+            OnMembersToggled(MembersToggle, new RoutedEventArgs());
+        }
+        else if ((ctrl && k == Windows.System.VirtualKey.PageDown) || (alt && k == Windows.System.VirtualKey.Down)) Step(1);
+        else if ((ctrl && k == Windows.System.VirtualKey.PageUp) || (alt && k == Windows.System.VirtualKey.Up)) Step(-1);
+        else if (alt && !ctrl && k >= Windows.System.VirtualKey.Number1 && k <= Windows.System.VirtualKey.Number9) Pick(k - Windows.System.VirtualKey.Number1);
+        else if ((ctrl && !shift && k == Windows.System.VirtualKey.J) || (alt && k == Windows.System.VirtualKey.A)) NextUnread();
+        else if (ctrl && k == Windows.System.VirtualKey.W && shown is { } b && !IsServerShown()) model.Close(b);
+        else if (ctrl && k == Windows.System.VirtualKey.L) InputBox.Focus(FocusState.Keyboard);
+        else if (ctrl && k == Windows.System.VirtualKey.K && shown is { } on && model.Buffers.FirstOrDefault(x => x.Id == on) is { } cur) _ = JoinChannel(cur);
+        else if (ctrl && k == (Windows.System.VirtualKey)188) OpenSettings(null); // Ctrl+,
+        else if (ctrl && k is (Windows.System.VirtualKey)187 or Windows.System.VirtualKey.Add) TextSize(1);
+        else if (ctrl && k is (Windows.System.VirtualKey)189 or Windows.System.VirtualKey.Subtract) TextSize(-1);
+        else if (ctrl && k is Windows.System.VirtualKey.Number0 or Windows.System.VirtualKey.NumberPad0) TextSize(0);
+        else if (ctrl && k == Windows.System.VirtualKey.Q) Close();
+        else done = false;
+        e.Handled = done;
+    }
+
+    private bool IsServerShown() => shown is { } b && model.Buffers.FirstOrDefault(x => x.Id == b) is { IsServer: true };
+
+    /// <summary>The next or the one before in the channel list.</summary>
+    private void Step(int by)
+    {
+        var n = model.Buffers.Count;
+        if (n == 0) return;
+        var i = BufferList.SelectedIndex;
+        BufferList.SelectedIndex = ((i < 0 ? 0 : i + by) % n + n) % n;
+        BufferList.ScrollIntoView(BufferList.SelectedItem);
+    }
+
+    /// <summary>The nth channel (not counting the networks), as Alt+1 to 9.</summary>
+    private void Pick(int n)
+    {
+        var item = model.Buffers.Where(b => !b.IsServer).Skip(n).FirstOrDefault();
+        if (item != null) { BufferList.SelectedItem = item; BufferList.ScrollIntoView(item); }
+    }
+
+    /// <summary>The next channel with something unread: mentions first.</summary>
+    private void NextUnread()
+    {
+        var all = model.Buffers.ToList();
+        var at = Math.Max(0, BufferList.SelectedIndex);
+        var order = Enumerable.Range(1, all.Count).Select(d => all[(at + d) % all.Count]).Where(b => b.HasBadge).ToList();
+        var item = order.FirstOrDefault(b => b.Mentioned) ?? order.FirstOrDefault();
+        if (item != null) { BufferList.SelectedItem = item; BufferList.ScrollIntoView(item); }
+    }
+
+    /// <summary>The letters bigger or smaller (in the text), or the comic's panels (fewer or more to a row).</summary>
+    private void TextSize(int by)
+    {
+        if (ComicGrid.Visibility == Visibility.Visible)
+        {
+            var per = (int)model.Num("comic_panels_per_row");
+            var now = per > 0 ? per : Math.Max(1, ComicCols);
+            var next = by == 0 ? 0 : Math.Clamp(now - by, 1, 4);
+            model.Set("comic_panels_per_row", next);
+            return;
+        }
+        var size = model.Num("win_text_size");
+        var cur = size > 0 ? size : 14;
+        model.Set("win_text_size", by == 0 ? 0 : Math.Clamp(cur + by, 9, 28));
     }
 }
