@@ -34,12 +34,6 @@ extension PlatformImage {
             UIImage(cgImage: cg)
         #endif
     }
-
-    /// Its size in pixels.
-    var pixels: CGSize {
-        guard let c = cg else { return .zero }
-        return CGSize(width: c.width, height: c.height)
-    }
 }
 
 extension Image {
@@ -63,6 +57,22 @@ enum Pictures {
         ctx.interpolationQuality = .high
         paint(ctx)
         return ctx.makeImage()
+    }
+
+    /// A picture file as it should stand, its EXIF orientation applied (UIImage's cgImage
+    /// leaves that out: a phone's photo came sideways), at most maxSide on its longest side.
+    static func upright(_ data: Data, maxSide: Int = .max) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+            let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: min(maxSide, max(w, h)),
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
     }
 
     /// A picture as a file of type (JPEG, PNG).
