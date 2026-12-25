@@ -34,7 +34,7 @@ own on top of it.
 | Linux | GTK 4 and libadwaita | **Released**: a signed Flatpak, see [Installing](#installing) |
 | iPhone and iPad | SwiftUI | In development, see [apple/README.md](apple/README.md); TestFlight comes first |
 | Mac | SwiftUI: a macOS app of its own, on the same sources as the iPhone app | In development, together with the iPhone app |
-| Windows | WinUI | Planned |
+| Windows | WinUI 3 | In development, see [windows/README.md](windows/README.md); builds for x64 and ARM64 come from every change |
 | Android | Jetpack Compose | Planned |
 
 On the iPhone and the Mac (in `apple/`, on the same core):
@@ -245,11 +245,13 @@ app/                the Linux app (GTK 4, libadwaita), on the core:
   src/channels.rs   IRC: the channel list to search and join
   src/ignored.rs    the list of people you ignore
 apple/              the core as a Swift package (BalloonCore), and the iPhone and Mac app
+windows/            the Windows app (WinUI 3, C#), on the core through its C# bindings, and its
+                    installer
 data/               art, fonts, hyphenation patterns, icons, desktop and metainfo files
 flatpak/            building and signing the Flatpak release, the install page
 testenv/            a test setup: two IRC networks with services, The Lounge, two Matrix
                     servers and bots
-tools/              the Apple build, the Flatpak's crate list, the art's vectorising
+tools/              the Apple and Windows builds, the Flatpak's crate list, the art's vectorising
 ```
 
 ## Testing
