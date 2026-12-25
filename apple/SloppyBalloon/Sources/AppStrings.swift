@@ -127,6 +127,7 @@ enum AppStrings {
         "Load Older Messages": "Oudere berichten laden",
         "Licences": "Licenties",
         "Sign In Again": "Opnieuw inloggen",
+        "No networks yet.": "Nog geen netwerken.",
         "Your session has ended.": "Je sessie is beëindigd.",
         "Art, Font and Other Works": "Tekeningen, lettertype en ander werk",
         "Libraries": "Bibliotheken",

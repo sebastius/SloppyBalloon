@@ -5,20 +5,34 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+        @State private var part = Part.general
+    #endif
 
     var body: some View {
         #if os(macOS)
-            // the Mac's settings window: a tab for each part
-            TabView {
-                tab(tr("General"), "gearshape") { general; privacy }
-                tab(tr("Text"), "textformat") { text }
-                tab(tr("Comic"), "photo.artframe") { comic }
-                tab(tr("Notifications"), "bell") { notifications }
-                tab(tr("Files"), "paperclip") { previews; files }
-                tab(tr("Accounts"), "person.crop.circle") { accounts }
-                tab(tr("About"), "info.circle") { about }
+            // the Mac's settings window, as System Settings has it: the parts in a sidebar
+            NavigationSplitView {
+                List(Part.allCases, selection: $part) { p in
+                    Label(p.title, systemImage: p.icon).tag(p)
+                }
+                .navigationSplitViewColumnWidth(190)
+                .toolbar(removing: .sidebarToggle)
+            } detail: {
+                NavigationStack {
+                    Form { content(part) }
+                        .appForm()
+                        .navigationTitle(part.title)
+                }
+                .id(part)
             }
-            .frame(width: 620, height: 600)
+            #if DEBUG
+                .onAppear {
+                    let want = UserDefaults.standard.string(forKey: "settings")
+                    if let p = Part.allCases.first(where: { "\($0)" == want }) { part = p }
+                }
+            #endif
+            .frame(minWidth: 780, idealWidth: 820, minHeight: 540, idealHeight: 640)
         #else
             NavigationStack {
                 Form {
@@ -41,11 +55,45 @@ struct SettingsView: View {
     }
 
     #if os(macOS)
-        private func tab<C: View>(_ title: String, _ icon: String, @ViewBuilder _ content: () -> C) -> some View {
-            NavigationStack {
-                Form { content() }.appForm()
+        enum Part: CaseIterable, Identifiable {
+            case general, text, comic, notifications, files, accounts, about
+            var id: Self { self }
+
+            var title: String {
+                switch self {
+                case .general: tr("General")
+                case .text: tr("Text")
+                case .comic: tr("Comic")
+                case .notifications: tr("Notifications")
+                case .files: tr("Files")
+                case .accounts: tr("Accounts")
+                case .about: tr("About")
+                }
             }
-            .tabItem { Label(title, systemImage: icon) }
+
+            var icon: String {
+                switch self {
+                case .general: "gearshape"
+                case .text: "textformat"
+                case .comic: "photo.artframe"
+                case .notifications: "bell"
+                case .files: "paperclip"
+                case .accounts: "person.crop.circle"
+                case .about: "info.circle"
+                }
+            }
+        }
+
+        @ViewBuilder private func content(_ part: Part) -> some View {
+            switch part {
+            case .general: general; privacy
+            case .text: text
+            case .comic: comic
+            case .notifications: notifications
+            case .files: previews; files
+            case .accounts: accounts
+            case .about: about
+            }
         }
     #endif
 
@@ -191,6 +239,9 @@ struct SettingsView: View {
         }
         ForEach(model.matrixAccounts(), id: \.0) { id, name in
             MatrixKeys(configId: id, name: name)
+        }
+        if lists.isEmpty, model.matrixAccounts().isEmpty {
+            Text(tr("No networks yet.")).foregroundStyle(.secondary)
         }
     }
 

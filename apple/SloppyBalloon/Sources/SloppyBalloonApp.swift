@@ -28,8 +28,8 @@ struct SloppyBalloonApp: App {
             Settings {
                 SettingsView()
                     .environment(model)
-                    .frame(width: 560, height: 680)
             }
+            .windowResizability(.contentMinSize)
         #endif
     }
 }
@@ -190,6 +190,10 @@ struct ContentView: View {
                     model.showingSettings = false
                 }
             }
+            #if DEBUG
+                // for screenshots: -settings general|text|comic|… opens that part
+                .task { if UserDefaults.standard.string(forKey: "settings") != nil { model.showingSettings = true } }
+            #endif
         #else
             .sheet(isPresented: $model.showingSettings) { SettingsView() }
         #endif
