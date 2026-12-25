@@ -1,0 +1,80 @@
+# The Windows app (windows/, WinUI 3 on the core): built for x64 and ARM64, as an installer and
+# as a zip that runs from its folder. Both are kept as the run's artifacts.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["core/**", "windows/**", "data/art/**", "tools/build-windows.ps1", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["core/**", "windows/**", "tools/build-windows.ps1", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            rust: x86_64-pc-windows-msvc
+            platform: x64
+          - arch: arm64
+            rust: aarch64-pc-windows-msvc
+            platform: ARM64
+    runs-on: windows-2025
+    env:
+      CARGO_INCREMENTAL: "0"
+      BINDGEN_CS: v0.12.1+v0.32.2
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version
+        shell: bash
+        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)" >> $GITHUB_ENV
+      - run: rustup target add ${{ matrix.rust }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: windows-${{ matrix.arch }}-${{ hashFiles('core/Cargo.lock') }}
+      - uses: actions/cache@v6
+        id: bindgen
+        with:
+          path: ~/.cargo/bin/uniffi-bindgen-cs.exe
+          key: uniffi-bindgen-cs-${{ env.BINDGEN_CS }}
+      - if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag $env:BINDGEN_CS --locked
+      - name: The core and its C# bindings
+        working-directory: core
+        run: |
+          cargo build --lib --release --target ${{ matrix.rust }}
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory -Force ..\windows\build | Out-Null
+          Copy-Item target\${{ matrix.rust }}\release\balloon_core.dll ..\windows\build\
+          uniffi-bindgen-cs --library target\${{ matrix.rust }}\release\balloon_core.dll --out-dir ..\windows\build
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - name: The app
+        working-directory: windows/SloppyBalloon
+        run: |
+          dotnet publish -c Release -r win-${{ matrix.arch }} -p:Platform=${{ matrix.platform }} --self-contained true `
+            -p:Version=$env:VERSION -o "$env:RUNNER_TEMP\publish"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: The installer and the zip
+        run: |
+          choco install innosetup --no-progress -y
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" "/DArch=${{ matrix.arch }}" `
+            "/DSource=$env:RUNNER_TEMP\publish" "/O$env:RUNNER_TEMP\out" windows\installer\SloppyBalloon.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive -Path "$env:RUNNER_TEMP\publish\*" -DestinationPath "$env:RUNNER_TEMP\out\SloppyBalloon-$env:VERSION-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SloppyBalloon-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out/*
