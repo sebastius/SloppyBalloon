@@ -1417,6 +1417,11 @@ impl Inner {
             })
         };
         lock(&self.state).tasks.push(watch);
+        // the tokens may have been renewed before the watch began (taking up a session whose
+        // access token had run out renews it at the first request, and the old refresh token
+        // is then used up): the session as it is now, kept
+        let user = client.user_id().map(|u| u.to_string()).unwrap_or_default();
+        self.keep_session(&client, &user);
 
         // the people we ignore (on all our devices): the app hides what they said
         let ignoring = {
