@@ -11,7 +11,14 @@ previews and sending files; finding channels and rooms; settings; and the same k
 shortcuts. Passwords and Matrix sessions are kept in Windows' Credential Manager, never in the
 settings file (`%APPDATA%\SloppyBalloon\settings.json`).
 
-## Trying it
+## Installing it
+
+Each [release](https://github.com/sebastius/SloppyBalloon/releases/latest) has the installer:
+`SloppyBalloon-…-x64-setup.exe` for most PCs, `…-arm64-setup.exe` for ARM. It installs for you
+alone (no administrator needed), with a Start menu entry; a newer version installs over the old
+one, and it is removed in Windows' settings like any app.
+
+## Trying the newest
 
 Every change on `main` builds the app on GitHub
 ([the Windows workflow](https://github.com/sebastius/SloppyBalloon/actions/workflows/windows.yml)):

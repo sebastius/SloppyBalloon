@@ -61,6 +61,19 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.8.0" date="2026-12-25">
+      <description>
+        <p>A first version for Windows, and fixes.</p>
+        <ul>
+          <li>Sloppy Balloon for Windows 10 and 11 (x64 and ARM): the installer is with this release</li>
+          <li>Through The Lounge, older messages come when you scroll to the top, as on its web page</li>
+          <li>A Matrix session renewed as the app starts is kept, so the server no longer ends it the next time</li>
+          <li>Signing in to Matrix anew starts from a clean store</li>
+          <li>A password emptied once a session is there leaves the keyring too</li>
+          <li>Fixes in reading pictures and taking the location out of them, found by fuzzing</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.7.1" date="2026-12-24">
       <description>
         <p>Fixes.</p>

@@ -34,7 +34,7 @@ own on top of it.
 | Linux | GTK 4 and libadwaita | **Released**: a signed Flatpak, see [Installing](#installing) |
 | iPhone and iPad | SwiftUI | In development, see [apple/README.md](apple/README.md); TestFlight comes first |
 | Mac | SwiftUI: a macOS app of its own, on the same sources as the iPhone app | In development, together with the iPhone app |
-| Windows | WinUI 3 | In development, see [windows/README.md](windows/README.md); builds for x64 and ARM64 come from every change |
+| Windows | WinUI 3 | **First version**: an installer for x64 and ARM64 with each [release](https://github.com/sebastius/SloppyBalloon/releases), see [windows/README.md](windows/README.md) |
 | Android | Jetpack Compose | Planned |
 
 On the iPhone and the Mac (in `apple/`, on the same core):

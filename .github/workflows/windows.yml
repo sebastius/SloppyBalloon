@@ -1,17 +1,20 @@
 # The Windows app (windows/, WinUI 3 on the core): built for x64 and ARM64, as an installer and
-# as a zip that runs from its folder. Both are kept as the run's artifacts.
+# as a zip that runs from its folder. Both are kept as the run's artifacts; for a version tag
+# (v1.2.3) they are added to its GitHub release too (made by the Release workflow), and started
+# by hand to the release of the version on main, if there is one.
 name: Windows
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
     paths: ["core/**", "windows/**", "data/art/**", "tools/build-windows.ps1", ".github/workflows/windows.yml"]
   pull_request:
     paths: ["core/**", "windows/**", "tools/build-windows.ps1", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # the release
 
 jobs:
   build:
@@ -78,3 +81,16 @@ jobs:
         with:
           name: SloppyBalloon-windows-${{ matrix.arch }}
           path: ${{ runner.temp }}/out/*
+      - name: Added to the release
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the Release workflow makes the release: waited for, up to an hour, for a tag
+          for i in $(seq 1 60); do
+            gh release view "v$VERSION" >/dev/null 2>&1 && break
+            [ "$GITHUB_REF_TYPE" = tag ] || { echo "no release v$VERSION"; exit 0; }
+            sleep 60
+          done
+          gh release upload "v$VERSION" --clobber "$RUNNER_TEMP"/out/*

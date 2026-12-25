@@ -139,7 +139,9 @@ jobs:
           )
           notes="$notes
 
-          Install from https://sebastius.github.io/SloppyBalloon/ (updates through GNOME Software or \`flatpak update\`), or download the bundle for your computer below (x86_64 for most PCs, aarch64 for ARM) and open it with GNOME Software."
+          Install from https://sebastius.github.io/SloppyBalloon/ (updates through GNOME Software or \`flatpak update\`), or download the bundle for your computer below (x86_64 for most PCs, aarch64 for ARM) and open it with GNOME Software.
+
+          For Windows 10 and 11: the \`…-setup.exe\` for your computer (x64 for most PCs, arm64 for ARM), added below by the Windows workflow a little later. It is not signed yet: Windows SmartScreen asks first (More info, then Run anyway)."
           gh release create "$GITHUB_REF_NAME" --title "Sloppy Balloon $VERSION" --notes "$notes" $bundles
 
       - uses: actions/upload-pages-artifact@v5
