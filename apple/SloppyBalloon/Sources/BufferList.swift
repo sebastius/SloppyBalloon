@@ -242,6 +242,9 @@ struct BufferList: View {
         if model.matrix(configId) != nil {
             Button(tr("Find a Room…"), systemImage: "magnifyingglass") { findingRooms = configId }
         }
+        if model.matrix(configId) != nil {
+            Button(tr("Sign In Again"), systemImage: "person.badge.key") { model.signInAgain(configId) }
+        }
         if let network, model.canListChannels(network) {
             Button(tr("Channels…"), systemImage: "list.bullet") { listingChannels = network }
         }
