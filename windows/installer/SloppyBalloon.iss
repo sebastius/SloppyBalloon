@@ -27,7 +27,6 @@ DefaultDirName={autopf}\Sloppy Balloon
 DefaultGroupName=Sloppy Balloon
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 #if Arch == "arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -38,10 +37,13 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputBaseFilename=SloppyBalloon-{#Version}-{#Arch}-setup
 SetupIconFile=..\SloppyBalloon\Assets\SloppyBalloon.ico
 UninstallDisplayIcon={app}\SloppyBalloon.exe
-LicenseFile=..\..\LICENSE
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+ShowLanguageDialog=auto
+DisableWelcomePage=yes
+DisableDirPage=auto
+DisableReadyPage=yes
 CloseApplications=yes
 MinVersion=10.0.17763
 

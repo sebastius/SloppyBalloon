@@ -11,9 +11,13 @@
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
     <ApplicationIcon>Assets\SloppyBalloon.ico</ApplicationIcon>
-    <!-- for now an app that runs from its folder; an installer (MSIX) comes later -->
+    <!-- an app that runs from its folder (installed by installer/SloppyBalloon.iss), with the
+         Windows App SDK in it; the MSIX tooling still makes its resources (the .pri) on publish -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- .NET's own messages in the languages the app has, not in all of them -->
+    <SatelliteResourceLanguages>en;nl</SatelliteResourceLanguages>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- the generated bindings -->
@@ -23,7 +27,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <!-- the parts of the Windows App SDK the app uses (not its AI, ML, search or widgets) -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="2.7.2" />
   </ItemGroup>
 
   <ItemGroup>
