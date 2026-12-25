@@ -247,6 +247,13 @@ public sealed partial class MainWindow : Window
         var comic = ComicToggle.IsChecked == true;
         ComicGrid.Visibility = comic ? Visibility.Visible : Visibility.Collapsed;
         LineList.Visibility = comic ? Visibility.Collapsed : Visibility.Visible;
+        // a list that was hidden did not follow: at its end once it shows
+        if (!comic)
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (LineList.Items.Count > 0) LineList.ScrollIntoView(LineList.Items[^1]);
+            });
+        else ComicToEnd();
     }
 
     private void OnComicResized(object sender, SizeChangedEventArgs e)
