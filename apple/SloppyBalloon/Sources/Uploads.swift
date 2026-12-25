@@ -110,7 +110,7 @@ struct AttachButton: View {
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false))
             .replacingOccurrences(of: ":", with: "")
         if type.conforms(to: .heic) || type.conforms(to: .heif),
-            let jpeg = PlatformImage(data: data)?.cg.flatMap({ Pictures.data($0, .jpeg) })
+            let jpeg = Pictures.upright(data).flatMap({ Pictures.data($0, .jpeg) })
         {
             return Picked(name: "photo-\(stamp).jpg", mime: "image/jpeg", data: jpeg)
         }

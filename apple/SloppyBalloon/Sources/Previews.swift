@@ -70,7 +70,8 @@ extension AppModel {
             previews[url] = Loaded(imageOnly: true)
             return
         }
-        let img = p.image.flatMap { PlatformImage(data: Data($0)) }.map(Self.thumb)
+        // at most 1024 on its longest side
+        let img = p.image.flatMap { Pictures.upright(Data($0), maxSide: 1024) }.map(PlatformImage.of)
         previews[url] = Loaded(
             imageOnly: p.kind == .image, title: p.title, description: p.description, site: p.site,
             image: img, picture: img.flatMap(Self.picture))
@@ -101,17 +102,6 @@ extension AppModel {
             guard let u = m.url, ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return nil }
             return u.absoluteString
         }
-    }
-
-    /// At most 1024 on its longest side.
-    static func thumb(_ img: PlatformImage) -> PlatformImage {
-        let px = img.pixels
-        let side = max(px.width, px.height)
-        guard side > 1024, let cg = img.cg else { return img }
-        let k = 1024 / side
-        let (w, h) = (Int((px.width * k).rounded()), Int((px.height * k).rounded()))
-        guard let small = Pictures.draw(w, h, { $0.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h)) }) else { return img }
-        return .of(small)
     }
 
     /// An image as the core's picture: RGBA, not premultiplied.
