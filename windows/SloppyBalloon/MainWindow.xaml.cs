@@ -220,6 +220,10 @@ public sealed partial class MainWindow : Window
         {
             SizeCells();
             ComicGrid.UpdateLayout();
+            // the last panel brought into view first: with cells of a new size the scroller's
+            // height is only right once the panels near the end are laid out
+            if (ComicGrid.Items.Count > 0) ComicGrid.ScrollIntoView(ComicGrid.Items[^1], ScrollIntoViewAlignment.Leading);
+            ComicGrid.UpdateLayout();
             if (FindScroller(ComicGrid) is { } sv) sv.ChangeView(null, sv.ScrollableHeight, null, true);
         });
     }
