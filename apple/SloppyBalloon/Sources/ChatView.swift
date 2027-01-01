@@ -385,6 +385,13 @@ struct LinesView: View {
     @State private var loadingFrom: UInt64?
     /// the newest line is in sight (else the user is reading back)
     @State private var atEnd = true
+    /// the end, to scroll to
+    static let end = "newest"
+    /// the scroll view, for where the end is in it
+    static let space = "lines"
+    @State private var height: CGFloat = 0
+    /// the end is more than a screen away
+    @State private var far = false
 
     var body: some View {
         // only what is shown: a line without words would still take a row
@@ -430,12 +437,20 @@ struct LinesView: View {
                     Color.clear.frame(height: 1)
                         .onAppear { atEnd = true }
                         .onDisappear { atEnd = false }
+                        .id(Self.end)
                 }
+                .farFromEnd(Self.space, height, $far)
                 .padding(.horizontal)
                 .padding(.vertical, 6)
             }
+            .coordinateSpace(.named(Self.space))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            .overlay(alignment: .bottomTrailing) {
+                if !atEnd && far { JumpButton { scrollToEnd(proxy, Self.end) } }
+            }
+            .animation(.default, value: !atEnd && far)
             .onChange(of: lines.last?.line.id) { _, last in
                 if let last, atEnd { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
             }

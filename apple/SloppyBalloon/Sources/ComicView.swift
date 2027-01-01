@@ -12,6 +12,9 @@ struct ComicView: View {
     @State private var loadingFrom: Int?
     /// the newest panel is in sight (else the user is reading back)
     @State private var atEnd = true
+    @State private var height: CGFloat = 0
+    /// the end is more than a screen away
+    @State private var far = false
 
     /// Comic Chat: MINUNITPANELWIDTH, 2.3 inch
     static let minPanel: CGFloat = 170
@@ -58,10 +61,17 @@ struct ComicView: View {
                             Color.clear.frame(height: 1)
                                 .onAppear { atEnd = true }
                                 .onDisappear { atEnd = false }
+                                .id(LinesView.end)
                         }
+                        .farFromEnd(LinesView.space, geo.size.height, $far)
                     }
+                    .coordinateSpace(.named(LinesView.space))
                     .defaultScrollAnchor(.bottom)
                     .scrollDismissesKeyboard(.interactively)
+                    .overlay(alignment: .bottomTrailing) {
+                        if !atEnd && far { JumpButton { scrollToEnd(proxy, LinesView.end) } }
+                    }
+                    .animation(.default, value: !atEnd && far)
                     #if DEBUG
                         // -top: scrolled to the top, as by hand (to try loading older messages)
                         .task {
